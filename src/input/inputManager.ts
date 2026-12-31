@@ -1,5 +1,11 @@
-import type { VehicleCommand } from '../simulation/types';
+import type { Vec2, VehicleCommand } from '../simulation/types';
 import { TouchControls } from './touchControls';
+
+export type AimProjector = (
+  clientX: number,
+  clientY: number,
+  out: Vec2,
+) => boolean;
 
 const TRACKED_CODES = new Set<string>([
   'KeyW',
@@ -25,11 +31,31 @@ export class InputManager {
   private readonly commands: VehicleCommand[];
   private readonly keys = new Set<string>();
   private readonly touchControls: TouchControls;
+  private readonly onAutoModeChange?: (enabled: boolean) => void;
+
+  private autoMode = false;
+  private reloadQueued = false;
+
+  private hasMousePos = false;
+  private mouseClientX = 0;
+  private mouseClientY = 0;
+  private mouseFiring = false;
+  private hasAimWorldPoint = false;
+  private readonly aimWorldPoint: Vec2 = { x: 0, z: 0 };
+
   private readonly onKeyDownBound: (event: KeyboardEvent) => void;
   private readonly onKeyUpBound: (event: KeyboardEvent) => void;
+  private readonly onPointerMoveBound: (event: PointerEvent) => void;
+  private readonly onPointerDownBound: (event: PointerEvent) => void;
+  private readonly onPointerUpBound: (event: PointerEvent) => void;
   private readonly onBlurBound: () => void;
 
-  constructor(vehicleIds: readonly string[], container: HTMLElement) {
+  constructor(
+    vehicleIds: readonly string[],
+    container: HTMLElement,
+    onAutoModeChange?: (enabled: boolean) => void,
+  ) {
+    this.onAutoModeChange = onAutoModeChange;
     this.commands = vehicleIds.map((vehicleId) => ({
       vehicleId,
       moveX: 0,
@@ -51,22 +77,78 @@ export class InputManager {
       if (TRACKED_CODES.has(event.code)) {
         this.keys.add(event.code);
       }
+      if (event.code === 'KeyR' && !event.repeat) {
+        this.reloadQueued = true;
+      } else if (event.code === 'KeyT' && !event.repeat) {
+        this.toggleAutoMode();
+      }
     };
 
     this.onKeyUpBound = (event) => {
       this.keys.delete(event.code);
     };
 
+    this.onPointerMoveBound = (event) => {
+      if (event.pointerType === 'mouse') {
+        this.hasMousePos = true;
+        this.mouseClientX = event.clientX;
+        this.mouseClientY = event.clientY;
+      }
+    };
+
+    this.onPointerDownBound = (event) => {
+      if (event.pointerType !== 'mouse' || event.button !== 0) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (target && (target.closest('button') || target.closest('#touch-controls'))) {
+        return;
+      }
+      this.hasMousePos = true;
+      this.mouseClientX = event.clientX;
+      this.mouseClientY = event.clientY;
+      this.mouseFiring = true;
+    };
+
+    this.onPointerUpBound = (event) => {
+      if (event.button === 0) {
+        this.mouseFiring = false;
+      }
+    };
+
     this.onBlurBound = () => {
       this.keys.clear();
+      this.mouseFiring = false;
     };
 
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
+    window.addEventListener('pointermove', this.onPointerMoveBound, {
+      passive: true,
+    });
+    window.addEventListener('pointerdown', this.onPointerDownBound);
+    window.addEventListener('pointerup', this.onPointerUpBound);
     window.addEventListener('blur', this.onBlurBound);
   }
 
-  public update(): void {
+  public getAutoMode(): boolean {
+    return this.autoMode;
+  }
+
+  public toggleAutoMode(): boolean {
+    this.autoMode = !this.autoMode;
+    this.onAutoModeChange?.(this.autoMode);
+    return this.autoMode;
+  }
+
+  public getAimWorldPoint(): Readonly<Vec2> | null {
+    return this.hasAimWorldPoint ? this.aimWorldPoint : null;
+  }
+
+  public update(
+    primaryPosition: Readonly<Vec2>,
+    projectScreenToWorld: AimProjector,
+  ): void {
     const cmd = this.commands[0];
     if (!cmd) {
       return;
@@ -98,10 +180,47 @@ export class InputManager {
     }
 
     cmd.boost = this.keys.has('Space') || this.touchControls.boostPressed;
+    cmd.autoMode = this.autoMode;
+    cmd.reload = this.reloadQueued || this.touchControls.consumeReloadRequest();
+    this.reloadQueued = false;
+
+    if (this.touchControls.aimActive) {
+      cmd.aimX = this.touchControls.aimX;
+      cmd.aimZ = this.touchControls.aimZ;
+      cmd.firing = this.touchControls.aimFiring;
+      this.hasAimWorldPoint = false;
+    } else if (
+      this.hasMousePos &&
+      projectScreenToWorld(
+        this.mouseClientX,
+        this.mouseClientY,
+        this.aimWorldPoint,
+      )
+    ) {
+      const dx = this.aimWorldPoint.x - primaryPosition.x;
+      const dz = this.aimWorldPoint.z - primaryPosition.z;
+      const len = Math.hypot(dx, dz);
+      if (len > 0.001) {
+        cmd.aimX = dx / len;
+        cmd.aimZ = dz / len;
+      }
+      this.hasAimWorldPoint = true;
+      cmd.firing = this.mouseFiring;
+    } else {
+      this.hasAimWorldPoint = false;
+      cmd.firing = this.mouseFiring;
+    }
   }
 
-  public syncBoostFeedback(isBoosting: boolean, cooldownRatio: number): void {
-    this.touchControls.setBoostState(isBoosting, cooldownRatio);
+  public syncHudFeedback(
+    isBoosting: boolean,
+    boostCooldownRatio: number,
+    isReloading: boolean,
+    ammoRatio: number,
+    autoMode: boolean,
+  ): void {
+    this.touchControls.setBoostState(isBoosting, boostCooldownRatio);
+    this.touchControls.setWeaponState(isReloading, ammoRatio, autoMode);
   }
 
   public getCommands(): readonly VehicleCommand[] {
@@ -111,6 +230,9 @@ export class InputManager {
   public dispose(): void {
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
+    window.removeEventListener('pointermove', this.onPointerMoveBound);
+    window.removeEventListener('pointerdown', this.onPointerDownBound);
+    window.removeEventListener('pointerup', this.onPointerUpBound);
     window.removeEventListener('blur', this.onBlurBound);
     this.touchControls.dispose();
   }

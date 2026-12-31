@@ -1,28 +1,49 @@
 const JOYSTICK_MAX_RADIUS = 46;
 const JOYSTICK_DEADZONE = 6;
+const AIM_MAX_RADIUS = 44;
 
 export class TouchControls {
   private readonly root: HTMLDivElement;
   private readonly joystickZone: HTMLDivElement;
   private readonly joystickBase: HTMLDivElement;
   private readonly joystickKnob: HTMLDivElement;
+  private readonly aimZone: HTMLDivElement;
+  private readonly aimBase: HTMLDivElement;
+  private readonly aimKnob: HTMLDivElement;
   private readonly boostBtn: HTMLButtonElement;
+  private readonly reloadBtn: HTMLButtonElement;
 
   private joystickPointerId: number | null = null;
   private joystickCenterX = 0;
   private joystickCenterY = 0;
+  private aimPointerId: number | null = null;
+  private aimCenterX = 0;
+  private aimCenterY = 0;
   private boostPointerId: number | null = null;
+  private reloadPointerId: number | null = null;
 
   private _moveX = 0;
   private _moveZ = 0;
+  private _aimX = 0;
+  private _aimZ = -1;
+  private _aimActive = false;
+  private _aimFiring = false;
   private _boostPressed = false;
+  private reloadQueued = false;
+
   private lastBoostStateKey = '';
+  private lastWeaponStateKey = '';
 
   private readonly onJoystickDownBound: (event: PointerEvent) => void;
   private readonly onJoystickMoveBound: (event: PointerEvent) => void;
   private readonly onJoystickUpBound: (event: PointerEvent) => void;
+  private readonly onAimDownBound: (event: PointerEvent) => void;
+  private readonly onAimMoveBound: (event: PointerEvent) => void;
+  private readonly onAimUpBound: (event: PointerEvent) => void;
   private readonly onBoostDownBound: (event: PointerEvent) => void;
   private readonly onBoostUpBound: (event: PointerEvent) => void;
+  private readonly onReloadDownBound: (event: PointerEvent) => void;
+  private readonly onReloadUpBound: (event: PointerEvent) => void;
   private readonly onAnyTouchBound: (event: PointerEvent) => void;
 
   constructor(container: HTMLElement) {
@@ -36,32 +57,53 @@ export class TouchControls {
       this.root.classList.add('is-visible');
     }
 
+    // Left steering joystick
     this.joystickZone = document.createElement('div');
     this.joystickZone.id = 'joystick-zone';
-
     this.joystickBase = document.createElement('div');
     this.joystickBase.id = 'joystick-base';
-
     this.joystickKnob = document.createElement('div');
     this.joystickKnob.id = 'joystick-knob';
-
     this.joystickBase.appendChild(this.joystickKnob);
     this.joystickZone.appendChild(this.joystickBase);
 
+    // Right aim & fire joystick
+    this.aimZone = document.createElement('div');
+    this.aimZone.id = 'aim-joystick-zone';
+    this.aimBase = document.createElement('div');
+    this.aimBase.id = 'aim-joystick-base';
+    this.aimKnob = document.createElement('div');
+    this.aimKnob.id = 'aim-joystick-knob';
+    this.aimBase.appendChild(this.aimKnob);
+    this.aimZone.appendChild(this.aimBase);
+
+    // Boost & Reload buttons
     this.boostBtn = document.createElement('button');
     this.boostBtn.id = 'boost-btn';
     this.boostBtn.type = 'button';
     this.boostBtn.textContent = 'BOOST';
 
+    this.reloadBtn = document.createElement('button');
+    this.reloadBtn.id = 'reload-btn';
+    this.reloadBtn.type = 'button';
+    this.reloadBtn.textContent = 'ISI';
+
     this.root.appendChild(this.joystickZone);
+    this.root.appendChild(this.aimZone);
     this.root.appendChild(this.boostBtn);
+    this.root.appendChild(this.reloadBtn);
     container.appendChild(this.root);
 
     this.onJoystickDownBound = (event) => this.handleJoystickDown(event);
     this.onJoystickMoveBound = (event) => this.handleJoystickMove(event);
     this.onJoystickUpBound = (event) => this.handleJoystickUp(event);
+    this.onAimDownBound = (event) => this.handleAimDown(event);
+    this.onAimMoveBound = (event) => this.handleAimMove(event);
+    this.onAimUpBound = (event) => this.handleAimUp(event);
     this.onBoostDownBound = (event) => this.handleBoostDown(event);
     this.onBoostUpBound = (event) => this.handleBoostUp(event);
+    this.onReloadDownBound = (event) => this.handleReloadDown(event);
+    this.onReloadUpBound = (event) => this.handleReloadUp(event);
     this.onAnyTouchBound = (event) => {
       if (event.pointerType === 'touch') {
         this.root.classList.add('is-visible');
@@ -77,10 +119,21 @@ export class TouchControls {
       this.onJoystickUpBound,
     );
 
+    this.aimZone.addEventListener('pointerdown', this.onAimDownBound);
+    this.aimZone.addEventListener('pointermove', this.onAimMoveBound);
+    this.aimZone.addEventListener('pointerup', this.onAimUpBound);
+    this.aimZone.addEventListener('pointercancel', this.onAimUpBound);
+    this.aimZone.addEventListener('lostpointercapture', this.onAimUpBound);
+
     this.boostBtn.addEventListener('pointerdown', this.onBoostDownBound);
     this.boostBtn.addEventListener('pointerup', this.onBoostUpBound);
     this.boostBtn.addEventListener('pointercancel', this.onBoostUpBound);
     this.boostBtn.addEventListener('lostpointercapture', this.onBoostUpBound);
+
+    this.reloadBtn.addEventListener('pointerdown', this.onReloadDownBound);
+    this.reloadBtn.addEventListener('pointerup', this.onReloadUpBound);
+    this.reloadBtn.addEventListener('pointercancel', this.onReloadUpBound);
+    this.reloadBtn.addEventListener('lostpointercapture', this.onReloadUpBound);
 
     window.addEventListener('pointerdown', this.onAnyTouchBound, {
       passive: true,
@@ -95,8 +148,32 @@ export class TouchControls {
     return this._moveZ;
   }
 
+  public get aimX(): number {
+    return this._aimX;
+  }
+
+  public get aimZ(): number {
+    return this._aimZ;
+  }
+
+  public get aimActive(): boolean {
+    return this._aimActive;
+  }
+
+  public get aimFiring(): boolean {
+    return this._aimFiring;
+  }
+
   public get boostPressed(): boolean {
     return this._boostPressed;
+  }
+
+  public consumeReloadRequest(): boolean {
+    if (!this.reloadQueued) {
+      return false;
+    }
+    this.reloadQueued = false;
+    return true;
   }
 
   public setBoostState(isBoosting: boolean, cooldownRatio: number): void {
@@ -109,6 +186,23 @@ export class TouchControls {
 
     this.boostBtn.classList.toggle('is-active', isBoosting);
     this.boostBtn.classList.toggle('is-cooldown', !isBoosting && cooldownRatio > 0);
+  }
+
+  public setWeaponState(
+    isReloading: boolean,
+    ammoRatio: number,
+    autoMode: boolean,
+  ): void {
+    const full = ammoRatio >= 0.999 ? 1 : 0;
+    const key = `${isReloading ? 1 : 0}:${full}:${autoMode ? 1 : 0}`;
+    if (key === this.lastWeaponStateKey) {
+      return;
+    }
+    this.lastWeaponStateKey = key;
+
+    this.aimZone.classList.toggle('is-auto', autoMode);
+    this.reloadBtn.classList.toggle('is-reloading', isReloading);
+    this.reloadBtn.classList.toggle('is-full', !isReloading && full === 1);
   }
 
   private handleJoystickDown(event: PointerEvent): void {
@@ -169,6 +263,62 @@ export class TouchControls {
     this.joystickKnob.style.transform = `translate3d(${nx * clampedDist}px, ${ny * clampedDist}px, 0px)`;
   }
 
+  private handleAimDown(event: PointerEvent): void {
+    if (this.aimPointerId !== null) {
+      return;
+    }
+    event.preventDefault();
+    this.aimPointerId = event.pointerId;
+    this._aimActive = true;
+    this.aimZone.setPointerCapture(event.pointerId);
+
+    const rect = this.aimBase.getBoundingClientRect();
+    this.aimCenterX = rect.left + rect.width / 2;
+    this.aimCenterY = rect.top + rect.height / 2;
+    this.aimZone.classList.add('is-dragging');
+    this.updateAimVector(event.clientX, event.clientY);
+  }
+
+  private handleAimMove(event: PointerEvent): void {
+    if (event.pointerId !== this.aimPointerId) {
+      return;
+    }
+    event.preventDefault();
+    this.updateAimVector(event.clientX, event.clientY);
+  }
+
+  private handleAimUp(event: PointerEvent): void {
+    if (event.pointerId !== this.aimPointerId) {
+      return;
+    }
+    this.aimPointerId = null;
+    this._aimActive = false;
+    this._aimFiring = false;
+    this.aimZone.classList.remove('is-dragging');
+    this.aimKnob.style.transform = 'translate3d(0px, 0px, 0px)';
+  }
+
+  private updateAimVector(clientX: number, clientY: number): void {
+    const dx = clientX - this.aimCenterX;
+    const dy = clientY - this.aimCenterY;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist <= JOYSTICK_DEADZONE) {
+      this._aimFiring = false;
+      this.aimKnob.style.transform = `translate3d(${dx}px, ${dy}px, 0px)`;
+      return;
+    }
+
+    const clampedDist = Math.min(dist, AIM_MAX_RADIUS);
+    const nx = dx / dist;
+    const ny = dy / dist;
+
+    this._aimX = nx;
+    this._aimZ = ny;
+    this._aimFiring = true;
+    this.aimKnob.style.transform = `translate3d(${nx * clampedDist}px, ${ny * clampedDist}px, 0px)`;
+  }
+
   private handleBoostDown(event: PointerEvent): void {
     if (this.boostPointerId !== null) {
       return;
@@ -187,6 +337,25 @@ export class TouchControls {
     this.boostPointerId = null;
     this._boostPressed = false;
     this.boostBtn.classList.remove('is-pressed');
+  }
+
+  private handleReloadDown(event: PointerEvent): void {
+    if (this.reloadPointerId !== null) {
+      return;
+    }
+    event.preventDefault();
+    this.reloadPointerId = event.pointerId;
+    this.reloadBtn.setPointerCapture(event.pointerId);
+    this.reloadQueued = true;
+    this.reloadBtn.classList.add('is-pressed');
+  }
+
+  private handleReloadUp(event: PointerEvent): void {
+    if (event.pointerId !== this.reloadPointerId) {
+      return;
+    }
+    this.reloadPointerId = null;
+    this.reloadBtn.classList.remove('is-pressed');
   }
 
   public dispose(): void {
@@ -208,10 +377,24 @@ export class TouchControls {
       this.onJoystickUpBound,
     );
 
+    this.aimZone.removeEventListener('pointerdown', this.onAimDownBound);
+    this.aimZone.removeEventListener('pointermove', this.onAimMoveBound);
+    this.aimZone.removeEventListener('pointerup', this.onAimUpBound);
+    this.aimZone.removeEventListener('pointercancel', this.onAimUpBound);
+    this.aimZone.removeEventListener('lostpointercapture', this.onAimUpBound);
+
     this.boostBtn.removeEventListener('pointerdown', this.onBoostDownBound);
     this.boostBtn.removeEventListener('pointerup', this.onBoostUpBound);
     this.boostBtn.removeEventListener('pointercancel', this.onBoostUpBound);
     this.boostBtn.removeEventListener('lostpointercapture', this.onBoostUpBound);
+
+    this.reloadBtn.removeEventListener('pointerdown', this.onReloadDownBound);
+    this.reloadBtn.removeEventListener('pointerup', this.onReloadUpBound);
+    this.reloadBtn.removeEventListener('pointercancel', this.onReloadUpBound);
+    this.reloadBtn.removeEventListener(
+      'lostpointercapture',
+      this.onReloadUpBound,
+    );
 
     window.removeEventListener('pointerdown', this.onAnyTouchBound);
     this.root.remove();

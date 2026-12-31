@@ -1,4 +1,10 @@
 import { VEHICLES, type VehicleTypeId } from '../data/vehicles';
+import {
+  BULLET_POOL_SIZE,
+  PRIMARY_WEAPONS,
+  type PrimaryWeaponId,
+} from '../data/weapons';
+import { createBulletPool, spawnBullet, stepBullets } from './bulletPool';
 import type { SimulationState, VehicleCommand, VehicleState } from './types';
 
 function normalizeAngle(angle: number): number {
@@ -39,13 +45,20 @@ function findCommand(
   return undefined;
 }
 
+function nextRandom(state: SimulationState): number {
+  state.rngState = (Math.imul(state.rngState, 1664525) + 1013904223) >>> 0;
+  return state.rngState / 4294967296;
+}
+
 export function createVehicle(
   id: string,
   typeId: VehicleTypeId,
   x = 0,
   z = 0,
+  weaponId: PrimaryWeaponId = 'machine_gun',
 ): VehicleState {
   const config = VEHICLES[typeId];
+  const weapon = PRIMARY_WEAPONS[weaponId];
 
   return {
     id,
@@ -63,13 +76,26 @@ export function createVehicle(
     width: config.width,
     height: config.height,
     length: config.length,
+    weaponId,
+    aimAngle: 0,
+    aimDir: { x: 0, z: -1 },
+    ammo: weapon.magazineSize,
+    maxAmmo: weapon.magazineSize,
+    reloadRemaining: 0,
+    fireCooldown: 0,
+    autoMode: false,
+    muzzleFlashTimer: 0,
   };
 }
 
 export function createSimulationState(): SimulationState {
   return {
     elapsedTime: 0,
-    vehicles: [createVehicle('local-1', 'van', 0, 0)],
+    rngState: 0x5f3759df,
+    vehicles: [createVehicle('local-1', 'van', 0, 0, 'machine_gun')],
+    bullets: createBulletPool(BULLET_POOL_SIZE),
+    activeBulletCount: 0,
+    enemies: [],
   };
 }
 
@@ -84,6 +110,7 @@ export function stepSimulation(
     const vehicle = state.vehicles[i];
     const cmd = findCommand(commands, vehicle.id);
     const config = VEHICLES[vehicle.typeId];
+    const weapon = PRIMARY_WEAPONS[vehicle.weaponId];
 
     // Boost state machine
     if (vehicle.boostRemaining > 0) {
@@ -177,5 +204,110 @@ export function stepSimulation(
     vehicle.speed = Math.hypot(vehicle.velocity.x, vehicle.velocity.z);
     vehicle.position.x += vehicle.velocity.x * dt;
     vehicle.position.z += vehicle.velocity.z * dt;
+
+    // Weapon timers & Auto Mode sync
+    vehicle.muzzleFlashTimer = Math.max(0, vehicle.muzzleFlashTimer - dt);
+    vehicle.fireCooldown = Math.max(0, vehicle.fireCooldown - dt);
+    vehicle.autoMode = cmd?.autoMode ?? vehicle.autoMode;
+
+    // Reload state machine
+    if (vehicle.reloadRemaining > 0) {
+      vehicle.reloadRemaining -= dt;
+      if (vehicle.reloadRemaining <= 0) {
+        vehicle.reloadRemaining = 0;
+        vehicle.ammo = vehicle.maxAmmo;
+      }
+    } else if (
+      vehicle.ammo <= 0 ||
+      (cmd?.reload && vehicle.ammo < vehicle.maxAmmo)
+    ) {
+      vehicle.reloadRemaining = weapon.reloadDuration;
+    }
+
+    // Aim & firing resolution
+    let shouldFire = false;
+    if (vehicle.autoMode) {
+      const rangeSq = weapon.range * weapon.range;
+      let hasActiveEnemy = false;
+      let bestDistSq = rangeSq;
+      let targetDirX = fwdX;
+      let targetDirZ = fwdZ;
+      let foundTarget = false;
+
+      for (let e = 0; e < state.enemies.length; e += 1) {
+        const enemy = state.enemies[e];
+        if (!enemy.active) {
+          continue;
+        }
+        hasActiveEnemy = true;
+        const ex = enemy.position.x - vehicle.position.x;
+        const ez = enemy.position.z - vehicle.position.z;
+        const distSq = ex * ex + ez * ez;
+        if (distSq <= bestDistSq && distSq > 0.0001) {
+          bestDistSq = distSq;
+          const invDist = 1 / Math.sqrt(distSq);
+          targetDirX = ex * invDist;
+          targetDirZ = ez * invDist;
+          foundTarget = true;
+        }
+      }
+
+      vehicle.aimDir.x = targetDirX;
+      vehicle.aimDir.z = targetDirZ;
+      vehicle.aimAngle = Math.atan2(-targetDirX, -targetDirZ);
+      // In Task 0.4 (no enemies spawned yet), Auto Mode fires forward so it is testable
+      shouldFire = foundTarget || !hasActiveEnemy;
+    } else {
+      if (cmd) {
+        const aimLen = Math.hypot(cmd.aimX, cmd.aimZ);
+        if (aimLen > 0.001) {
+          const ax = cmd.aimX / aimLen;
+          const az = cmd.aimZ / aimLen;
+          vehicle.aimDir.x = ax;
+          vehicle.aimDir.z = az;
+          vehicle.aimAngle = Math.atan2(-ax, -az);
+        }
+        shouldFire = cmd.firing;
+      }
+    }
+
+    if (
+      shouldFire &&
+      vehicle.reloadRemaining <= 0 &&
+      vehicle.ammo > 0 &&
+      vehicle.fireCooldown <= 0
+    ) {
+      const spread = (nextRandom(state) - 0.5) * 2 * weapon.spreadRad;
+      const shotAngle = vehicle.aimAngle + spread;
+      const shotDirX = -Math.sin(shotAngle);
+      const shotDirZ = -Math.cos(shotAngle);
+      const muzzleDist = vehicle.length * 0.35 + 0.55;
+      const damage =
+        weapon.damage * (vehicle.autoMode ? 1 : weapon.manualDamageBonus);
+
+      spawnBullet(
+        state.bullets,
+        vehicle.id,
+        vehicle.position.x + shotDirX * muzzleDist,
+        vehicle.position.z + shotDirZ * muzzleDist,
+        shotDirX,
+        shotDirZ,
+        shotAngle,
+        weapon.bulletSpeed,
+        weapon.bulletRadius,
+        damage,
+        weapon.range,
+      );
+
+      vehicle.ammo -= 1;
+      vehicle.fireCooldown = 1 / weapon.fireRate;
+      vehicle.muzzleFlashTimer = 0.045;
+
+      if (vehicle.ammo <= 0) {
+        vehicle.reloadRemaining = weapon.reloadDuration;
+      }
+    }
   }
+
+  stepBullets(state, dt);
 }

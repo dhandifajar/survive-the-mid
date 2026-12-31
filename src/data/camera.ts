@@ -4,6 +4,8 @@ export interface CameraConfig {
   speedZoomFactor: number;
   followDamping: number;
   zoomDamping: number;
+  aimShiftDistance: number;
+  aimShiftDamping: number;
 }
 
 export const CAMERA_CONFIG: CameraConfig = {
@@ -12,4 +14,6 @@ export const CAMERA_CONFIG: CameraConfig = {
   speedZoomFactor: 3.2,
   followDamping: 10,
   zoomDamping: 5,
+  aimShiftDistance: 2.2,
+  aimShiftDamping: 6,
 };

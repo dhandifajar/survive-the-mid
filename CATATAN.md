@@ -5,8 +5,8 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 ## Status Saat Ini
 
 * **Tahap aktif:** Tahap 0 — Prototipe
-* **Tugas terakhir selesai:** Tahap 0, Tugas 0.3 (Uji variasi kamera selesai — kamera dikunci ke Tetap 65°)
-* **Tugas berikutnya:** Tahap 0, Tugas 0.4 (Bidik, tembak, reload, & mode Auto dengan object pooling)
+* **Tugas terakhir selesai:** Tahap 0, Tugas 0.4 (Bidik manual, tembak, reload, mode Auto, & object pooling peluru via InstancedMesh)
+* **Tugas berikutnya:** Tahap 0, Tugas 0.5 (Satu monster Tuyul placeholder + tumbukan lingkaran & spatial grid)
 
 ---
 
@@ -51,3 +51,4 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 ### 1 Januari 2027
 * Menyelesaikan Tahap 0, Tugas 0.3: menambahkan toggle cepat kamera (`CameraToggle` di kiri atas & pintasan `C`) untuk membandingkan preset **Tetap 65°** vs **Ikut 45°** (`src/data/camera.ts`), proyeksi input berbasis `cameraYaw` di `src/input/inputManager.ts` (tanpa menyentuh `src/simulation/`), serta upgrade grid lantai dua skala (2m minor + 10m major seragam). Keputusan final kamera masih menunggu hasil uji main.
 * Keputusan kamera dikunci ke **Tetap 65°**; tombol toggle uji sementara dan kode mode kamera `follow` dibersihkan agar kode tetap ringkas, sementara grid lantai dua skala (2m/10m) tetap dipertahankan.
+* Menyelesaikan Tahap 0, Tugas 0.4: menambahkan stat senjata **Senapan Mesin** (`src/data/weapons.ts`), *object pooling* peluru 256 slot (`src/simulation/bulletPool.ts`) tanpa alokasi di game loop, bidik manual (mouse raycast PC / joystick kanan HP), tembak (+10% bonus damage manual), reload otomatis & manual (`R` / tombol `ISI`), mode Auto (`T` / tombol `AUTO` untuk PC & HP), turret atap + *muzzle flash*, render peluru 1 draw call via `InstancedMesh`, reticle tanah, *aim-shift* kamera halus, serta indikator `PELURU`/reload di `DriveHud`.
