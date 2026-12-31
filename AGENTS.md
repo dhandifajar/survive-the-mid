@@ -38,4 +38,5 @@ Target: **60 FPS di PC**, **minimal 30 FPS di HP menengah**, **200 monster bersa
 * Bahasa: **TypeScript** (strict mode).
 * Build tool: **Vite**.
 * Grafis: **Three.js**.
+* Aset 3D: **Blender 5.3** (terhubung via MCP `blender-mcp`), ekspor `.glb` teroptimasi (quantized/ringan untuk web).
 * Tulis kode yang modular, bersih, dan mudah dibaca. Hindari abstraksi berlebihan yang belum dibutuhkan pada tahap saat ini.

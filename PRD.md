@@ -1,10 +1,10 @@
 # PRD Survive The-mid: Vehicle Survivor di Web
 
-Draf v0.1 · 31 Desember 2026 · Nama game dan tema masih usulan
+Draf v0.2 · Diperbarui 1 Januari 2027 · Nama game dan tema masih usulan
 
 ## 1. Ringkasan
 
-Survive The-mid (slogan: “Berhenti berarti mati”) adalah game survivor roguelite 3D low poly. Pemain menyetir kendaraan bebas di hutan berkabut, menembaki gerombolan monster, mengumpulkan XP, naik level, lalu memasang senjata dan pertahanan baru. Menang jika bertahan sampai waktu habis.
+Survive The-mid (slogan: “Berhenti berarti mati”) adalah game survivor roguelite 3D bergaya mid-poly / semi-realistis (aset Blender teroptimasi web). Pemain menyetir kendaraan bebas di hutan berkabut, menembaki gerombolan monster, mengumpulkan XP, naik level, lalu memasang senjata dan pertahanan baru. Menang jika bertahan sampai waktu habis.
 
 | Aspek | Keputusan |
 | --- | --- |
@@ -13,7 +13,7 @@ Survive The-mid (slogan: “Berhenti berarti mati”) adalah game survivor rogue
 | Platform | Web, di PC dan HP (tanpa install) |
 | Pemain | 1 (solo), lalu 2–4 online |
 | Durasi | Mode 10, 15, dan 20 menit |
-| Gaya visual | Low poly, ringan |
+| Gaya visual | 3D mid-poly / semi-realistis (Blender, teroptimasi web + dukungan akselerasi GPU) |
 | Progres | Mulai dari nol setiap permainan |
 
 **Pembeda utama:** kendaraan punya bobot dan radius belok, bisa menabrak monster, dan nanti bisa diawaki bersama teman.
@@ -216,13 +216,13 @@ Pemain punya 60 detik untuk bergabung kembali. Selama itu kendaraannya atau posi
 
 **Layar saat bermain:** bar HP, bar XP dan level, timer, jumlah peluru, ikon build, tombol Auto, dan status teman.
 
-**Layar lain:** menu utama, lobi room, pilih durasi dan kendaraan, pilih upgrade, jeda, hasil, dan pengaturan (suara, kualitas grafis, ukuran joystick).
+**Layar lain:** menu utama, lobi room, pilih durasi dan kendaraan, pilih upgrade, jeda, hasil, pengaturan (suara, kualitas grafis, ukuran joystick), serta pemberitahuan/panduan singkat aktivasi **akselerasi GPU (Graphics/Hardware Acceleration)** di Chrome/browser bila belum aktif.
 
-**Visual:** low poly dengan satu palet warna bersama, latar gelap kebiruan, orb XP dan serangan musuh berwarna terang agar mudah terbaca.
+**Visual:** 3D detail/mid-poly (tidak terbatas *low-poly*) dengan satu palet warna bersama, material PBR hemat, latar gelap kebiruan, orb XP dan serangan musuh berwarna terang agar mudah terbaca.
 
 **Suara:** mesin, tembakan, tabrakan, suara khas tiap monster sebagai peringatan, dan musik yang makin tegang mendekati akhir.
 
-**Aset:** kendaraan dan alam bisa memakai paket CC0 seperti Kenney atau Quaternius (cek lisensi tiap paket). Monster Nusantara awalnya dirakit dari bentuk sederhana lewat kode oleh agent AI, lalu bisa diganti model Blender nanti.
+**Aset:** kendaraan, monster Nusantara, dan properti alam dibuat/dirapikan di **Blender 5.3** (terhubung lewat MCP `blender-mcp`) lalu diekspor sebagai `.glb` teroptimasi (*mesh quantization*/kompresi) ke Three.js; paket CC0 opsional sebagai pelengkap. Selama Tahap 0 prototipe teknis tetap memakai bentuk sederhana agar iterasi cepat.
 
 ## 13. Teknologi
 
@@ -251,9 +251,9 @@ Pemain punya 60 detik untuk bergabung kembali. Selama itu kendaraannya atau posi
 | Monster bersamaan | 200 di HP, 400 di PC |
 | Unduhan awal | Di bawah 15 MB |
 | Draw call | Di bawah 100 |
-| Segitiga per monster biasa | 300–800 |
+| Segitiga per monster biasa | ~1.000–3.000 (LOD 2 tingkat, instanced) |
 
-Teknik utama: instancing untuk monster dan orb, animasi sederhana lewat shader, object pooling untuk peluru, bayangan bulat palsu, dan pilihan kualitas grafis. Batas monster di mabar mengikuti perangkat yang paling lemah (200), agar semua pemain menghadapi musuh yang sama. Server hanya mengirim data yang ringkas dan monster di sekitar pemain.
+Teknik utama: instancing untuk monster dan orb, animasi sederhana lewat shader, object pooling untuk peluru, bayangan bulat palsu, dan pilihan kualitas grafis. Batas monster di mabar mengikuti perangkat yang paling lemah (200), agar semua pemain menghadapi musuh yang sama. Server hanya mengirim data yang ringkas dan monster di sekitar pemain. Sertakan deteksi *software renderer* WebGL (mis. SwiftShader) dan pemberitahuan kepada pemain untuk mengaktifkan **akselerasi GPU** di pengaturan Chrome/browser agar performa tetap mulus.
 
 ## 15. Tahapan pengerjaan
 
@@ -332,7 +332,7 @@ Kualitas paling terasa dari respons game terhadap pemain, jadi bagian ini dikerj
 
 ## 20. Teknik grafis
 
-Gaya tetap low poly, dan kualitas datang dari pencahayaan, warna, kabut, serta efek. Game punya pengaturan Rendah, Sedang, dan Tinggi, dan turun otomatis jika FPS di bawah 30.
+Gaya visual memakai model 3D Blender yang lebih detail (mid-poly/semi-realistis, tidak terbatas *low-poly*), dipadukan dengan pencahayaan, material PBR hemat, warna, kabut, serta efek. Game menyediakan pemberitahuan untuk mengaktifkan akselerasi GPU di Chrome bila terdeteksi belum aktif, serta pengaturan Rendah, Sedang, dan Tinggi (turun otomatis jika FPS di bawah 30).
 
 | Teknik | Keputusan | Penerapan hemat |
 | --- | --- | --- |

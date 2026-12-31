@@ -36,7 +36,7 @@ Checklist pengerjaan bertahap dari Tahap 0 hingga Tahap 4. Kerjakan berurutan da
 * [ ] **2.2 Senjata, modul, & evolusi:** Implementasi seluruh senjata utama, senjata otomatis, modul pasif, visual senjata di bodi kendaraan, dan 12 kombo evolusi Pusaka.
 * [ ] **2.3 Monster & boss gelombang 2–3:** Tambahkan monster lanjutan, sifat monster elite, boss lanjutan hingga Buto Ijo, dan mode 15 & 20 menit.
 * [ ] **2.4 Titik menarik peta:** Peti suplai, pos ronda (pulihkan HP), altar (upgrade langka + gerombolan), lumpur, dan panah penunjuk di tepi layar.
-* [ ] **2.5 Grafis & pengaturan:** Terapkan ACES tone mapping, kabut, normal/roughness map hemat, preset kualitas (Rendah/Sedang/Tinggi) dengan penurunan otomatis jika FPS < 30, dan pengaturan ukuran joystick.
+* [ ] **2.5 Grafis & pengaturan:** Terapkan aset `.glb` Blender teroptimasi, ACES tone mapping, kabut, normal/roughness map hemat, preset kualitas (Rendah/Sedang/Tinggi) dengan penurunan otomatis jika FPS < 30, deteksi *software renderer* + pemberitahuan nyalakan akselerasi GPU di Chrome, dan pengaturan ukuran joystick.
 
 ---
 

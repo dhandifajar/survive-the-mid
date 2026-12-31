@@ -19,6 +19,8 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 * **Alur Git:** Agent tidak menjalankan commit/push langsung; hanya menyiapkan skrip siap salin untuk pemilik proyek
 * **Pemisahan modul:** `src/simulation/` murni TypeScript (tanpa Three.js/DOM/`window`), `src/render/` hanya membaca `state`
 * **Kamera:** Arah tetap ~65° dari atas (hasil uji Tahap 0.3)
+* **Gaya visual & pipeline aset:** 3D mid-poly / semi-realistis (bukan strict low-poly), aset dibuat di **Blender 5.3** via MCP `blender-mcp` lalu diekspor ke Three.js (`.glb` teroptimasi)
+* **Akselerasi GPU browser:** Sediakan deteksi *software renderer* & pemberitahuan bagi pemain untuk menyalakan *Graphics/Hardware Acceleration* di Chrome agar lancar
 
 ## Keputusan yang Masih Terbuka
 
@@ -52,3 +54,5 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 * Menyelesaikan Tahap 0, Tugas 0.3: menambahkan toggle cepat kamera (`CameraToggle` di kiri atas & pintasan `C`) untuk membandingkan preset **Tetap 65°** vs **Ikut 45°** (`src/data/camera.ts`), proyeksi input berbasis `cameraYaw` di `src/input/inputManager.ts` (tanpa menyentuh `src/simulation/`), serta upgrade grid lantai dua skala (2m minor + 10m major seragam). Keputusan final kamera masih menunggu hasil uji main.
 * Keputusan kamera dikunci ke **Tetap 65°**; tombol toggle uji sementara dan kode mode kamera `follow` dibersihkan agar kode tetap ringkas, sementara grid lantai dua skala (2m/10m) tetap dipertahankan.
 * Menyelesaikan Tahap 0, Tugas 0.4: menambahkan stat senjata **Senapan Mesin** (`src/data/weapons.ts`), *object pooling* peluru 256 slot (`src/simulation/bulletPool.ts`) tanpa alokasi di game loop, bidik manual (mouse raycast PC / joystick kanan HP), tembak (+10% bonus damage manual), reload otomatis & manual (`R` / tombol `ISI`), mode Auto (`T` / tombol `AUTO` untuk PC & HP), turret atap + *muzzle flash*, render peluru 1 draw call via `InstancedMesh`, reticle tanah, *aim-shift* kamera halus, serta indikator `PELURU`/reload di `DriveHud`.
+* Menghubungkan **Blender 5.3.1** ke Antigravity menggunakan `ahujasid/mcp-for-blender` (`blender-mcp` di `~/.gemini/config/mcp_config.json`) — koneksi terverifikasi lancar.
+* Memperbarui `PRD.md` (v0.2), `IMPLEMENTATION_PLAN.md`, `AGENTS.md`, dan `CATATAN.md`: arah visual bergeser dari *low-poly* ketat ke aset 3D detail/mid-poly Blender + rencana pemberitahuan aktivasi akselerasi GPU Chrome bagi pemain.
