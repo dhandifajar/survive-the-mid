@@ -24,7 +24,7 @@ Checklist pengerjaan bertahap dari Tahap 0 hingga Tahap 4. Kerjakan berurutan da
 * [ ] **1.3 Tiga monster gelombang 1:** Implementasi Tuyul, Pocong, dan Genderuwo + mini boss Raja Genderuwo.
 * [ ] **1.4 Peta chunk & rintangan:** Peta procedural berbasis *seed* dengan chunk di sekitar pemain, rintangan pohon/batu, dan transparansi pohon yang menutupi kendaraan.
 * [ ] **1.5 Alur UI & layar hasil:** Menu utama, pilih durasi (10 menit), HUD bermain (HP, XP, timer, peluru, tombol Auto), layar jeda, dan layar hasil.
-* [ ] **1.6 Rasa bermain dasar (*game feel*):** Kedipan & pantulan saat monster kena pukul, bodi kendaraan miring saat belok, getaran layar, dan audio sintesis dasar (Web Audio).
+* [ ] **1.6 Rasa bermain & VFX dasar (*game feel*):** Kedipan & pantulan saat monster kena pukul, *squash & stretch* ringan, *hitstop* mikro pada momen besar, bodi kendaraan miring saat belok, getaran layar, sorot kerucut lampu depan kendaraan, partikel percikan/hit, dan audio sintesis dasar (Web Audio).
 * [ ] **1.7 Uji teknis mabar (Spike):** Eksperimen kecil Colyseus: 2 kendaraan bergerak bersama di 2 tab/browser berbeda untuk memvalidasi pemisahan `simulation/` sebelum masuk Tahap 2.
 
 ---
@@ -36,7 +36,7 @@ Checklist pengerjaan bertahap dari Tahap 0 hingga Tahap 4. Kerjakan berurutan da
 * [ ] **2.2 Senjata, modul, & evolusi:** Implementasi seluruh senjata utama, senjata otomatis, modul pasif, visual senjata di bodi kendaraan, dan 12 kombo evolusi Pusaka.
 * [ ] **2.3 Monster & boss gelombang 2–3:** Tambahkan monster lanjutan, sifat monster elite, boss lanjutan hingga Buto Ijo, dan mode 15 & 20 menit.
 * [ ] **2.4 Titik menarik peta:** Peti suplai, pos ronda (pulihkan HP), altar (upgrade langka + gerombolan), lumpur, dan panah penunjuk di tepi layar.
-* [ ] **2.5 Grafis & pengaturan:** Terapkan aset `.glb` Blender teroptimasi, ACES tone mapping, kabut, normal/roughness map hemat, preset kualitas (Rendah/Sedang/Tinggi) dengan penurunan otomatis jika FPS < 30, deteksi *software renderer* + pemberitahuan nyalakan akselerasi GPU di Chrome, dan pengaturan ukuran joystick.
+* [ ] **2.5 Grafis, VFX lanjutan & pengaturan:** Terapkan seluruh aset `.glb` Blender teroptimasi (opsi upgrade hero/monster via Blender atau AI 3D seperti Tripo yang sudah di-*retopo*), ACES tone mapping + *color grading* (*mood shift*), HDR/IBL 512 px, *emissive bloom* selektif, *Fresnel rim light*, tekstur tanah *procedural noise* + normal/roughness map, *GPU particles* (kunang-kunang/bara/cipratan lumpur), *decals* jejak ban & ledakan, *vertex animation* angin daun/kain, *soft shadows* selektif, *secondary motion*, opsi preset Tinggi (tiruan SSS/GI & DoF menu), preset kualitas (Rendah/Sedang/Tinggi) dengan penurunan otomatis jika FPS < 30, deteksi *software renderer* + pemberitahuan nyalakan akselerasi GPU di Chrome, dan pengaturan ukuran joystick.
 
 ---
 

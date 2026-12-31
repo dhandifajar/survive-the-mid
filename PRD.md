@@ -324,6 +324,10 @@ Kualitas paling terasa dari respons game terhadap pemain, jadi bagian ini dikerj
 - **Umpan balik pukulan:** monster berkedip, terpental, dan mengeluarkan partikel saat kena.
 - **Bobot kendaraan:** badan miring saat belok, roda memantul, lampu rem menyala, dan lumpur terciprat.
 - **Getaran layar:** dipakai untuk ledakan dan boss, bisa dikurangi atau dimatikan.
+- **Hitstop (jeda mikro):** jeda/perlambatan sangat singkat (25–50 ms) khusus momen berdampak besar seperti tabrakan *boost* atau membunuh elite/boss (bukan setiap peluru agar tetap mulus).
+- **Squash and stretch:** animasi elastis ringan saat monster melompat (mis. Pocong), terkena hantaman, atau saat suspensi kendaraan mendarat/menabrak.
+- **Secondary motion:** ayunan susulan (*follow-through*) ringan pada antena, lentera, kain hantu, atau aksesori hero/boss.
+- **Camera damping:** kamera mengikuti kendaraan secara halus (*exponential damping*), sudah diterapkan sejak Tahap 0.
 - **Keterbacaan:** serangan musuh selalu berwarna terang dan tidak tertutup efek.
 - **Peringatan suara:** tiap monster berbahaya punya suara khas sesuai arah datangnya.
 - **Tutorial singkat:** 60 detik pertama mengajarkan setir, tembak, dan upgrade.
@@ -336,18 +340,35 @@ Gaya visual memakai model 3D Blender yang lebih detail (mid-poly/semi-realistis,
 
 | Teknik | Keputusan | Penerapan hemat |
 | --- | --- | --- |
-| ACES tone mapping | Pakai, sejak awal | Sudah tersedia di Three.js |
-| Procedural noise | Pakai | Variasi tanah, lumpur, sebaran tanaman, goyang daun |
-| Particle system | Pakai | Satu sistem instancing dengan batas jumlah |
-| Normal map | Pakai, hemat | Tanah dan kendaraan, tekstur bersama |
-| Roughness map | Pakai, hemat | Lumpur basah yang mengilap |
-| HDRI lighting | Pakai, ukuran kecil | Lebar 512 px untuk suasana dan pantulan |
-| Soft shadows | Sedang dan Tinggi | Kendaraan dan objek besar; monster tetap bayangan bulat |
-| Volumetric fog | Ditiru | Kabut ketinggian dan beberapa lembar kabut transparan |
-| Subsurface scattering | Ditiru | Cahaya tepi pada kain kuntilanak dan daun |
-| Displacement map | Terbatas, Tinggi saja | Gundukan tanah di dekat pemain |
-| Motion blur | Opsional, mati bawaan | Saat boost cukup memakai garis kecepatan |
-| Sand simulation | Diganti | Jejak ban di lumpur lewat tekstur, tanpa simulasi butiran |
+| **Dipakai (Prioritas Tinggi)** | | |
+| Tone mapping (ACES) | Pakai, sejak awal | Sudah tersedia di Three.js untuk menormalkan kontras HDR |
+| Color grading | Pakai (Sedang–Tinggi) | Pengaturan keseimbangan warna & pergeseran *mood* saat boss/akhir run (panel *tuning* opsional) |
+| HDR lighting (IBL) | Pakai (hemat) | *Environment map* 360° kecil (512 px) untuk suasana malam & pantulan logam + *mood shift* |
+| Emissive bloom | Pakai (Sedang–Tinggi) | Bloom selektif resolusi setengah agar mata monster, orb XP, petir, dan obor berpendar lembut |
+| Fresnel rim light | Pakai | Sorotan tepi (*rim highlight*) agar kendaraan & monster terpisah jelas dari latar hutan gelap |
+| Soft shadows | Pakai (Sedang–Tinggi) | Kendaraan & pohon besar; monster tetap memakai *blob shadow* bulat |
+| Ambient occlusion | Pakai | *Baked vertex-color AO* di model Blender + *contact AO* ringan di tanah |
+| PBR materials | Pakai | Peta metalness/roughness terpadu hemat untuk bodi kendaraan, batu, dan lumpur |
+| Normal maps | Pakai, hemat | Detail tonjolan permukaan tanah dan kendaraan (tekstur bersama) |
+| Procedural noise | Pakai | Memecah pengulangan lantai tanah, variasi lumpur, dan sebaran vegetasi |
+| Decals | Pakai (pooled) | Jejak ban di lumpur, bekas ledakan meriam petasan, dan lingkaran garam |
+| GPU instancing | Pakai, sejak awal | Monster, orb XP, peluru, rumput, dan pepohonan berjumlah banyak |
+| GPU particles | Pakai (batas jumlah) | Kunang-kunang (*fireflies*), percikan peluru, cipratan lumpur, dan bara api obor |
+| Vertex animation | Pakai | Goyang angin ringan pada daun/rumput/pohon dan kibaran kain hantu lewat shader |
+| Volumetric fog | Ditiru (hemat) | Kabut ketinggian + lapisan kabut transparan + sorot kerucut lampu depan kendaraan (*headlight cones*) |
+| **Opsional / Preset Tinggi Saja** | | |
+| Subsurface scattering | Ditiru (Tinggi) | Cahaya tembus/wrap lembut pada kain hantu (kuntilanak/pocong) & daun |
+| Global illumination | Ditiru (Tinggi) | Cahaya pantul lokal hangat/biru di sekitar obor, pos ronda, & petir (tanpa *ray tracing*) |
+| 3D AI models (mis. Tripo) | Opsional (perlu kurasi) | Opsi peningkat model hero/monster/boss; **wajib** *retopo*/optimasi di Blender 5.3 agar tetap < 15 MB |
+| Depth of field | Opsional (mati saat main) | Bisa dipakai tipis saat menu utama atau modal *level-up*, dimatikan di gameplay padat |
+| Planar reflections | Diganti (hemat) | Terlalu berat di HP; diganti pantulan IBL + *roughness* rendah pada genangan `Mud_Puddle` |
+| Displacement map | Terbatas (Tinggi saja) | Gundukan tanah ringan di dekat pemain |
+| Motion blur | Opsional (mati bawaan) | Saat *boost* cukup memakai garis kecepatan |
+| **Tidak Dipakai (Tidak Relevan)** | | |
+| Gerstner waves | Tidak dipakai | Tema hutan mistis, tidak ada lautan/ombak |
+| Caustics | Tidak dipakai | Tidak ada perairan dangkal bawah air |
+| Coyote time | Tidak dipakai | Mekanik lompat platformer tepi tebing, tidak relevan untuk kendaraan *top-down* |
+| Sand simulation | Diganti | Jejak ban di lumpur lewat *decals*/tekstur, tanpa simulasi butiran |
 
 ## 21. Teknik optimasi
 
