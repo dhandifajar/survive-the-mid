@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { VEHICLE_MODELS } from '../data/assets';
 import { CAMERA_CONFIG } from '../data/camera';
 import { VEHICLES } from '../data/vehicles';
 import { BULLET_POOL_SIZE, PRIMARY_WEAPONS } from '../data/weapons';
@@ -219,7 +220,7 @@ export class GameRenderer {
   private loadVanModel(): void {
     const loader = new GLTFLoader();
     loader.load(
-      '/models/van.glb',
+      VEHICLE_MODELS.van,
       (gltf) => {
         if (this.disposed) {
           return;
@@ -233,7 +234,7 @@ export class GameRenderer {
       },
       undefined,
       (error) => {
-        console.warn('Gagal memuat /models/van.glb, memakai placeholder:', error);
+        console.warn(`Gagal memuat ${VEHICLE_MODELS.van}, memakai placeholder:`, error);
       },
     );
   }

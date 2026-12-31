@@ -5,8 +5,8 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 ## Status Saat Ini
 
 * **Tahap aktif:** Tahap 0 — Prototipe
-* **Tugas terakhir selesai:** Tahap 0, Tugas 0.4 (Bidik manual, tembak, reload, mode Auto, & object pooling peluru via InstancedMesh)
-* **Tugas berikutnya:** Tahap 0, Tugas 0.5 (Satu monster Tuyul placeholder + tumbukan lingkaran & spatial grid)
+* **Tugas terakhir selesai:** Produksi seluruh **27 aset 3D Blender 5.3** (`.glb` + `.blend` + `gallery_preview.blend`, total **2,74 MB** / batas 15 MB)
+* **Tugas berikutnya:** Tahap 0, Tugas 0.5 (Satu monster Tuyul + tumbukan lingkaran & spatial grid memakai `/models/monsters/tuyul.glb`)
 
 ---
 
@@ -29,6 +29,43 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 * [ ] Model monetisasi (gratis penuh / iklan / donasi)
 * [ ] Bahasa game (Indonesia saja atau ID + EN)
 * [ ] Budget aset, server, dan pemakaian agent AI
+
+---
+
+## Katalog Aset 3D Blender 5.3
+
+Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/blender/`, termasuk master showcase `gallery_preview.blend`) telah dibuat, diperiksa visual lewat `look`, dan diekspor tanpa kompresi Draco (`export_yup=True`, `export_vertex_color='MATERIAL'`, hadap depan `+Y` → Three.js `-Z`). **Total ukuran `.glb`: `2.877.260 B` (`2,74 MB`)** — jauh di bawah batas anggaran PRD (`15 MB`).
+
+| Kategori | File `.glb` | Isi / Item | Ukuran |
+| --- | --- | --- | ---: |
+| Kendaraan | `vehicles/van.glb` | Survivor Van (`TurretPivot`, `MuzzlePoint`, 4 roda) | `293.612 B` |
+| Kendaraan | `vehicles/pikap.glb` | Pikap Taktis Cepat (`TurretPivot`, `MuzzlePoint`, 4 roda) | `210.464 B` |
+| Kendaraan | `vehicles/truk.glb` | Truk Berat V-Plow (`TurretPivot`, `MuzzlePoint`, 4 roda) | `247.800 B` |
+| Monster | `monsters/tuyul.glb` | Tuyul (2 mesh: Body + Glow, siap `InstancedMesh`) | `56.200 B` |
+| Monster | `monsters/pocong.glb` | Pocong (kain kafan smooth 20-ring + mata emissive) | `40.188 B` |
+| Monster | `monsters/genderuwo.glb` | Genderuwo (besar, bahu lebar, mata menyala) | `57.748 B` |
+| Monster | `monsters/suster_ngesot.glb` | Suster Ngesot (siluet merayap rendah) | `29.832 B` |
+| Monster | `monsters/jerangkong.glb` | Jerangkong (kerangka tulang Nusantara) | `61.004 B` |
+| Monster | `monsters/leak.glb` | Leak (kepala terbang bertaring + api) | `31.108 B` |
+| Monster | `monsters/babi_ngepet.glb` | Babi Ngepet (bertaring & mata menyala) | `31.860 B` |
+| Monster | `monsters/banaspati.glb` | Banaspati (bola api berwajah obsidian marah) | `26.976 B` |
+| Monster | `monsters/kuntilanak.glb` | Kuntilanak (gaun putih & rambut panjang) | `29.420 B` |
+| Monster | `monsters/kuyang.glb` | Kuyang (kepala melayang + organ menyala) | `41.540 B` |
+| Monster | `monsters/sundel_bolong.glb` | Sundel Bolong (luka punggung terlihat dari 65°) | `37.920 B` |
+| Monster | `monsters/siluman_ular.glb` | Siluman Ular (tubuh ular melingkar halus) | `46.440 B` |
+| Monster | `monsters/wewe_gombel.glb` | Wewe Gombel (lentera gantung menyala) | `32.696 B` |
+| Monster | `monsters/jelangkung.glb` | Jelangkung (kepala batok, pena, cincin penyembuh) | `26.364 B` |
+| Boss | `bosses/raja_genderuwo.glb` | Raja Genderuwo | `68.392 B` |
+| Boss | `bosses/ratu_kuntilanak.glb` | Ratu Kuntilanak | `35.048 B` |
+| Boss | `bosses/banaspati_agung.glb` | Banaspati Agung (jendela api depan terbuka) | `45.912 B` |
+| Boss | `bosses/ular_raksasa.glb` | Ular Raksasa (Naga zamrud-emas bermahkota, `2.388` tris) | `59.100 B` |
+| Boss | `bosses/buto_ijo.glb` | Buto Ijo (boss akhir, kain *poleng* & gada berduri, `4.826` tris) | `274.500 B` |
+| Pack Lingkungan | `props/forest_props.glb` | 7 item: `Tree_Beringin`, `Tree_PineDark`, `Tree_DeadGnarled`, `Rock_BoulderA`, `Rock_BoulderB`, `Grave_Fence`, `Mud_Puddle` | `217.376 B` |
+| Pack POI | `props/poi_props.glb` | 3 item: `POI_SupplyCrate`, `POI_PosRonda`, `POI_Altar` | `167.452 B` |
+| Pack Pickup | `props/pickups.glb` | 3 item: `Orb_XP_Small`, `Orb_XP_Large`, `Boss_Chest` | `99.068 B` |
+| Pack Senjata | `weapons/primary_weapons.glb` | 8 senjata utama: `Wep_MachineGun`, `Wep_Shotgun`, `Wep_Flamethrower`, `Wep_Harpoon`, `Wep_BambooBow`, `Wep_FirecrackerCannon`, `Wep_NailGun`, `Wep_FlowerSprayer` | `219.860 B` |
+| Pack Modul | `weapons/auto_weapons.glb` | 15 modul (14 senjata otomatis + `Auto_SpikeBumper`) | `389.380 B` |
+| Showcase | `assets/blender/gallery_preview.blend` | Galeri master berisi seluruh 27 `.glb` (58 objek) dalam 5 baris rapi | `1.549.832 B` |
 
 ---
 
@@ -58,3 +95,8 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 * Memperbarui `PRD.md` (v0.2), `IMPLEMENTATION_PLAN.md`, `AGENTS.md`, dan `CATATAN.md`: arah visual bergeser dari *low-poly* ketat ke aset 3D detail/mid-poly Blender + rencana pemberitahuan aktivasi akselerasi GPU Chrome bagi pemain.
 * Membuat aset hero pertama di **Blender 5.3.1** (`assets/blender/van.blend` → `public/models/van.glb`, `7.844` segitiga, ~`287 KB`): **Survivor Van** berlapis armor, bullbar depan, kaca depan berpalang besi (*flush*), lampu depan/belakang & LED atap *emissive*, rak atap dengan peti taktis & jerigen, ban serep belakang, knalpot kembar, 4 roda off-road (`WheelPivot_FL/FR`, `Wheel_FL/FR/RL/RR`), serta turret senapan mesin berat (`TurretPivot`, `MuzzlePoint`).
 * Mengintegrasikan `/models/van.glb` ke `src/render/gameRenderer.ts` lewat `GLTFLoader` (fallback kotak saat loading, `TurretPivot` mengikuti bidikan + *muzzle flash* di `MuzzlePoint`, 4 roda berputar sesuai laju, roda depan belok mengikuti `steerAngle`, dan api boost kembar di belakang knalpot).
+* Membuat aset monster pertama di **Blender 5.3.1** (`assets/blender/tuyul.blend` → `public/models/tuyul.glb`, `2.220` segitiga, ~`55 KB`): **Tuyul** membungkuk berkepala botak besar dengan *vertex-color* + *baked fake AO* (`TuyulBody`, 1 primitive) dan mata menyala *emissive* (`TuyulEyes`, 1 primitive) — siap dipakai `InstancedMesh` (200–400 monster hanya 2 draw call) di Tugas 0.5 & 0.6.
+* Merapikan struktur folder aset ke `vehicles/`, `monsters/`, `bosses/`, `props/`, dan `weapons/`, membuat manifest tipe-aman `src/data/assets.ts`, memindahkan path Van di `src/render/gameRenderer.ts` ke `/models/vehicles/van.glb`, serta menambahkan `*.blend1` / `*.blend2` ke `.gitignore`.
+* Menyelesaikan seluruh **27 aset 3D Blender 5.3** (`vehicles/`: 3, `monsters/`: 14, `bosses/`: 5, `props/`: 3 pack berisi 13 item, `weapons/`: 2 pack berisi 23 item), seluruhnya terverifikasi visual via `look`, dengan total ukuran `.glb` **2,74 MB** (target PRD < 15 MB).
+* Membuat master galeri `assets/blender/gallery_preview.blend` yang mengimpor seluruh 27 `.glb` (58 objek top-level) tersusun rapi dalam 5 baris tanpa tumpang tindih untuk inspeksi langsung di Blender 5.3.
+* Verifikasi akhir lulus: `npm run build` sukses (exit 0), `public/models/` = 27 `.glb`, `dist/models/` = 27 `.glb`, `assets/blender/` = 28 `.blend`, serta audit isolasi `src/simulation/` bersih (`CLEAN`).
