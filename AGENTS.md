@@ -9,6 +9,7 @@ Dokumen ini adalah panduan permanen untuk setiap sesi pengembangan **Survive The
 3. **Jelaskan rencana singkat sebelum coding:** Sebutkan file yang akan dibuat/diubah dan pendekatan teknisnya.
 4. **Sertakan cara mengecek hasil:** Di akhir sesi, jelaskan langkah konkret untuk menguji di PC dan/atau HP.
 5. **Perbarui catatan:** Setiap kali tugas selesai, catat progres, keputusan teknis, dan kendala di `CATATAN.md`.
+6. **Jangan commit/push langsung ke repo — siapkan skrip Git saja:** Agent dilarang menjalankan `git commit` atau `git push` secara otomatis. Di akhir sesi setelah verifikasi selesai, selalu berikan skrip perintah Git siap salin agar pemilik proyek melakukan commit dan push sendiri.
 
 ## 2. Aturan Arsitektur (Jangan Dilanggar Sejak Hari Pertama)
 

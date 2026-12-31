@@ -1,0 +1,47 @@
+# CATATAN.md — Devlog & Memori Proyek (Survive The-mid)
+
+File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa lintas sesi agar pengembangan tidak mulai dari nol.
+
+## Status Saat Ini
+
+* **Tahap aktif:** Tahap 0 — Prototipe
+* **Tugas terakhir selesai:** Tahap 0, Tugas 0.1 (Setup proyek Vite + TypeScript + Three.js & rapikan nama file dokumentasi)
+* **Tugas berikutnya:** Tahap 0, Tugas 0.2 (Kendaraan kotak bisa disetir WASD/joystick + kamera ~65°)
+
+---
+
+## Keputusan yang Sudah Dikunci
+
+* **Nama game:** Survive The-mid
+* **Stack klien:** Vite + TypeScript + Three.js
+* **Stack mabar (rencana):** Node.js + Colyseus
+* **Tumbukan:** Lingkaran sederhana + spatial grid
+* **Alur Git:** Agent tidak menjalankan commit/push langsung; hanya menyiapkan skrip siap salin untuk pemilik proyek
+* **Pemisahan modul:** `src/simulation/` murni TypeScript (tanpa Three.js/DOM/`window`), `src/render/` hanya membaca `state`
+
+## Keputusan yang Masih Terbuka
+
+* [ ] Persetujuan final tema mistis Nusantara
+* [ ] Perbandingan kamera tetap 65° vs kamera ikut berputar (diuji di Tahap 0)
+* [ ] Model monetisasi (gratis penuh / iklan / donasi)
+* [ ] Bahasa game (Indonesia saja atau ID + EN)
+* [ ] Budget aset, server, dan pemakaian agent AI
+
+---
+
+## Catatan Uji Performa (FPS)
+
+| Tanggal | Tahap / Tugas | Perangkat | Jumlah Monster | FPS | Catatan |
+| --- | --- | --- | --- | --- | --- |
+| - | - | - | - | - | Belum ada pengujian |
+
+---
+
+## Log Sesi
+
+### 31 Desember 2026
+* Menyusun `PRD.md` v0.1 dengan nama game **Survive The-mid**.
+* Membuat `AGENTS.md`, `CATATAN.md`, dan `IMPLEMENTATION_PLAN.md` sebagai fondasi kerja bersama agent AI.
+* Merapikan nama file dokumentasi menjadi `PRD.md`, `AGENTS.md`, `CATATAN.md`, dan `IMPLEMENTATION_PLAN.md`.
+* Menambahkan aturan wajib di `AGENTS.md` agar agent tidak melakukan `git commit`/`git push` langsung dan selalu memberikan skrip Git siap salin.
+* Menyelesaikan Tahap 0, Tugas 0.1: setup Vite + TypeScript (strict) + Three.js dengan struktur `src/simulation/`, `src/render/`, `src/input/`, dan `src/data/`, lantai berkabut, placeholder kendaraan Van dalam array `vehicles`, penghitung FPS/ms/draw call, serta akses LAN (`--host`).
