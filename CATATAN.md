@@ -5,8 +5,8 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 ## Status Saat Ini
 
 * **Tahap aktif:** Tahap 0 — Prototipe
-* **Tugas terakhir selesai:** Tahap 0, Tugas 0.2 (Kendaraan kotak bisa disetir WASD/joystick, radius belok, boost, dan kamera ~65° mengikuti)
-* **Tugas berikutnya:** Tahap 0, Tugas 0.3 (Uji variasi kamera: toggle cepat kamera arah tetap vs kamera ikut berputar)
+* **Tugas terakhir selesai:** Tahap 0, Tugas 0.3 (Toggle cepat kamera Tetap 65° vs Ikut 45° siap diuji)
+* **Tugas berikutnya:** Kunci pilihan kamera dari uji 0.3, lalu lanjut Tahap 0, Tugas 0.4 (Bidik, tembak, reload, & mode Auto)
 
 ---
 
@@ -46,3 +46,6 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 * Menambahkan aturan wajib di `AGENTS.md` agar agent tidak melakukan `git commit`/`git push` langsung dan selalu memberikan skrip Git siap salin.
 * Menyelesaikan Tahap 0, Tugas 0.1: setup Vite + TypeScript (strict) + Three.js dengan struktur `src/simulation/`, `src/render/`, `src/input/`, dan `src/data/`, lantai berkabut, placeholder kendaraan Van dalam array `vehicles`, penghitung FPS/ms/draw call, serta akses LAN (`--host`).
 * Menyelesaikan Tahap 0, Tugas 0.2: setir berbasis arah dengan radius belok, grip lateral, dan boost (durasi + cooldown) di `src/simulation/` (angka di `src/data/vehicles.ts`), input PC (`WASD`/Panah + `Spasi`) dan multi-touch HP (`TouchControls` joystick kiri + tombol `BOOST` kanan), kamera atas ~65° smooth follow dengan zoom-out saat ngebut/boost, lantai + grid snapping tanpa batas, bodi miring saat belok, api boost, serta HUD kecepatan/boost.
+
+### 1 Januari 2027
+* Menyelesaikan Tahap 0, Tugas 0.3: menambahkan toggle cepat kamera (`CameraToggle` di kiri atas & pintasan `C`) untuk membandingkan preset **Tetap 65°** vs **Ikut 45°** (`src/data/camera.ts`), proyeksi input berbasis `cameraYaw` di `src/input/inputManager.ts` (tanpa menyentuh `src/simulation/`), serta upgrade grid lantai dua skala (2m minor + 10m major seragam). Keputusan final kamera masih menunggu hasil uji main.

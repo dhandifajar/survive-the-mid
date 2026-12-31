@@ -1,6 +1,7 @@
 import './style.css';
 import { VEHICLES } from './data/vehicles';
 import { InputManager } from './input/inputManager';
+import { CameraToggle } from './render/cameraToggle';
 import { DriveHud } from './render/driveHud';
 import { FpsCounter } from './render/fpsCounter';
 import { GameRenderer } from './render/gameRenderer';
@@ -19,6 +20,9 @@ const inputManager = new InputManager(
 const gameRenderer = new GameRenderer(container);
 const fpsCounter = new FpsCounter(container);
 const driveHud = new DriveHud(container);
+new CameraToggle(container, gameRenderer.getCameraMode(), () =>
+  gameRenderer.toggleCameraMode(),
+);
 
 let lastTime = performance.now();
 
@@ -27,7 +31,7 @@ function loop(now: number): void {
   lastTime = now;
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
 
-  inputManager.update();
+  inputManager.update(gameRenderer.getCameraYaw());
   stepSimulation(state, inputManager.getCommands(), dt);
   gameRenderer.render(state, dt);
   fpsCounter.update(rawDt, gameRenderer.getDrawCalls());

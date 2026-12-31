@@ -1,15 +1,26 @@
 import * as THREE from 'three';
+import { CAMERA_PRESETS, type CameraMode } from '../data/camera';
 import { VEHICLES } from '../data/vehicles';
 import type { SimulationState, VehicleState } from '../simulation/types';
 
-const CAMERA_PITCH_RAD = (65 * Math.PI) / 180;
-const CAMERA_SIN_PITCH = Math.sin(CAMERA_PITCH_RAD);
-const CAMERA_COS_PITCH = Math.cos(CAMERA_PITCH_RAD);
-const CAMERA_BASE_DISTANCE = 24;
-const CAMERA_SPEED_ZOOM_FACTOR = 3.2;
 const FLOOR_SIZE = 160;
-const GRID_DIVISIONS = 80;
-const GRID_CELL_SIZE = FLOOR_SIZE / GRID_DIVISIONS;
+const MINOR_GRID_DIVISIONS = 80;
+const MINOR_GRID_CELL_SIZE = FLOOR_SIZE / MINOR_GRID_DIVISIONS; // 2
+const MAJOR_GRID_DIVISIONS = 16;
+const MAJOR_GRID_CELL_SIZE = FLOOR_SIZE / MAJOR_GRID_DIVISIONS; // 10
+
+function normalizeAngle(angle: number): number {
+  const twoPi = Math.PI * 2;
+  let wrapped = (angle + Math.PI) % twoPi;
+  if (wrapped < 0) {
+    wrapped += twoPi;
+  }
+  return wrapped - Math.PI;
+}
+
+function shortestAngleDiff(current: number, target: number): number {
+  return normalizeAngle(target - current);
+}
 
 interface VehicleVisual {
   root: THREE.Group;
@@ -28,11 +39,17 @@ export class GameRenderer {
   private readonly onResizeBound: () => void;
 
   private floorMesh!: THREE.Mesh;
-  private gridHelper!: THREE.GridHelper;
+  private minorGrid!: THREE.GridHelper;
+  private majorGrid!: THREE.GridHelper;
+
+  private cameraMode: CameraMode = 'fixed';
   private cameraInitialized = false;
   private cameraTargetX = 0;
   private cameraTargetZ = 0;
-  private currentCameraDistance = CAMERA_BASE_DISTANCE;
+  private currentCameraYaw = 0;
+  private currentCameraPitch = (CAMERA_PRESETS.fixed.pitchDeg * Math.PI) / 180;
+  private currentCameraDistance = CAMERA_PRESETS.fixed.baseDistance;
+  private currentLookAhead = CAMERA_PRESETS.fixed.lookAhead;
   private flamePulseTime = 0;
 
   constructor(container: HTMLElement) {
@@ -43,13 +60,13 @@ export class GameRenderer {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0f172a);
-    this.scene.fog = new THREE.Fog(0x0f172a, 32, 88);
+    this.scene.fog = new THREE.Fog(0x0f172a, 34, 92);
 
     this.camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 200);
     this.camera.position.set(
       0,
-      CAMERA_BASE_DISTANCE * CAMERA_SIN_PITCH,
-      CAMERA_BASE_DISTANCE * CAMERA_COS_PITCH,
+      this.currentCameraDistance * Math.sin(this.currentCameraPitch),
+      this.currentCameraDistance * Math.cos(this.currentCameraPitch),
     );
     this.camera.lookAt(0, 0, 0);
 
@@ -69,6 +86,23 @@ export class GameRenderer {
 
     this.onResizeBound = () => this.handleResize();
     window.addEventListener('resize', this.onResizeBound);
+  }
+
+  public getCameraMode(): CameraMode {
+    return this.cameraMode;
+  }
+
+  public setCameraMode(mode: CameraMode): void {
+    this.cameraMode = mode;
+  }
+
+  public toggleCameraMode(): CameraMode {
+    this.cameraMode = this.cameraMode === 'fixed' ? 'follow' : 'fixed';
+    return this.cameraMode;
+  }
+
+  public getCameraYaw(): number {
+    return this.currentCameraYaw;
   }
 
   private setupLights(): void {
@@ -91,16 +125,31 @@ export class GameRenderer {
     this.floorMesh.rotation.x = -Math.PI / 2;
     this.scene.add(this.floorMesh);
 
-    this.gridHelper = new THREE.GridHelper(
+    // Uniform-color dual-scale grids avoid jumping center axis lines
+    this.minorGrid = new THREE.GridHelper(
       FLOOR_SIZE,
-      GRID_DIVISIONS,
-      0x334155,
+      MINOR_GRID_DIVISIONS,
+      0x223042,
       0x223042,
     );
-    this.gridHelper.position.y = 0.01;
-    this.scene.add(this.gridHelper);
+    this.minorGrid.position.y = 0.01;
+    this.scene.add(this.minorGrid);
 
-    this.disposables.push(floorGeometry, floorMaterial, this.gridHelper);
+    this.majorGrid = new THREE.GridHelper(
+      FLOOR_SIZE,
+      MAJOR_GRID_DIVISIONS,
+      0x3b4f68,
+      0x3b4f68,
+    );
+    this.majorGrid.position.y = 0.015;
+    this.scene.add(this.majorGrid);
+
+    this.disposables.push(
+      floorGeometry,
+      floorMaterial,
+      this.minorGrid,
+      this.majorGrid,
+    );
   }
 
   private createVehicleVisual(vehicle: VehicleState): VehicleVisual {
@@ -226,40 +275,84 @@ export class GameRenderer {
     const primary = state.vehicles[0];
     if (primary) {
       const config = VEHICLES[primary.typeId];
+      const preset = CAMERA_PRESETS[this.cameraMode];
+      const targetPitch = (preset.pitchDeg * Math.PI) / 180;
+      const targetYaw = this.cameraMode === 'follow' ? primary.heading : 0;
       const targetDistance =
-        CAMERA_BASE_DISTANCE +
-        Math.min(primary.speed / config.maxSpeed, 1.8) * CAMERA_SPEED_ZOOM_FACTOR;
+        preset.baseDistance +
+        Math.min(primary.speed / config.maxSpeed, 1.8) * preset.speedZoomFactor;
+      const targetLookAhead = preset.lookAhead;
 
       if (!this.cameraInitialized) {
         this.cameraInitialized = true;
         this.cameraTargetX = primary.position.x;
         this.cameraTargetZ = primary.position.z;
+        this.currentCameraYaw = targetYaw;
+        this.currentCameraPitch = targetPitch;
         this.currentCameraDistance = targetDistance;
+        this.currentLookAhead = targetLookAhead;
       } else {
-        const followBlend = 1 - Math.exp(-10 * dt);
-        const zoomBlend = 1 - Math.exp(-5 * dt);
-        this.cameraTargetX += (primary.position.x - this.cameraTargetX) * followBlend;
-        this.cameraTargetZ += (primary.position.z - this.cameraTargetZ) * followBlend;
+        const followBlend = 1 - Math.exp(-preset.followDamping * dt);
+        const zoomBlend = 1 - Math.exp(-preset.zoomDamping * dt);
+        const yawBlend = 1 - Math.exp(-preset.yawDamping * dt);
+        const pitchBlend = 1 - Math.exp(-preset.pitchDamping * dt);
+
+        this.cameraTargetX +=
+          (primary.position.x - this.cameraTargetX) * followBlend;
+        this.cameraTargetZ +=
+          (primary.position.z - this.cameraTargetZ) * followBlend;
         this.currentCameraDistance +=
           (targetDistance - this.currentCameraDistance) * zoomBlend;
+        this.currentCameraPitch +=
+          (targetPitch - this.currentCameraPitch) * pitchBlend;
+        this.currentLookAhead +=
+          (targetLookAhead - this.currentLookAhead) * pitchBlend;
+
+        const yawDiff = shortestAngleDiff(this.currentCameraYaw, targetYaw);
+        this.currentCameraYaw = normalizeAngle(
+          this.currentCameraYaw + yawDiff * yawBlend,
+        );
+        if (
+          this.cameraMode === 'fixed' &&
+          Math.abs(this.currentCameraYaw) < 0.0005
+        ) {
+          this.currentCameraYaw = 0;
+        }
       }
 
-      const offsetY = this.currentCameraDistance * CAMERA_SIN_PITCH;
-      const offsetZ = this.currentCameraDistance * CAMERA_COS_PITCH;
-      this.camera.position.set(
-        this.cameraTargetX,
-        offsetY,
-        this.cameraTargetZ + offsetZ,
-      );
-      this.camera.lookAt(this.cameraTargetX, 0, this.cameraTargetZ);
+      const sinYaw = Math.sin(this.currentCameraYaw);
+      const cosYaw = Math.cos(this.currentCameraYaw);
+      const focusX = this.cameraTargetX - sinYaw * this.currentLookAhead;
+      const focusZ = this.cameraTargetZ - cosYaw * this.currentLookAhead;
+      const horizDist =
+        this.currentCameraDistance * Math.cos(this.currentCameraPitch);
+      const offsetY =
+        this.currentCameraDistance * Math.sin(this.currentCameraPitch);
 
-      // Snap floor & grid to cell boundaries for seamless infinite driving
-      const snapX =
-        Math.round(primary.position.x / GRID_CELL_SIZE) * GRID_CELL_SIZE;
-      const snapZ =
-        Math.round(primary.position.z / GRID_CELL_SIZE) * GRID_CELL_SIZE;
-      this.floorMesh.position.set(snapX, 0, snapZ);
-      this.gridHelper.position.set(snapX, 0.01, snapZ);
+      this.camera.position.set(
+        focusX + sinYaw * horizDist,
+        offsetY,
+        focusZ + cosYaw * horizDist,
+      );
+      this.camera.lookAt(focusX, 0, focusZ);
+
+      // Snap floor and dual-scale grids to their respective cell boundaries
+      const minorSnapX =
+        Math.round(primary.position.x / MINOR_GRID_CELL_SIZE) *
+        MINOR_GRID_CELL_SIZE;
+      const minorSnapZ =
+        Math.round(primary.position.z / MINOR_GRID_CELL_SIZE) *
+        MINOR_GRID_CELL_SIZE;
+      this.floorMesh.position.set(minorSnapX, 0, minorSnapZ);
+      this.minorGrid.position.set(minorSnapX, 0.01, minorSnapZ);
+
+      const majorSnapX =
+        Math.round(primary.position.x / MAJOR_GRID_CELL_SIZE) *
+        MAJOR_GRID_CELL_SIZE;
+      const majorSnapZ =
+        Math.round(primary.position.z / MAJOR_GRID_CELL_SIZE) *
+        MAJOR_GRID_CELL_SIZE;
+      this.majorGrid.position.set(majorSnapX, 0.015, majorSnapZ);
     }
 
     this.renderer.render(this.scene, this.camera);

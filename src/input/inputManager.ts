@@ -66,7 +66,7 @@ export class InputManager {
     window.addEventListener('blur', this.onBlurBound);
   }
 
-  public update(): void {
+  public update(cameraYaw = 0): void {
     const cmd = this.commands[0];
     if (!cmd) {
       return;
@@ -89,12 +89,17 @@ export class InputManager {
     const touchX = this.touchControls.moveX;
     const touchZ = this.touchControls.moveZ;
 
-    if (touchX !== 0 || touchZ !== 0) {
-      cmd.moveX = touchX;
-      cmd.moveZ = touchZ;
+    const inX = touchX !== 0 || touchZ !== 0 ? touchX : kbX;
+    const inZ = touchX !== 0 || touchZ !== 0 ? touchZ : kbZ;
+
+    if (cameraYaw === 0 || (inX === 0 && inZ === 0)) {
+      cmd.moveX = inX;
+      cmd.moveZ = inZ;
     } else {
-      cmd.moveX = kbX;
-      cmd.moveZ = kbZ;
+      const cosYaw = Math.cos(cameraYaw);
+      const sinYaw = Math.sin(cameraYaw);
+      cmd.moveX = inX * cosYaw + inZ * sinYaw;
+      cmd.moveZ = -inX * sinYaw + inZ * cosYaw;
     }
 
     cmd.boost = this.keys.has('Space') || this.touchControls.boostPressed;
