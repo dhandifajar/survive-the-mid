@@ -1,5 +1,7 @@
 import './style.css';
+import { VEHICLES } from './data/vehicles';
 import { InputManager } from './input/inputManager';
+import { DriveHud } from './render/driveHud';
 import { FpsCounter } from './render/fpsCounter';
 import { GameRenderer } from './render/gameRenderer';
 import { createSimulationState, stepSimulation } from './simulation/world';
@@ -10,9 +12,13 @@ if (!container) {
 }
 
 const state = createSimulationState();
-const inputManager = new InputManager(state.vehicles.map((vehicle) => vehicle.id));
+const inputManager = new InputManager(
+  state.vehicles.map((vehicle) => vehicle.id),
+  container,
+);
 const gameRenderer = new GameRenderer(container);
 const fpsCounter = new FpsCounter(container);
+const driveHud = new DriveHud(container);
 
 let lastTime = performance.now();
 
@@ -21,9 +27,21 @@ function loop(now: number): void {
   lastTime = now;
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
 
+  inputManager.update();
   stepSimulation(state, inputManager.getCommands(), dt);
-  gameRenderer.render(state);
+  gameRenderer.render(state, dt);
   fpsCounter.update(rawDt, gameRenderer.getDrawCalls());
+
+  const primary = state.vehicles[0];
+  if (primary) {
+    const config = VEHICLES[primary.typeId];
+    const cooldownRatio =
+      config.boostCooldown > 0
+        ? Math.max(0, Math.min(1, primary.boostCooldown / config.boostCooldown))
+        : 0;
+    driveHud.update(primary);
+    inputManager.syncBoostFeedback(primary.isBoosting, cooldownRatio);
+  }
 
   requestAnimationFrame(loop);
 }

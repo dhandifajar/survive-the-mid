@@ -8,7 +8,7 @@ Checklist pengerjaan bertahap dari Tahap 0 hingga Tahap 4. Kerjakan berurutan da
 **Syarat selesai:** Kontrol enak di PC & HP; 200 monster mencapai minimal 30 FPS di HP menengah.
 
 * [x] **0.1 Setup proyek:** Inisialisasi Vite + TypeScript + Three.js, pisahkan folder `simulation/`, `render/`, `input/`, `data/`. Tampilkan lantai, satu kotak kendaraan, dan penghitung FPS. Pastikan bisa diakses dari HP via Wi-Fi lokal.
-* [ ] **0.2 Kendaraan & kamera:** Kendaraan kotak bisa disetir (WASD di PC, joystick kiri di HP) dengan radius belok dan boost. Kamera mengikuti dari atas (sudut ~65°, arah tetap).
+* [x] **0.2 Kendaraan & kamera:** Kendaraan kotak bisa disetir (WASD di PC, joystick kiri di HP) dengan radius belok dan boost. Kamera mengikuti dari atas (sudut ~65°, arah tetap).
 * [ ] **0.3 Uji variasi kamera:** Tambahkan opsi toggle cepat untuk membandingkan kamera arah tetap vs kamera ikut berputar di belakang kendaraan, lalu kunci pilihan terbaik.
 * [ ] **0.4 Bidik, tembak, & mode Auto:** Bidik manual (mouse / joystick kanan), tembak, reload, dan toggle mode Auto (membidik & menembak musuh terdekat). Gunakan *object pooling* untuk peluru.
 * [ ] **0.5 Satu monster & tumbukan:** Tambahkan 1 jenis monster (Tuyul placeholder) yang mengejar kendaraan menggunakan tumbukan lingkaran + *spatial grid*. HP monster dan kendaraan berkurang dengan benar.

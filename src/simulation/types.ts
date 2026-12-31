@@ -23,6 +23,11 @@ export interface VehicleState {
   position: Vec2;
   velocity: Vec2;
   heading: number;
+  speed: number;
+  steerAngle: number;
+  isBoosting: boolean;
+  boostRemaining: number;
+  boostCooldown: number;
   hp: number;
   maxHp: number;
   width: number;
