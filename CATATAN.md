@@ -5,8 +5,8 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 ## Status Saat Ini
 
 * **Tahap aktif:** Tahap 0 — Prototipe
-* **Tugas terakhir selesai:** Tahap 0, Tugas 0.3 (Toggle cepat kamera Tetap 65° vs Ikut 45° siap diuji)
-* **Tugas berikutnya:** Kunci pilihan kamera dari uji 0.3, lalu lanjut Tahap 0, Tugas 0.4 (Bidik, tembak, reload, & mode Auto)
+* **Tugas terakhir selesai:** Tahap 0, Tugas 0.3 (Uji variasi kamera selesai — kamera dikunci ke Tetap 65°)
+* **Tugas berikutnya:** Tahap 0, Tugas 0.4 (Bidik, tembak, reload, & mode Auto dengan object pooling)
 
 ---
 
@@ -18,11 +18,12 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 * **Tumbukan:** Lingkaran sederhana + spatial grid
 * **Alur Git:** Agent tidak menjalankan commit/push langsung; hanya menyiapkan skrip siap salin untuk pemilik proyek
 * **Pemisahan modul:** `src/simulation/` murni TypeScript (tanpa Three.js/DOM/`window`), `src/render/` hanya membaca `state`
+* **Kamera:** Arah tetap ~65° dari atas (hasil uji Tahap 0.3)
 
 ## Keputusan yang Masih Terbuka
 
 * [ ] Persetujuan final tema mistis Nusantara
-* [ ] Perbandingan kamera tetap 65° vs kamera ikut berputar (diuji di Tahap 0)
+* [x] Perbandingan kamera tetap 65° vs kamera ikut berputar (diuji di Tahap 0) — dikunci ke **Tetap 65°**
 * [ ] Model monetisasi (gratis penuh / iklan / donasi)
 * [ ] Bahasa game (Indonesia saja atau ID + EN)
 * [ ] Budget aset, server, dan pemakaian agent AI
@@ -49,3 +50,4 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 
 ### 1 Januari 2027
 * Menyelesaikan Tahap 0, Tugas 0.3: menambahkan toggle cepat kamera (`CameraToggle` di kiri atas & pintasan `C`) untuk membandingkan preset **Tetap 65°** vs **Ikut 45°** (`src/data/camera.ts`), proyeksi input berbasis `cameraYaw` di `src/input/inputManager.ts` (tanpa menyentuh `src/simulation/`), serta upgrade grid lantai dua skala (2m minor + 10m major seragam). Keputusan final kamera masih menunggu hasil uji main.
+* Keputusan kamera dikunci ke **Tetap 65°**; tombol toggle uji sementara dan kode mode kamera `follow` dibersihkan agar kode tetap ringkas, sementara grid lantai dua skala (2m/10m) tetap dipertahankan.

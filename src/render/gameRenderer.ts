@@ -1,26 +1,17 @@
 import * as THREE from 'three';
-import { CAMERA_PRESETS, type CameraMode } from '../data/camera';
+import { CAMERA_CONFIG } from '../data/camera';
 import { VEHICLES } from '../data/vehicles';
 import type { SimulationState, VehicleState } from '../simulation/types';
+
+const CAMERA_PITCH_RAD = (CAMERA_CONFIG.pitchDeg * Math.PI) / 180;
+const CAMERA_SIN_PITCH = Math.sin(CAMERA_PITCH_RAD);
+const CAMERA_COS_PITCH = Math.cos(CAMERA_PITCH_RAD);
 
 const FLOOR_SIZE = 160;
 const MINOR_GRID_DIVISIONS = 80;
 const MINOR_GRID_CELL_SIZE = FLOOR_SIZE / MINOR_GRID_DIVISIONS; // 2
 const MAJOR_GRID_DIVISIONS = 16;
 const MAJOR_GRID_CELL_SIZE = FLOOR_SIZE / MAJOR_GRID_DIVISIONS; // 10
-
-function normalizeAngle(angle: number): number {
-  const twoPi = Math.PI * 2;
-  let wrapped = (angle + Math.PI) % twoPi;
-  if (wrapped < 0) {
-    wrapped += twoPi;
-  }
-  return wrapped - Math.PI;
-}
-
-function shortestAngleDiff(current: number, target: number): number {
-  return normalizeAngle(target - current);
-}
 
 interface VehicleVisual {
   root: THREE.Group;
@@ -42,14 +33,10 @@ export class GameRenderer {
   private minorGrid!: THREE.GridHelper;
   private majorGrid!: THREE.GridHelper;
 
-  private cameraMode: CameraMode = 'fixed';
   private cameraInitialized = false;
   private cameraTargetX = 0;
   private cameraTargetZ = 0;
-  private currentCameraYaw = 0;
-  private currentCameraPitch = (CAMERA_PRESETS.fixed.pitchDeg * Math.PI) / 180;
-  private currentCameraDistance = CAMERA_PRESETS.fixed.baseDistance;
-  private currentLookAhead = CAMERA_PRESETS.fixed.lookAhead;
+  private currentCameraDistance = CAMERA_CONFIG.baseDistance;
   private flamePulseTime = 0;
 
   constructor(container: HTMLElement) {
@@ -65,8 +52,8 @@ export class GameRenderer {
     this.camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 200);
     this.camera.position.set(
       0,
-      this.currentCameraDistance * Math.sin(this.currentCameraPitch),
-      this.currentCameraDistance * Math.cos(this.currentCameraPitch),
+      this.currentCameraDistance * CAMERA_SIN_PITCH,
+      this.currentCameraDistance * CAMERA_COS_PITCH,
     );
     this.camera.lookAt(0, 0, 0);
 
@@ -86,23 +73,6 @@ export class GameRenderer {
 
     this.onResizeBound = () => this.handleResize();
     window.addEventListener('resize', this.onResizeBound);
-  }
-
-  public getCameraMode(): CameraMode {
-    return this.cameraMode;
-  }
-
-  public setCameraMode(mode: CameraMode): void {
-    this.cameraMode = mode;
-  }
-
-  public toggleCameraMode(): CameraMode {
-    this.cameraMode = this.cameraMode === 'fixed' ? 'follow' : 'fixed';
-    return this.cameraMode;
-  }
-
-  public getCameraYaw(): number {
-    return this.currentCameraYaw;
   }
 
   private setupLights(): void {
@@ -275,27 +245,19 @@ export class GameRenderer {
     const primary = state.vehicles[0];
     if (primary) {
       const config = VEHICLES[primary.typeId];
-      const preset = CAMERA_PRESETS[this.cameraMode];
-      const targetPitch = (preset.pitchDeg * Math.PI) / 180;
-      const targetYaw = this.cameraMode === 'follow' ? primary.heading : 0;
       const targetDistance =
-        preset.baseDistance +
-        Math.min(primary.speed / config.maxSpeed, 1.8) * preset.speedZoomFactor;
-      const targetLookAhead = preset.lookAhead;
+        CAMERA_CONFIG.baseDistance +
+        Math.min(primary.speed / config.maxSpeed, 1.8) *
+          CAMERA_CONFIG.speedZoomFactor;
 
       if (!this.cameraInitialized) {
         this.cameraInitialized = true;
         this.cameraTargetX = primary.position.x;
         this.cameraTargetZ = primary.position.z;
-        this.currentCameraYaw = targetYaw;
-        this.currentCameraPitch = targetPitch;
         this.currentCameraDistance = targetDistance;
-        this.currentLookAhead = targetLookAhead;
       } else {
-        const followBlend = 1 - Math.exp(-preset.followDamping * dt);
-        const zoomBlend = 1 - Math.exp(-preset.zoomDamping * dt);
-        const yawBlend = 1 - Math.exp(-preset.yawDamping * dt);
-        const pitchBlend = 1 - Math.exp(-preset.pitchDamping * dt);
+        const followBlend = 1 - Math.exp(-CAMERA_CONFIG.followDamping * dt);
+        const zoomBlend = 1 - Math.exp(-CAMERA_CONFIG.zoomDamping * dt);
 
         this.cameraTargetX +=
           (primary.position.x - this.cameraTargetX) * followBlend;
@@ -303,38 +265,16 @@ export class GameRenderer {
           (primary.position.z - this.cameraTargetZ) * followBlend;
         this.currentCameraDistance +=
           (targetDistance - this.currentCameraDistance) * zoomBlend;
-        this.currentCameraPitch +=
-          (targetPitch - this.currentCameraPitch) * pitchBlend;
-        this.currentLookAhead +=
-          (targetLookAhead - this.currentLookAhead) * pitchBlend;
-
-        const yawDiff = shortestAngleDiff(this.currentCameraYaw, targetYaw);
-        this.currentCameraYaw = normalizeAngle(
-          this.currentCameraYaw + yawDiff * yawBlend,
-        );
-        if (
-          this.cameraMode === 'fixed' &&
-          Math.abs(this.currentCameraYaw) < 0.0005
-        ) {
-          this.currentCameraYaw = 0;
-        }
       }
 
-      const sinYaw = Math.sin(this.currentCameraYaw);
-      const cosYaw = Math.cos(this.currentCameraYaw);
-      const focusX = this.cameraTargetX - sinYaw * this.currentLookAhead;
-      const focusZ = this.cameraTargetZ - cosYaw * this.currentLookAhead;
-      const horizDist =
-        this.currentCameraDistance * Math.cos(this.currentCameraPitch);
-      const offsetY =
-        this.currentCameraDistance * Math.sin(this.currentCameraPitch);
-
+      const offsetY = this.currentCameraDistance * CAMERA_SIN_PITCH;
+      const offsetZ = this.currentCameraDistance * CAMERA_COS_PITCH;
       this.camera.position.set(
-        focusX + sinYaw * horizDist,
+        this.cameraTargetX,
         offsetY,
-        focusZ + cosYaw * horizDist,
+        this.cameraTargetZ + offsetZ,
       );
-      this.camera.lookAt(focusX, 0, focusZ);
+      this.camera.lookAt(this.cameraTargetX, 0, this.cameraTargetZ);
 
       // Snap floor and dual-scale grids to their respective cell boundaries
       const minorSnapX =

@@ -50,7 +50,7 @@ export class DriveHud {
 
     this.hint = document.createElement('div');
     this.hint.id = 'controls-hint';
-    this.hint.textContent = 'WASD: Setir · Spasi: Boost · C: Ganti Kamera';
+    this.hint.textContent = 'WASD: Setir · Spasi: Boost';
     container.appendChild(this.hint);
   }
 
