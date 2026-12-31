@@ -20,6 +20,12 @@ export interface VehicleConfig {
   lateralGrip: number;
   boostDuration: number;
   boostCooldown: number;
+  collisionRadius: number;
+  ramMinSpeed: number;
+  ramDamage: number;
+  boostRamDamageMultiplier: number;
+  ramKnockback: number;
+  damageCooldown: number;
 }
 
 export const VEHICLES: Record<VehicleTypeId, VehicleConfig> = {
@@ -43,5 +49,11 @@ export const VEHICLES: Record<VehicleTypeId, VehicleConfig> = {
     lateralGrip: 6.5,
     boostDuration: 1.2,
     boostCooldown: 3.5,
+    collisionRadius: 1.35,
+    ramMinSpeed: 6.5,
+    ramDamage: 18,
+    boostRamDamageMultiplier: 1.6,
+    ramKnockback: 14,
+    damageCooldown: 0.4,
   },
 };

@@ -1,0 +1,68 @@
+import { MONSTERS, type MonsterTypeId } from '../data/monsters';
+import type { EnemyState, SimulationState } from './types';
+
+export function createEnemyPool(capacity: number): EnemyState[] {
+  const pool: EnemyState[] = new Array(capacity);
+  for (let i = 0; i < capacity; i += 1) {
+    pool[i] = {
+      id: '',
+      typeId: 'tuyul',
+      active: false,
+      position: { x: 0, z: 0 },
+      heading: 0,
+      radius: 0.5,
+      hp: 0,
+      maxHp: 0,
+      knockbackVx: 0,
+      knockbackVz: 0,
+      hitFlashTimer: 0,
+      ramCooldown: 0,
+      animPhase: 0,
+    };
+  }
+  return pool;
+}
+
+export function spawnEnemy(
+  state: SimulationState,
+  typeId: MonsterTypeId,
+  x: number,
+  z: number,
+  animPhase: number,
+): boolean {
+  const pool = state.enemies;
+  const config = MONSTERS[typeId];
+
+  for (let i = 0; i < pool.length; i += 1) {
+    const enemy = pool[i];
+    if (!enemy.active) {
+      enemy.id = `e-${state.nextEnemyUid}`;
+      state.nextEnemyUid += 1;
+      enemy.typeId = typeId;
+      enemy.active = true;
+      enemy.position.x = x;
+      enemy.position.z = z;
+      enemy.heading = 0;
+      enemy.radius = config.radius;
+      enemy.hp = config.maxHp;
+      enemy.maxHp = config.maxHp;
+      enemy.knockbackVx = 0;
+      enemy.knockbackVz = 0;
+      enemy.hitFlashTimer = 0;
+      enemy.ramCooldown = 0;
+      enemy.animPhase = animPhase;
+      state.activeEnemyCount += 1;
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function clearAllEnemies(state: SimulationState): void {
+  const pool = state.enemies;
+  for (let i = 0; i < pool.length; i += 1) {
+    pool[i].active = false;
+  }
+  state.activeEnemyCount = 0;
+}

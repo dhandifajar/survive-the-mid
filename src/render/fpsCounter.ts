@@ -6,11 +6,15 @@ export class FpsCounter {
   constructor(container: HTMLElement) {
     this.element = document.createElement('div');
     this.element.id = 'fps-hud';
-    this.element.textContent = 'FPS: -- | -- ms | Draw: --';
+    this.element.textContent = 'FPS: -- | -- ms | Draw: -- | Monster: --';
     container.appendChild(this.element);
   }
 
-  public update(deltaSeconds: number, drawCalls: number): void {
+  public update(
+    deltaSeconds: number,
+    drawCalls: number,
+    activeEnemies: number,
+  ): void {
     if (deltaSeconds <= 0) {
       return;
     }
@@ -21,7 +25,7 @@ export class FpsCounter {
     if (this.elapsedSeconds >= 0.25) {
       const fps = Math.round(this.frameCount / this.elapsedSeconds);
       const avgMs = (this.elapsedSeconds / this.frameCount) * 1000;
-      this.element.textContent = `FPS: ${fps} | ${avgMs.toFixed(1)} ms | Draw: ${drawCalls}`;
+      this.element.textContent = `FPS: ${fps} | ${avgMs.toFixed(1)} ms | Draw: ${drawCalls} | Monster: ${activeEnemies}`;
       this.frameCount = 0;
       this.elapsedSeconds = 0;
     }

@@ -5,8 +5,15 @@ import { AutoToggle } from './render/autoToggle';
 import { DriveHud } from './render/driveHud';
 import { FpsCounter } from './render/fpsCounter';
 import { GameRenderer } from './render/gameRenderer';
+import { GpuWarning } from './render/gpuWarning';
+import { StressControls } from './render/stressControls';
 import type { Vec2 } from './simulation/types';
-import { createSimulationState, stepSimulation } from './simulation/world';
+import {
+  createSimulationState,
+  resetPrototypeRun,
+  setTargetEnemyCount,
+  stepSimulation,
+} from './simulation/world';
 
 const container = document.getElementById('app');
 if (!container) {
@@ -16,7 +23,11 @@ if (!container) {
 const state = createSimulationState();
 const gameRenderer = new GameRenderer(container);
 const fpsCounter = new FpsCounter(container);
-const driveHud = new DriveHud(container);
+const handleRestart = () => {
+  resetPrototypeRun(state);
+};
+const driveHud = new DriveHud(container, handleRestart);
+new GpuWarning(container, gameRenderer.getRendererInfo());
 
 let autoToggle: AutoToggle | null = null;
 const inputManager = new InputManager(
@@ -29,6 +40,18 @@ const inputManager = new InputManager(
 autoToggle = new AutoToggle(container, inputManager.getAutoMode(), () =>
   inputManager.toggleAutoMode(),
 );
+new StressControls(
+  container,
+  state.targetEnemyCount,
+  (count) => setTargetEnemyCount(state, count),
+  handleRestart,
+);
+
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'Enter' && !event.repeat && state.vehicles[0]?.destroyed) {
+    handleRestart();
+  }
+});
 
 const projectAim = (clientX: number, clientY: number, out: Vec2): boolean =>
   gameRenderer.screenToAimPlane(clientX, clientY, out);
@@ -47,7 +70,11 @@ function loop(now: number): void {
 
   stepSimulation(state, inputManager.getCommands(), dt);
   gameRenderer.render(state, dt, inputManager.getAimWorldPoint());
-  fpsCounter.update(rawDt, gameRenderer.getDrawCalls());
+  fpsCounter.update(
+    rawDt,
+    gameRenderer.getDrawCalls(),
+    state.activeEnemyCount,
+  );
 
   if (primary) {
     const config = VEHICLES[primary.typeId];
@@ -58,7 +85,7 @@ function loop(now: number): void {
     const ammoRatio =
       primary.maxAmmo > 0 ? primary.ammo / primary.maxAmmo : 0;
 
-    driveHud.update(primary);
+    driveHud.update(primary, state.killCount);
     inputManager.syncHudFeedback(
       primary.isBoosting,
       cooldownRatio,

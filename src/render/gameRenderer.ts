@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { VEHICLE_MODELS } from '../data/assets';
+import { MONSTER_MODELS, VEHICLE_MODELS } from '../data/assets';
 import { CAMERA_CONFIG } from '../data/camera';
+import { ENEMY_POOL_SIZE, MONSTERS } from '../data/monsters';
 import { VEHICLES } from '../data/vehicles';
 import { BULLET_POOL_SIZE, PRIMARY_WEAPONS } from '../data/weapons';
 import type { SimulationState, Vec2, VehicleState } from '../simulation/types';
@@ -52,12 +53,20 @@ export class GameRenderer {
   );
   private readonly rayHit = new THREE.Vector3();
   private readonly bulletDummy = new THREE.Object3D();
+  private readonly enemyDummy = new THREE.Object3D();
+  private readonly shadowDummy = new THREE.Object3D();
+  private readonly enemyNormalColor = new THREE.Color(1, 1, 1);
+  private readonly enemyHitColor = new THREE.Color(2.8, 2.8, 2.8);
 
   private vanTemplate: THREE.Group | null = null;
   private floorMesh!: THREE.Mesh;
   private minorGrid!: THREE.GridHelper;
   private majorGrid!: THREE.GridHelper;
   private bulletInstances!: THREE.InstancedMesh;
+  private enemyShadowInstances!: THREE.InstancedMesh;
+  private enemyFallbackInstances!: THREE.InstancedMesh;
+  private tuyulBodyInstances: THREE.InstancedMesh | null = null;
+  private tuyulEyesInstances: THREE.InstancedMesh | null = null;
   private reticleMesh!: THREE.Mesh;
   private reticleMaterial!: THREE.MeshBasicMaterial;
   private reticleAutoActive = false;
@@ -103,8 +112,10 @@ export class GameRenderer {
     this.setupLights();
     this.setupFloor();
     this.setupBullets();
+    this.setupEnemies();
     this.setupReticle();
     this.loadVanModel();
+    this.loadTuyulModel();
 
     this.onResizeBound = () => this.handleResize();
     window.addEventListener('resize', this.onResizeBound);
@@ -199,6 +210,130 @@ export class GameRenderer {
     this.scene.add(this.bulletInstances);
 
     this.disposables.push(bulletGeometry, bulletMaterial);
+  }
+
+  private setupEnemies(): void {
+    // 1 draw call for up to 400 blob shadows
+    const shadowGeo = new THREE.CircleGeometry(1, 14);
+    shadowGeo.rotateX(-Math.PI / 2);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x020617,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+    });
+    this.enemyShadowInstances = new THREE.InstancedMesh(
+      shadowGeo,
+      shadowMat,
+      ENEMY_POOL_SIZE,
+    );
+    this.enemyShadowInstances.count = 0;
+    this.enemyShadowInstances.frustumCulled = false;
+    this.enemyShadowInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.scene.add(this.enemyShadowInstances);
+
+    // Lightweight fallback shown briefly until tuyul.glb finishes loading
+    const fallbackGeo = new THREE.ConeGeometry(0.38, 1.15, 8);
+    fallbackGeo.translate(0, 0.575, 0);
+    const fallbackMat = new THREE.MeshStandardMaterial({
+      color: MONSTERS.tuyul.color,
+      roughness: 0.72,
+      metalness: 0,
+    });
+    this.enemyFallbackInstances = new THREE.InstancedMesh(
+      fallbackGeo,
+      fallbackMat,
+      ENEMY_POOL_SIZE,
+    );
+    this.enemyFallbackInstances.count = 0;
+    this.enemyFallbackInstances.frustumCulled = false;
+    this.enemyFallbackInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < ENEMY_POOL_SIZE; i += 1) {
+      this.enemyFallbackInstances.setColorAt(i, this.enemyNormalColor);
+    }
+    if (this.enemyFallbackInstances.instanceColor) {
+      this.enemyFallbackInstances.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    }
+    this.scene.add(this.enemyFallbackInstances);
+
+    this.disposables.push(shadowGeo, shadowMat, fallbackGeo, fallbackMat);
+  }
+
+  private loadTuyulModel(): void {
+    const loader = new GLTFLoader();
+    loader.load(
+      MONSTER_MODELS.tuyul,
+      (gltf) => {
+        if (this.disposed) {
+          return;
+        }
+        const bodyObj = gltf.scene.getObjectByName('TuyulBody');
+        const eyesObj = gltf.scene.getObjectByName('TuyulEyes');
+        if (
+          !(bodyObj instanceof THREE.Mesh) ||
+          !(eyesObj instanceof THREE.Mesh)
+        ) {
+          console.warn('Mesh TuyulBody/TuyulEyes tidak ditemukan di tuyul.glb');
+          return;
+        }
+
+        const bodyGeo = bodyObj.geometry.clone();
+        const rawBodyMat = Array.isArray(bodyObj.material)
+          ? bodyObj.material[0]
+          : bodyObj.material;
+        const bodyMat = rawBodyMat.clone() as THREE.MeshStandardMaterial;
+        if (bodyGeo.getAttribute('color')) {
+          bodyMat.vertexColors = true;
+        }
+
+        const bodyInstances = new THREE.InstancedMesh(
+          bodyGeo,
+          bodyMat,
+          ENEMY_POOL_SIZE,
+        );
+        bodyInstances.count = 0;
+        bodyInstances.frustumCulled = false;
+        bodyInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        for (let i = 0; i < ENEMY_POOL_SIZE; i += 1) {
+          bodyInstances.setColorAt(i, this.enemyNormalColor);
+        }
+        if (bodyInstances.instanceColor) {
+          bodyInstances.instanceColor.setUsage(THREE.DynamicDrawUsage);
+        }
+
+        const eyesGeo = eyesObj.geometry.clone();
+        const rawEyesMat = Array.isArray(eyesObj.material)
+          ? eyesObj.material[0]
+          : eyesObj.material;
+        const eyesMat = rawEyesMat.clone();
+        const eyesInstances = new THREE.InstancedMesh(
+          eyesGeo,
+          eyesMat,
+          ENEMY_POOL_SIZE,
+        );
+        eyesInstances.count = 0;
+        eyesInstances.frustumCulled = false;
+        eyesInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+        this.tuyulBodyInstances = bodyInstances;
+        this.tuyulEyesInstances = eyesInstances;
+        this.scene.add(bodyInstances);
+        this.scene.add(eyesInstances);
+
+        // Hide fallback once real Tuyul InstancedMeshes are ready
+        this.enemyFallbackInstances.visible = false;
+        this.enemyFallbackInstances.count = 0;
+
+        this.disposables.push(bodyGeo, bodyMat, eyesGeo, eyesMat);
+      },
+      undefined,
+      (error) => {
+        console.warn(
+          `Gagal memuat ${MONSTER_MODELS.tuyul}, memakai placeholder:`,
+          error,
+        );
+      },
+    );
   }
 
   private setupReticle(): void {
@@ -510,6 +645,68 @@ export class GameRenderer {
     this.bulletInstances.count = writeIdx;
     this.bulletInstances.instanceMatrix.needsUpdate = true;
 
+    // Update instanced Tuyul enemies + blob shadows (2 + 1 draw calls total)
+    const enemies = state.enemies;
+    const elapsed = state.elapsedTime;
+    const useModel =
+      this.tuyulBodyInstances !== null && this.tuyulEyesInstances !== null;
+    const bodyInst = useModel
+      ? this.tuyulBodyInstances!
+      : this.enemyFallbackInstances;
+    const eyesInst = this.tuyulEyesInstances;
+    let enemyWriteIdx = 0;
+
+    for (let i = 0; i < enemies.length; i += 1) {
+      const enemy = enemies[i];
+      if (!enemy.active) {
+        continue;
+      }
+
+      const cfg = MONSTERS[enemy.typeId];
+      const wave = elapsed * 11 + enemy.animPhase;
+      const bobY = Math.abs(Math.sin(wave)) * 0.12;
+      const wobble = Math.sin(wave) * 0.08;
+      const s = cfg.visualScale;
+
+      this.enemyDummy.position.set(enemy.position.x, bobY, enemy.position.z);
+      this.enemyDummy.rotation.set(0, enemy.heading, wobble);
+      this.enemyDummy.scale.set(s, s, s);
+      this.enemyDummy.updateMatrix();
+
+      bodyInst.setMatrixAt(enemyWriteIdx, this.enemyDummy.matrix);
+      bodyInst.setColorAt(
+        enemyWriteIdx,
+        enemy.hitFlashTimer > 0 ? this.enemyHitColor : this.enemyNormalColor,
+      );
+      if (useModel && eyesInst) {
+        eyesInst.setMatrixAt(enemyWriteIdx, this.enemyDummy.matrix);
+      }
+
+      const shadowScale = cfg.shadowRadius * (1 - bobY * 0.5);
+      this.shadowDummy.position.set(enemy.position.x, 0.025, enemy.position.z);
+      this.shadowDummy.rotation.set(0, 0, 0);
+      this.shadowDummy.scale.set(shadowScale, 1, shadowScale);
+      this.shadowDummy.updateMatrix();
+      this.enemyShadowInstances.setMatrixAt(
+        enemyWriteIdx,
+        this.shadowDummy.matrix,
+      );
+
+      enemyWriteIdx += 1;
+    }
+
+    bodyInst.count = enemyWriteIdx;
+    bodyInst.instanceMatrix.needsUpdate = true;
+    if (bodyInst.instanceColor) {
+      bodyInst.instanceColor.needsUpdate = true;
+    }
+    if (useModel && eyesInst) {
+      eyesInst.count = enemyWriteIdx;
+      eyesInst.instanceMatrix.needsUpdate = true;
+    }
+    this.enemyShadowInstances.count = enemyWriteIdx;
+    this.enemyShadowInstances.instanceMatrix.needsUpdate = true;
+
     const primary = state.vehicles[0];
     if (primary) {
       const config = VEHICLES[primary.typeId];
@@ -544,8 +741,17 @@ export class GameRenderer {
           (targetAimShiftZ - this.currentAimShiftZ) * aimShiftBlend;
       }
 
-      const focusX = this.cameraTargetX + this.currentAimShiftX;
-      const focusZ = this.cameraTargetZ + this.currentAimShiftZ;
+      // Subtle screen shake on vehicle hit
+      let shakeX = 0;
+      let shakeZ = 0;
+      if (primary.hitFlashTimer > 0) {
+        const strength = (primary.hitFlashTimer / 0.16) * 0.16;
+        shakeX = Math.sin(elapsed * 95) * strength;
+        shakeZ = Math.cos(elapsed * 83) * strength;
+      }
+
+      const focusX = this.cameraTargetX + this.currentAimShiftX + shakeX;
+      const focusZ = this.cameraTargetZ + this.currentAimShiftZ + shakeZ;
       const offsetY = this.currentCameraDistance * CAMERA_SIN_PITCH;
       const offsetZ = this.currentCameraDistance * CAMERA_COS_PITCH;
       this.camera.position.set(focusX, offsetY, focusZ + offsetZ);
@@ -559,7 +765,13 @@ export class GameRenderer {
         );
       }
 
-      if (!primary.autoMode && aimWorldPoint) {
+      if (primary.autoMode && primary.autoTargetActive) {
+        this.reticleMesh.position.set(
+          primary.autoTargetPos.x,
+          0.04,
+          primary.autoTargetPos.z,
+        );
+      } else if (!primary.autoMode && aimWorldPoint) {
         this.reticleMesh.position.set(aimWorldPoint.x, 0.04, aimWorldPoint.z);
       } else {
         this.reticleMesh.position.set(
@@ -593,6 +805,19 @@ export class GameRenderer {
 
   public getDrawCalls(): number {
     return this.renderer.info.render.calls;
+  }
+
+  public getRendererInfo(): string {
+    const gl = this.renderer.getContext();
+    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+    if (debugInfo) {
+      const unmasked = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
+      if (typeof unmasked === 'string' && unmasked.length > 0) {
+        return unmasked;
+      }
+    }
+    const fallback = gl.getParameter(gl.RENDERER);
+    return typeof fallback === 'string' ? fallback : '';
   }
 
   private handleResize(): void {

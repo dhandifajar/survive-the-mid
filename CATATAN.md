@@ -4,9 +4,9 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 
 ## Status Saat Ini
 
-* **Tahap aktif:** Tahap 0 — Prototipe
-* **Tugas terakhir selesai:** Produksi seluruh **27 aset 3D Blender 5.3** (`.glb` + `.blend` + `gallery_preview.blend`, total **2,74 MB** / batas 15 MB)
-* **Tugas berikutnya:** Tahap 0, Tugas 0.5 (Satu monster Tuyul + tumbukan lingkaran & spatial grid memakai `/models/monsters/tuyul.glb`)
+* **Tahap aktif:** Tahap 0 — Prototipe (Tugas `0.1`–`0.6` selesai; siap uji FPS PC & HP lalu masuk Tahap 1)
+* **Tugas terakhir selesai:** Tahap 0, Tugas 0.5 & 0.6 (Monster Tuyul `tuyul.glb` via `InstancedMesh`, *object pooling* 400 slot, `SpatialGrid` zero-allocation, tumbukan peluru/tabrakan/HP, kontrol stress test `12 / 200 / 400`, & deteksi *software renderer* GPU)
+* **Tugas berikutnya:** Uji FPS nyata di PC & HP (`200` / `400` monster) lalu Tahap 1, Tugas 1.1 & 1.2 (Sistem Orb XP & Level Up)
 
 ---
 
@@ -73,7 +73,9 @@ Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/bl
 
 | Tanggal | Tahap / Tugas | Perangkat | Jumlah Monster | FPS | Catatan |
 | --- | --- | --- | --- | --- | --- |
-| - | - | - | - | - | Belum ada pengujian |
+| 1 Jan 2027 | Tahap 0.6 (Simulasi CPU headless) | Node.js v22 (PC dev) | 400 Tuyul | N/A | Rata-rata **0,180 ms/tick** (120 tick, 0 NaN) — ~1% budget 60 FPS |
+| - | Tahap 0.6 (Render PC) | - | 200 / 400 | - | Menunggu uji manual pengguna |
+| - | Tahap 0.6 (Render HP) | - | 200 | - | Menunggu uji manual pengguna (target ≥30 FPS) |
 
 ---
 
@@ -100,3 +102,9 @@ Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/bl
 * Menyelesaikan seluruh **27 aset 3D Blender 5.3** (`vehicles/`: 3, `monsters/`: 14, `bosses/`: 5, `props/`: 3 pack berisi 13 item, `weapons/`: 2 pack berisi 23 item), seluruhnya terverifikasi visual via `look`, dengan total ukuran `.glb` **2,74 MB** (target PRD < 15 MB).
 * Membuat master galeri `assets/blender/gallery_preview.blend` yang mengimpor seluruh 27 `.glb` (58 objek top-level) tersusun rapi dalam 5 baris tanpa tumpang tindih untuk inspeksi langsung di Blender 5.3.
 * Verifikasi akhir lulus: `npm run build` sukses (exit 0), `public/models/` = 27 `.glb`, `dist/models/` = 27 `.glb`, `assets/blender/` = 28 `.blend`, serta audit isolasi `src/simulation/` bersih (`CLEAN`).
+* Menyelesaikan Tahap 0, Tugas 0.5 & 0.6:
+  * Menambahkan data stat `Tuyul` & konfigurasi spawn/stress (`src/data/monsters.ts`), serta stat tabrakan/ramming kendaraan (`src/data/vehicles.ts`).
+  * Mengimplementasikan `SpatialGrid` zero-allocation berbasis `Int32Array` (`src/simulation/spatialGrid.ts`), *object pool* 400 slot (`src/simulation/enemyPool.ts`), AI pengejaran + separasi lembut, tumbukan peluru ↔ Tuyul, tabrakan (*ramming*) & damage kontak kendaraan ↔ Tuyul, mode Auto mengunci Tuyul terdekat, dan reset run (`src/simulation/world.ts`).
+  * Merender Tuyul dengan `tuyul.glb` via `InstancedMesh` (`TuyulBody` + `TuyulEyes` = 2 draw call) + 1 draw call `blob shadow` untuk hingga 400 monster, lengkap dengan animasi lompat kecil, *hit-flash* putih, getaran kamera saat kena pukul, dan indikator reticle kunci target Auto (`src/render/gameRenderer.ts`).
+  * Menambahkan penghitung `Monster` di `FpsCounter`, bar **HP** + **KILL** + overlay `KENDARAAN HANCUR` (`DriveHud`), panel kontrol stress test `12 / 200 / 400 / ULANG` (`StressControls`), dan deteksi *software renderer* dengan banner peringatan akselerasi GPU Chrome (`GpuWarning`).
+  * Verifikasi: `npm run build` exit 0, isolasi `src/simulation/` = `CLEAN`, uji simulasi headless lulus 3/3 (400 Tuyul rata-rata `0,180 ms/tick`).

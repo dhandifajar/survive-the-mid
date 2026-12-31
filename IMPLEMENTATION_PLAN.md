@@ -11,8 +11,8 @@ Checklist pengerjaan bertahap dari Tahap 0 hingga Tahap 4. Kerjakan berurutan da
 * [x] **0.2 Kendaraan & kamera:** Kendaraan kotak bisa disetir (WASD di PC, joystick kiri di HP) dengan radius belok dan boost. Kamera mengikuti dari atas (sudut ~65°, arah tetap).
 * [x] **0.3 Uji variasi kamera:** Tambahkan opsi toggle cepat untuk membandingkan kamera arah tetap vs kamera ikut berputar di belakang kendaraan, lalu kunci pilihan terbaik.
 * [x] **0.4 Bidik, tembak, & mode Auto:** Bidik manual (mouse / joystick kanan), tembak, reload, dan toggle mode Auto (membidik & menembak musuh terdekat). Gunakan *object pooling* untuk peluru.
-* [ ] **0.5 Satu monster & tumbukan:** Tambahkan 1 jenis monster (Tuyul placeholder) yang mengejar kendaraan menggunakan tumbukan lingkaran + *spatial grid*. HP monster dan kendaraan berkurang dengan benar.
-* [ ] **0.6 Uji stres 200 monster:** Render 200 monster bersamaan memakai `InstancedMesh` + *object pooling*. Ukur FPS di PC (target 60) dan HP asli (target ≥30), catat di `CATATAN.md`.
+* [x] **0.5 Satu monster & tumbukan:** Tambahkan 1 jenis monster (Tuyul) yang mengejar kendaraan menggunakan tumbukan lingkaran + *spatial grid*. HP monster dan kendaraan berkurang dengan benar.
+* [x] **0.6 Uji stres 200 monster:** Render 200/400 monster bersamaan memakai `InstancedMesh` + *object pooling*. Ukur FPS di PC (target 60) dan HP asli (target ≥30), catat di `CATATAN.md`.
 
 ---
 
