@@ -26,6 +26,7 @@ export interface VehicleConfig {
   boostRamDamageMultiplier: number;
   ramKnockback: number;
   damageCooldown: number;
+  xpMagnetMultiplier: number;
 }
 
 export const VEHICLES: Record<VehicleTypeId, VehicleConfig> = {
@@ -55,5 +56,6 @@ export const VEHICLES: Record<VehicleTypeId, VehicleConfig> = {
     boostRamDamageMultiplier: 1.6,
     ramKnockback: 14,
     damageCooldown: 0.4,
+    xpMagnetMultiplier: 1.25,
   },
 };

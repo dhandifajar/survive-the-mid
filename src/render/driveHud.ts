@@ -1,9 +1,15 @@
 import { VEHICLES } from '../data/vehicles';
 import { PRIMARY_WEAPONS } from '../data/weapons';
-import type { VehicleState } from '../simulation/types';
+import type { SimulationState, VehicleState } from '../simulation/types';
+import { getUpgradeDisplaySummary } from '../simulation/world';
 
 export class DriveHud {
   private readonly element: HTMLDivElement;
+  private readonly xpHud: HTMLDivElement;
+  private readonly xpLevelText: HTMLSpanElement;
+  private readonly xpValueText: HTMLSpanElement;
+  private readonly xpFill: HTMLDivElement;
+  private readonly buildStrip: HTMLDivElement;
   private readonly hpStatus: HTMLSpanElement;
   private readonly hpFill: HTMLDivElement;
   private readonly speedValue: HTMLSpanElement;
@@ -27,9 +33,40 @@ export class DriveHud {
   private lastBoostFillKey = '';
   private lastAmmoText = '';
   private lastAmmoFillKey = '';
+  private lastXpKey = '';
+  private lastBuildKey = '';
   private lastDestroyedVisible = false;
 
   constructor(container: HTMLElement, onRestart: () => void) {
+    this.xpHud = document.createElement('div');
+    this.xpHud.id = 'xp-hud';
+
+    const xpRow = document.createElement('div');
+    xpRow.className = 'xp-hud-row';
+    this.xpLevelText = document.createElement('span');
+    this.xpLevelText.className = 'xp-level';
+    this.xpLevelText.textContent = 'LV 1';
+    this.xpValueText = document.createElement('span');
+    this.xpValueText.className = 'xp-value';
+    this.xpValueText.textContent = '0 / 10 XP';
+    xpRow.appendChild(this.xpLevelText);
+    xpRow.appendChild(this.xpValueText);
+
+    const xpTrack = document.createElement('div');
+    xpTrack.className = 'xp-bar-track';
+    this.xpFill = document.createElement('div');
+    this.xpFill.className = 'xp-bar-fill';
+    this.xpFill.style.width = '0%';
+    xpTrack.appendChild(this.xpFill);
+
+    this.buildStrip = document.createElement('div');
+    this.buildStrip.id = 'build-strip';
+
+    this.xpHud.appendChild(xpRow);
+    this.xpHud.appendChild(xpTrack);
+    this.xpHud.appendChild(this.buildStrip);
+    container.appendChild(this.xpHud);
+
     this.element = document.createElement('div');
     this.element.id = 'drive-hud';
 
@@ -150,9 +187,35 @@ export class DriveHud {
     container.appendChild(this.destroyedOverlay);
   }
 
-  public update(vehicle: Readonly<VehicleState>, killCount: number): void {
+  public update(vehicle: Readonly<VehicleState>, state: Readonly<SimulationState>): void {
     const config = VEHICLES[vehicle.typeId];
     const weapon = PRIMARY_WEAPONS[vehicle.weaponId];
+    const killCount = state.killCount;
+
+    const xpPercent =
+      state.xpToNext > 0
+        ? Math.max(0, Math.min(100, Math.round((state.xp / state.xpToNext) * 100)))
+        : 0;
+    const xpKey = `${state.level}:${state.xp}:${state.xpToNext}:${xpPercent}`;
+    if (xpKey !== this.lastXpKey) {
+      this.lastXpKey = xpKey;
+      this.xpLevelText.textContent = `LV ${state.level}`;
+      this.xpValueText.textContent = `${state.xp} / ${state.xpToNext} XP`;
+      this.xpFill.style.width = `${xpPercent}%`;
+    }
+
+    const badges = getUpgradeDisplaySummary(vehicle);
+    const buildKey = badges.join('|');
+    if (buildKey !== this.lastBuildKey) {
+      this.lastBuildKey = buildKey;
+      this.buildStrip.textContent = '';
+      for (let i = 0; i < badges.length; i += 1) {
+        const chip = document.createElement('span');
+        chip.className = 'build-chip';
+        chip.textContent = badges[i];
+        this.buildStrip.appendChild(chip);
+      }
+    }
 
     const hpRounded = Math.ceil(vehicle.hp);
     const hpText = `${hpRounded}/${vehicle.maxHp}`;
@@ -264,6 +327,7 @@ export class DriveHud {
 
   public dispose(): void {
     this.restartButton.removeEventListener('click', this.onRestartClickBound);
+    this.xpHud.remove();
     this.element.remove();
     this.hint.remove();
     this.destroyedOverlay.remove();

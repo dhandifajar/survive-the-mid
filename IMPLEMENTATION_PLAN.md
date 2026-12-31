@@ -19,8 +19,8 @@ Checklist pengerjaan bertahap dari Tahap 0 hingga Tahap 4. Kerjakan berurutan da
 ## Tahap 1: Versi Mini Solo (Playable Loop)
 **Syarat selesai:** Satu permainan mode 10 menit bisa dimainkan utuh dari menu hingga menang/kalah.
 
-* [ ] **1.1 Data & kendaraan Van:** Pindahkan stat Van, 1 senjata utama (Senapan mesin), dan 3 senjata otomatis ke `src/data/`.
-* [ ] **1.2 Sistem XP & Level Up:** Monster menjatuhkan orb XP (dengan penggabungan orb berdekatan), radius magnet, rumus XP `10 + 5 * (L - 1)`, pause saat naik level, pilih 1 dari 3 upgrade + 2x acak ulang.
+* [x] **1.1 Data & kendaraan Van:** Pindahkan stat Van, 1 senjata utama (Senapan mesin), dan 3 senjata otomatis ke `src/data/`.
+* [x] **1.2 Sistem XP & Level Up:** Monster menjatuhkan orb XP (dengan penggabungan orb berdekatan), radius magnet, rumus XP `10 + 5 * (L - 1)`, pause saat naik level, pilih 1 dari 3 upgrade + 2x acak ulang.
 * [ ] **1.3 Tiga monster gelombang 1:** Implementasi Tuyul, Pocong, dan Genderuwo + mini boss Raja Genderuwo.
 * [ ] **1.4 Peta chunk & rintangan:** Peta procedural berbasis *seed* dengan chunk di sekitar pemain, rintangan pohon/batu, dan transparansi pohon yang menutupi kendaraan.
 * [ ] **1.5 Alur UI & layar hasil:** Menu utama, pilih durasi (10 menit), HUD bermain (HP, XP, timer, peluru, tombol Auto), layar jeda, dan layar hasil.

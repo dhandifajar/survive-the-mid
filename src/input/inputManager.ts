@@ -35,6 +35,7 @@ export class InputManager {
 
   private autoMode = false;
   private reloadQueued = false;
+  private paused = false;
 
   private hasMousePos = false;
   private mouseClientX = 0;
@@ -77,6 +78,9 @@ export class InputManager {
       if (TRACKED_CODES.has(event.code)) {
         this.keys.add(event.code);
       }
+      if (this.paused) {
+        return;
+      }
       if (event.code === 'KeyR' && !event.repeat) {
         this.reloadQueued = true;
       } else if (event.code === 'KeyT' && !event.repeat) {
@@ -101,7 +105,13 @@ export class InputManager {
         return;
       }
       const target = event.target as HTMLElement | null;
-      if (target && (target.closest('button') || target.closest('#touch-controls'))) {
+      if (
+        this.paused ||
+        (target &&
+          (target.closest('button') ||
+            target.closest('#touch-controls') ||
+            target.closest('#level-up-modal')))
+      ) {
         return;
       }
       this.hasMousePos = true;
@@ -133,6 +143,17 @@ export class InputManager {
 
   public getAutoMode(): boolean {
     return this.autoMode;
+  }
+
+  public setPaused(paused: boolean): void {
+    if (this.paused === paused) {
+      return;
+    }
+    this.paused = paused;
+    if (paused) {
+      this.mouseFiring = false;
+      this.reloadQueued = false;
+    }
   }
 
   public toggleAutoMode(): boolean {

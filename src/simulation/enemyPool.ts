@@ -17,6 +17,7 @@ export function createEnemyPool(capacity: number): EnemyState[] {
       knockbackVz: 0,
       hitFlashTimer: 0,
       ramCooldown: 0,
+      torchHitCooldown: 0,
       animPhase: 0,
     };
   }
@@ -50,6 +51,7 @@ export function spawnEnemy(
       enemy.knockbackVz = 0;
       enemy.hitFlashTimer = 0;
       enemy.ramCooldown = 0;
+      enemy.torchHitCooldown = 0;
       enemy.animPhase = animPhase;
       state.activeEnemyCount += 1;
       return true;

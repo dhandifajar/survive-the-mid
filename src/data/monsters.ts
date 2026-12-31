@@ -8,6 +8,7 @@ export interface MonsterConfig {
   radius: number;
   contactDamage: number;
   knockbackResist: number;
+  xpValue: number;
   visualScale: number;
   shadowRadius: number;
   color: number;
@@ -25,6 +26,7 @@ export const MONSTERS: Record<MonsterTypeId, MonsterConfig> = {
     radius: 0.5,
     contactDamage: 8,
     knockbackResist: 0.15,
+    xpValue: 2,
     visualScale: 1.15,
     shadowRadius: 0.58,
     color: 0x6b8e5a,

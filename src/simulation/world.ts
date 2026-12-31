@@ -1,14 +1,43 @@
 import { ENEMY_POOL_SIZE, MONSTERS, SPAWN_CONFIG } from '../data/monsters';
+import {
+  INITIAL_REROLLS,
+  LIGHTNING_POOL_SIZE,
+  MAX_AUTO_WEAPONS,
+  MAX_ITEM_LEVEL,
+  MAX_PASSIVE_MODULES,
+  PASSIVE_STATS,
+  PRIMARY_LEVEL_STATS,
+  UPGRADE_CATALOG,
+  XP_ORB_POOL_SIZE,
+  findUpgradeEntry,
+  getXpToNextLevel,
+  type AutoWeaponId,
+  type PassiveModuleId,
+  type UpgradeId,
+} from '../data/upgrades';
 import { VEHICLES, type VehicleTypeId } from '../data/vehicles';
 import {
   BULLET_POOL_SIZE,
   PRIMARY_WEAPONS,
   type PrimaryWeaponId,
 } from '../data/weapons';
+import {
+  clearAllLightning,
+  createLightningPool,
+  createOrbitTorchPositions,
+  stepAutoWeapons,
+} from './autoWeapons';
 import { createBulletPool, spawnBullet, stepBullets } from './bulletPool';
 import { clearAllEnemies, createEnemyPool, spawnEnemy } from './enemyPool';
 import { SpatialGrid } from './spatialGrid';
-import type { SimulationState, VehicleCommand, VehicleState } from './types';
+import type {
+  EnemyState,
+  SimulationState,
+  UpgradeChoice,
+  VehicleCommand,
+  VehicleState,
+} from './types';
+import { clearAllXpOrbs, createXpOrbPool, spawnOrMergeXpOrb, stepXpOrbs } from './xpOrbPool';
 
 function normalizeAngle(angle: number): number {
   const twoPi = Math.PI * 2;
@@ -90,6 +119,229 @@ function rebuildEnemyGrid(state: SimulationState): void {
   }
 }
 
+function getCurrentUpgradeLevel(vehicle: VehicleState, id: UpgradeId): number {
+  if (id === vehicle.weaponId) {
+    return vehicle.weaponLevel;
+  }
+  if (id === 'side_saw' || id === 'orbit_torch' || id === 'tesla_coil') {
+    return vehicle.autoWeaponLevels[id];
+  }
+  if (id === 'magnet' || id === 'armor_plate' || id === 'turbo_engine') {
+    return vehicle.passiveLevels[id];
+  }
+  return 0;
+}
+
+function countOwnedAutoWeapons(vehicle: VehicleState): number {
+  let count = 0;
+  if (vehicle.autoWeaponLevels.side_saw > 0) count += 1;
+  if (vehicle.autoWeaponLevels.orbit_torch > 0) count += 1;
+  if (vehicle.autoWeaponLevels.tesla_coil > 0) count += 1;
+  return count;
+}
+
+function countOwnedPassives(vehicle: VehicleState): number {
+  let count = 0;
+  if (vehicle.passiveLevels.magnet > 0) count += 1;
+  if (vehicle.passiveLevels.armor_plate > 0) count += 1;
+  if (vehicle.passiveLevels.turbo_engine > 0) count += 1;
+  return count;
+}
+
+function buildLevelUpChoices(
+  state: SimulationState,
+  avoidIds: readonly UpgradeId[],
+): UpgradeChoice[] {
+  const vehicle = state.vehicles[0];
+  if (!vehicle) {
+    return [];
+  }
+
+  const ownedAuto = countOwnedAutoWeapons(vehicle);
+  const ownedPassives = countOwnedPassives(vehicle);
+  const eligible: UpgradeChoice[] = [];
+
+  for (let i = 0; i < UPGRADE_CATALOG.length; i += 1) {
+    const entry = UPGRADE_CATALOG[i];
+    if (entry.category === 'primary' && entry.id !== vehicle.weaponId) {
+      continue;
+    }
+    const curLvl = getCurrentUpgradeLevel(vehicle, entry.id);
+    if (curLvl >= MAX_ITEM_LEVEL) {
+      continue;
+    }
+    if (entry.category === 'auto' && curLvl === 0 && ownedAuto >= MAX_AUTO_WEAPONS) {
+      continue;
+    }
+    if (
+      entry.category === 'passive' &&
+      curLvl === 0 &&
+      ownedPassives >= MAX_PASSIVE_MODULES
+    ) {
+      continue;
+    }
+
+    const nextLvl = curLvl + 1;
+    eligible.push({
+      id: entry.id,
+      category: entry.category,
+      name: entry.name,
+      currentLevel: curLvl,
+      nextLevel: nextLvl,
+      description: entry.levelDescriptions[nextLvl - 1],
+    });
+  }
+
+  // Prefer items not shown right before a reroll when enough candidates exist
+  const preferred = eligible.filter((c) => !avoidIds.includes(c.id));
+  const pool = preferred.length >= 3 ? preferred : eligible;
+
+  // Fisher-Yates shuffle
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(nextRandom(state) * (i + 1));
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+
+  return pool.slice(0, 3);
+}
+
+function openNextLevelUp(
+  state: SimulationState,
+  avoidIds: readonly UpgradeId[] = [],
+): void {
+  const choices = buildLevelUpChoices(state, avoidIds);
+  if (choices.length === 0) {
+    state.pendingLevelUps = 0;
+    state.isPausedForLevelUp = false;
+    state.levelUpChoices = [];
+    return;
+  }
+  state.levelUpChoices = choices;
+  state.isPausedForLevelUp = true;
+}
+
+export function grantXp(state: SimulationState, amount: number): void {
+  if (amount <= 0) {
+    return;
+  }
+  state.xp += amount;
+  while (state.xp >= state.xpToNext) {
+    state.xp -= state.xpToNext;
+    state.level += 1;
+    state.xpToNext = getXpToNextLevel(state.level);
+    state.pendingLevelUps += 1;
+  }
+
+  if (state.pendingLevelUps > 0 && !state.isPausedForLevelUp) {
+    openNextLevelUp(state);
+  }
+}
+
+export function chooseLevelUpUpgrade(
+  state: SimulationState,
+  choiceIndex: number,
+): boolean {
+  if (!state.isPausedForLevelUp) {
+    return false;
+  }
+  const choice = state.levelUpChoices[choiceIndex];
+  if (!choice) {
+    return false;
+  }
+
+  for (let i = 0; i < state.vehicles.length; i += 1) {
+    const v = state.vehicles[i];
+    const vCfg = VEHICLES[v.typeId];
+    const wCfg = PRIMARY_WEAPONS[v.weaponId];
+
+    if (choice.category === 'primary' && choice.id === v.weaponId) {
+      v.weaponLevel = Math.min(MAX_ITEM_LEVEL, v.weaponLevel + 1);
+      const bonus = PRIMARY_LEVEL_STATS[v.weaponId].magazineBonus[v.weaponLevel - 1];
+      const nextMax = wCfg.magazineSize + bonus;
+      const diff = nextMax - v.maxAmmo;
+      v.maxAmmo = nextMax;
+      if (diff > 0) {
+        v.ammo = Math.min(v.maxAmmo, v.ammo + diff);
+      }
+    } else if (choice.category === 'auto') {
+      const id = choice.id as AutoWeaponId;
+      v.autoWeaponLevels[id] = Math.min(MAX_ITEM_LEVEL, v.autoWeaponLevels[id] + 1);
+    } else if (choice.category === 'passive') {
+      const id = choice.id as PassiveModuleId;
+      v.passiveLevels[id] = Math.min(MAX_ITEM_LEVEL, v.passiveLevels[id] + 1);
+      if (id === 'armor_plate') {
+        const hpBonus = PASSIVE_STATS.armor_plate.maxHpBonus[v.passiveLevels.armor_plate - 1];
+        const nextMaxHp = vCfg.maxHp + hpBonus;
+        const gained = nextMaxHp - v.maxHp;
+        v.maxHp = nextMaxHp;
+        if (gained > 0 && !v.destroyed) {
+          v.hp = Math.min(v.maxHp, v.hp + gained);
+        }
+      }
+    }
+  }
+
+  state.pendingLevelUps = Math.max(0, state.pendingLevelUps - 1);
+  if (state.pendingLevelUps > 0) {
+    openNextLevelUp(state);
+  } else {
+    state.isPausedForLevelUp = false;
+    state.levelUpChoices = [];
+  }
+  return true;
+}
+
+export function rerollLevelUpChoices(state: SimulationState): boolean {
+  if (!state.isPausedForLevelUp || state.rerollsRemaining <= 0) {
+    return false;
+  }
+  const previousIds = state.levelUpChoices.map((c) => c.id);
+  state.rerollsRemaining -= 1;
+  openNextLevelUp(state, previousIds);
+  return true;
+}
+
+export function getUpgradeDisplaySummary(
+  vehicle: Readonly<VehicleState>,
+): string[] {
+  const badges: string[] = [];
+  const primaryEntry = findUpgradeEntry(vehicle.weaponId);
+  if (primaryEntry) {
+    badges.push(`${primaryEntry.shortLabel} Lv.${vehicle.weaponLevel}`);
+  }
+  const autoIds: AutoWeaponId[] = ['side_saw', 'orbit_torch', 'tesla_coil'];
+  for (let i = 0; i < autoIds.length; i += 1) {
+    const id = autoIds[i];
+    const lvl = vehicle.autoWeaponLevels[id];
+    if (lvl > 0) {
+      const entry = findUpgradeEntry(id);
+      if (entry) badges.push(`${entry.shortLabel} Lv.${lvl}`);
+    }
+  }
+  const passiveIds: PassiveModuleId[] = ['magnet', 'armor_plate', 'turbo_engine'];
+  for (let i = 0; i < passiveIds.length; i += 1) {
+    const id = passiveIds[i];
+    const lvl = vehicle.passiveLevels[id];
+    if (lvl > 0) {
+      const entry = findUpgradeEntry(id);
+      if (entry) badges.push(`${entry.shortLabel} Lv.${lvl}`);
+    }
+  }
+  return badges;
+}
+
+function killEnemy(state: SimulationState, enemy: EnemyState): void {
+  if (!enemy.active) {
+    return;
+  }
+  enemy.active = false;
+  state.killCount += 1;
+  const xpValue = MONSTERS[enemy.typeId].xpValue;
+  spawnOrMergeXpOrb(state, enemy.position.x, enemy.position.z, xpValue);
+}
+
 export function createVehicle(
   id: string,
   typeId: VehicleTypeId,
@@ -121,6 +373,21 @@ export function createVehicle(
     height: config.height,
     length: config.length,
     weaponId,
+    weaponLevel: 1,
+    autoWeaponLevels: {
+      side_saw: 0,
+      orbit_torch: 0,
+      tesla_coil: 0,
+    },
+    passiveLevels: {
+      magnet: 0,
+      armor_plate: 0,
+      turbo_engine: 0,
+    },
+    sideSawTimer: 0,
+    orbitTorchAngle: 0,
+    orbitTorches: createOrbitTorchPositions(),
+    teslaTimer: 0,
     aimAngle: 0,
     aimDir: { x: 0, z: -1 },
     autoTargetActive: false,
@@ -148,6 +415,16 @@ export function createSimulationState(): SimulationState {
     killCount: 0,
     nextEnemyUid: 1,
     spatialGrid: new SpatialGrid(ENEMY_POOL_SIZE, SPAWN_CONFIG.spatialCellSize),
+    xpOrbs: createXpOrbPool(XP_ORB_POOL_SIZE),
+    activeXpOrbCount: 0,
+    lightningBolts: createLightningPool(LIGHTNING_POOL_SIZE),
+    level: 1,
+    xp: 0,
+    xpToNext: getXpToNextLevel(1),
+    pendingLevelUps: 0,
+    isPausedForLevelUp: false,
+    rerollsRemaining: INITIAL_REROLLS,
+    levelUpChoices: [],
   };
 }
 
@@ -159,7 +436,6 @@ export function setTargetEnemyCount(state: SimulationState, count: number): void
     return;
   }
 
-  // Deactivate farthest enemies first so switching 400 -> 12 feels immediate
   const anchor = findNearestLivingVehicle(state.vehicles, 0, 0) ?? state.vehicles[0];
   const ax = anchor ? anchor.position.x : 0;
   const az = anchor ? anchor.position.z : 0;
@@ -209,6 +485,19 @@ export function resetPrototypeRun(state: SimulationState): void {
     v.damageCooldown = 0;
     v.hitFlashTimer = 0;
     v.destroyed = false;
+    v.weaponLevel = 1;
+    v.autoWeaponLevels.side_saw = 0;
+    v.autoWeaponLevels.orbit_torch = 0;
+    v.autoWeaponLevels.tesla_coil = 0;
+    v.passiveLevels.magnet = 0;
+    v.passiveLevels.armor_plate = 0;
+    v.passiveLevels.turbo_engine = 0;
+    v.sideSawTimer = 0;
+    v.orbitTorchAngle = 0;
+    for (let t = 0; t < v.orbitTorches.length; t += 1) {
+      v.orbitTorches[t].active = false;
+    }
+    v.teslaTimer = 0;
     v.aimAngle = 0;
     v.aimDir.x = 0;
     v.aimDir.z = -1;
@@ -226,16 +515,24 @@ export function resetPrototypeRun(state: SimulationState): void {
   state.activeBulletCount = 0;
 
   clearAllEnemies(state);
+  clearAllXpOrbs(state);
+  clearAllLightning(state);
   state.spatialGrid.clear();
   state.spawnTimer = 0;
   state.killCount = 0;
+  state.level = 1;
+  state.xp = 0;
+  state.xpToNext = getXpToNextLevel(1);
+  state.pendingLevelUps = 0;
+  state.isPausedForLevelUp = false;
+  state.rerollsRemaining = INITIAL_REROLLS;
+  state.levelUpChoices = [];
 }
 
 function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): void {
   const enemies = state.enemies;
   const vehicles = state.vehicles;
 
-  // Pick a living anchor vehicle
   let anchor: VehicleState | null = null;
   for (let i = 0; i < vehicles.length; i += 1) {
     if (!vehicles[i].destroyed) {
@@ -251,7 +548,6 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
   const maxR = SPAWN_CONFIG.spawnMaxDistance;
   const relocateDistSq = SPAWN_CONFIG.relocateDistance * SPAWN_CONFIG.relocateDistance;
 
-  // Relocate enemies that drifted far behind every living vehicle
   for (let i = 0; i < enemies.length; i += 1) {
     const enemy = enemies[i];
     if (!enemy.active) {
@@ -273,7 +569,6 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
     }
   }
 
-  // Spawn Tuyul up to targetEnemyCount
   if (state.activeEnemyCount >= state.targetEnemyCount) {
     return;
   }
@@ -315,7 +610,6 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
 
   stepEnemySpawningAndRelocation(state, dt);
 
-  // Pass 1: Build spatial grid for enemy chase & soft separation
   rebuildEnemyGrid(state);
   const knockbackDecay = Math.exp(-8 * dt);
   const sepStrength = SPAWN_CONFIG.enemySeparationStrength;
@@ -331,6 +625,9 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
     }
     if (enemy.ramCooldown > 0) {
       enemy.ramCooldown = Math.max(0, enemy.ramCooldown - dt);
+    }
+    if (enemy.torchHitCooldown > 0) {
+      enemy.torchHitCooldown = Math.max(0, enemy.torchHitCooldown - dt);
     }
 
     const eCfg = MONSTERS[enemy.typeId];
@@ -350,7 +647,6 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
       }
     }
 
-    // Apply decaying knockback
     enemy.position.x += enemy.knockbackVx * dt;
     enemy.position.z += enemy.knockbackVz * dt;
     enemy.knockbackVx *= knockbackDecay;
@@ -358,7 +654,6 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
     if (Math.abs(enemy.knockbackVx) < 0.01) enemy.knockbackVx = 0;
     if (Math.abs(enemy.knockbackVz) < 0.01) enemy.knockbackVz = 0;
 
-    // Soft enemy-enemy separation via spatial grid
     const queryCount = grid.query(enemy.position.x, enemy.position.z, enemy.radius * 2.1);
     let pushX = 0;
     let pushZ = 0;
@@ -388,9 +683,9 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
     }
   }
 
-  // Pass 2: Rebuild spatial grid for Bullet <-> Enemy & Vehicle <-> Enemy collisions
   rebuildEnemyGrid(state);
 
+  // Bullet <-> Enemy collisions
   let activeBulletCount = 0;
   for (let b = 0; b < bullets.length; b += 1) {
     const bullet = bullets[b];
@@ -426,8 +721,7 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
         }
 
         if (enemy.hp <= 0) {
-          enemy.active = false;
-          state.killCount += 1;
+          killEnemy(state, enemy);
         }
 
         bullet.active = false;
@@ -442,6 +736,9 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
   }
   state.activeBulletCount = activeBulletCount;
 
+  // Auto Weapons (Side Saw, Orbit Torch, Tesla Coil)
+  stepAutoWeapons(state, dt, killEnemy);
+
   // Vehicle <-> Enemy collisions (ramming & contact damage)
   for (let vIdx = 0; vIdx < vehicles.length; vIdx += 1) {
     const v = vehicles[vIdx];
@@ -449,6 +746,9 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
       continue;
     }
     const vCfg = VEHICLES[v.typeId];
+    const armorLvl = v.passiveLevels.armor_plate;
+    const dmgReduction =
+      armorLvl > 0 ? PASSIVE_STATS.armor_plate.damageReduction[armorLvl - 1] : 0;
     const queryCount = grid.query(v.position.x, v.position.z, v.collisionRadius + 0.75);
 
     for (let q = 0; q < queryCount; q += 1) {
@@ -468,13 +768,11 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
       const nx = dx / dist;
       const nz = dz / dist;
 
-      // Push enemy out of vehicle collision circle
       enemy.position.x = v.position.x + nx * minDist;
       enemy.position.z = v.position.z + nz * minDist;
 
       const eCfg = MONSTERS[enemy.typeId];
 
-      // Ramming attack when moving fast or boosting
       if ((v.speed >= vCfg.ramMinSpeed || v.isBoosting) && enemy.ramCooldown <= 0) {
         const dmg = vCfg.ramDamage * (v.isBoosting ? vCfg.boostRamDamageMultiplier : 1);
         enemy.hp -= dmg;
@@ -489,15 +787,14 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
         }
 
         if (enemy.hp <= 0) {
-          enemy.active = false;
-          state.killCount += 1;
+          killEnemy(state, enemy);
           continue;
         }
       }
 
-      // Enemy contact damage to vehicle
       if (v.damageCooldown <= 0) {
-        v.hp = Math.max(0, v.hp - eCfg.contactDamage);
+        const taken = Math.max(1, eCfg.contactDamage * (1 - dmgReduction));
+        v.hp = Math.max(0, v.hp - taken);
         v.damageCooldown = vCfg.damageCooldown;
         v.hitFlashTimer = 0.16;
         if (v.hp <= 0) {
@@ -522,6 +819,9 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
     }
   }
   state.activeEnemyCount = activeEnemies;
+
+  // XP Orbs & Level-up triggers
+  stepXpOrbs(state, dt, grantXp);
 }
 
 export function stepSimulation(
@@ -529,6 +829,10 @@ export function stepSimulation(
   commands: readonly VehicleCommand[],
   dt: number,
 ): void {
+  if (state.isPausedForLevelUp) {
+    return;
+  }
+
   state.elapsedTime += dt;
 
   for (let i = 0; i < state.vehicles.length; i += 1) {
@@ -536,6 +840,12 @@ export function stepSimulation(
     const cmd = findCommand(commands, vehicle.id);
     const config = VEHICLES[vehicle.typeId];
     const weapon = PRIMARY_WEAPONS[vehicle.weaponId];
+    const lvlIdx = vehicle.weaponLevel - 1;
+    const pStats = PRIMARY_LEVEL_STATS[vehicle.weaponId];
+    const turboLvl = vehicle.passiveLevels.turbo_engine;
+    const speedMul =
+      turboLvl > 0 ? PASSIVE_STATS.turbo_engine.speedMultiplier[turboLvl - 1] : 1;
+    const effectiveMaxSpeed = config.maxSpeed * speedMul;
 
     vehicle.damageCooldown = Math.max(0, vehicle.damageCooldown - dt);
     vehicle.hitFlashTimer = Math.max(0, vehicle.hitFlashTimer - dt);
@@ -551,7 +861,6 @@ export function stepSimulation(
       continue;
     }
 
-    // Boost state machine
     if (vehicle.boostRemaining > 0) {
       vehicle.boostRemaining -= dt;
       if (vehicle.boostRemaining <= 0) {
@@ -568,8 +877,6 @@ export function stepSimulation(
       vehicle.boostRemaining = config.boostDuration;
     }
 
-    // Directional steering with turning radius
-    // Convention: heading = 0 faces -Z (screen UP); forward = (-sin(h), -cos(h))
     const moveX = cmd?.moveX ?? 0;
     const moveZ = cmd?.moveZ ?? 0;
     const inputLen = Math.hypot(moveX, moveZ);
@@ -607,7 +914,6 @@ export function stepSimulation(
       vehicle.steerAngle *= Math.exp(-10 * dt);
     }
 
-    // Forward acceleration + lateral grip
     const fwdX = -Math.sin(vehicle.heading);
     const fwdZ = -Math.cos(vehicle.heading);
     const rightX = Math.cos(vehicle.heading);
@@ -617,7 +923,7 @@ export function stepSimulation(
     let lateralSpeed = vehicle.velocity.x * rightX + vehicle.velocity.z * rightZ;
 
     if (vehicle.isBoosting) {
-      const boostTarget = config.maxSpeed * config.boostSpeedMultiplier;
+      const boostTarget = effectiveMaxSpeed * config.boostSpeedMultiplier;
       forwardSpeed = moveTowards(
         forwardSpeed,
         boostTarget,
@@ -625,7 +931,7 @@ export function stepSimulation(
       );
     } else if (throttle > 0) {
       const turnSpeedFactor = Math.abs(angleDiff) > Math.PI * 0.55 ? 0.65 : 1;
-      const targetSpeed = config.maxSpeed * throttle * turnSpeedFactor;
+      const targetSpeed = effectiveMaxSpeed * throttle * turnSpeedFactor;
       const rate =
         targetSpeed >= forwardSpeed ? config.acceleration : config.deceleration;
       forwardSpeed = moveTowards(forwardSpeed, targetSpeed, rate * dt);
@@ -644,12 +950,10 @@ export function stepSimulation(
     vehicle.position.x += vehicle.velocity.x * dt;
     vehicle.position.z += vehicle.velocity.z * dt;
 
-    // Weapon timers & Auto Mode sync
     vehicle.muzzleFlashTimer = Math.max(0, vehicle.muzzleFlashTimer - dt);
     vehicle.fireCooldown = Math.max(0, vehicle.fireCooldown - dt);
     vehicle.autoMode = cmd?.autoMode ?? vehicle.autoMode;
 
-    // Reload state machine
     if (vehicle.reloadRemaining > 0) {
       vehicle.reloadRemaining -= dt;
       if (vehicle.reloadRemaining <= 0) {
@@ -663,7 +967,6 @@ export function stepSimulation(
       vehicle.reloadRemaining = weapon.reloadDuration;
     }
 
-    // Aim & firing resolution
     let shouldFire = false;
     if (vehicle.autoMode) {
       const rangeSq = weapon.range * weapon.range;
@@ -723,7 +1026,9 @@ export function stepSimulation(
       const shotDirZ = -Math.cos(shotAngle);
       const muzzleDist = vehicle.length * 0.35 + 0.55;
       const damage =
-        weapon.damage * (vehicle.autoMode ? 1 : weapon.manualDamageBonus);
+        weapon.damage *
+        pStats.damageMul[lvlIdx] *
+        (vehicle.autoMode ? 1 : weapon.manualDamageBonus);
 
       spawnBullet(
         state.bullets,
@@ -740,7 +1045,7 @@ export function stepSimulation(
       );
 
       vehicle.ammo -= 1;
-      vehicle.fireCooldown = 1 / weapon.fireRate;
+      vehicle.fireCooldown = 1 / (weapon.fireRate * pStats.fireRateMul[lvlIdx]);
       vehicle.muzzleFlashTimer = 0.045;
 
       if (vehicle.ammo <= 0) {

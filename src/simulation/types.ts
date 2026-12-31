@@ -1,4 +1,10 @@
 import type { MonsterTypeId } from '../data/monsters';
+import type {
+  AutoWeaponId,
+  PassiveModuleId,
+  UpgradeCategory,
+  UpgradeId,
+} from '../data/upgrades';
 import type { VehicleTypeId } from '../data/vehicles';
 import type { PrimaryWeaponId } from '../data/weapons';
 import type { SpatialGrid } from './spatialGrid';
@@ -6,6 +12,39 @@ import type { SpatialGrid } from './spatialGrid';
 export interface Vec2 {
   x: number;
   z: number;
+}
+
+export interface OrbitTorchPos {
+  active: boolean;
+  x: number;
+  z: number;
+}
+
+export interface LightningBoltFx {
+  active: boolean;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  ttl: number;
+  maxTtl: number;
+}
+
+export interface XpOrbState {
+  active: boolean;
+  position: Vec2;
+  value: number;
+  isLarge: boolean;
+  magnetizedBy: string;
+}
+
+export interface UpgradeChoice {
+  id: UpgradeId;
+  category: UpgradeCategory;
+  name: string;
+  currentLevel: number;
+  nextLevel: number;
+  description: string;
 }
 
 export interface VehicleCommand {
@@ -41,6 +80,13 @@ export interface VehicleState {
   height: number;
   length: number;
   weaponId: PrimaryWeaponId;
+  weaponLevel: number;
+  autoWeaponLevels: Record<AutoWeaponId, number>;
+  passiveLevels: Record<PassiveModuleId, number>;
+  sideSawTimer: number;
+  orbitTorchAngle: number;
+  orbitTorches: OrbitTorchPos[];
+  teslaTimer: number;
   aimAngle: number;
   aimDir: Vec2;
   autoTargetActive: boolean;
@@ -77,6 +123,7 @@ export interface EnemyState {
   knockbackVz: number;
   hitFlashTimer: number;
   ramCooldown: number;
+  torchHitCooldown: number;
   animPhase: number;
 }
 
@@ -93,4 +140,14 @@ export interface SimulationState {
   killCount: number;
   nextEnemyUid: number;
   spatialGrid: SpatialGrid;
+  xpOrbs: XpOrbState[];
+  activeXpOrbCount: number;
+  lightningBolts: LightningBoltFx[];
+  level: number;
+  xp: number;
+  xpToNext: number;
+  pendingLevelUps: number;
+  isPausedForLevelUp: boolean;
+  rerollsRemaining: number;
+  levelUpChoices: UpgradeChoice[];
 }

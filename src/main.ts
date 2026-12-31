@@ -6,10 +6,13 @@ import { DriveHud } from './render/driveHud';
 import { FpsCounter } from './render/fpsCounter';
 import { GameRenderer } from './render/gameRenderer';
 import { GpuWarning } from './render/gpuWarning';
+import { LevelUpModal } from './render/levelUpModal';
 import { StressControls } from './render/stressControls';
 import type { Vec2 } from './simulation/types';
 import {
+  chooseLevelUpUpgrade,
   createSimulationState,
+  rerollLevelUpChoices,
   resetPrototypeRun,
   setTargetEnemyCount,
   stepSimulation,
@@ -46,9 +49,23 @@ new StressControls(
   (count) => setTargetEnemyCount(state, count),
   handleRestart,
 );
+const levelUpModal = new LevelUpModal(
+  container,
+  (idx) => {
+    chooseLevelUpUpgrade(state, idx);
+  },
+  () => {
+    rerollLevelUpChoices(state);
+  },
+);
 
 window.addEventListener('keydown', (event) => {
-  if (event.code === 'Enter' && !event.repeat && state.vehicles[0]?.destroyed) {
+  if (
+    event.code === 'Enter' &&
+    !event.repeat &&
+    state.vehicles[0]?.destroyed &&
+    !state.isPausedForLevelUp
+  ) {
     handleRestart();
   }
 });
@@ -63,18 +80,25 @@ function loop(now: number): void {
   lastTime = now;
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
 
+  inputManager.setPaused(state.isPausedForLevelUp);
+
   const primary = state.vehicles[0];
-  if (primary) {
+  if (primary && !state.isPausedForLevelUp) {
     inputManager.update(primary.position, projectAim);
   }
 
   stepSimulation(state, inputManager.getCommands(), dt);
-  gameRenderer.render(state, dt, inputManager.getAimWorldPoint());
+  gameRenderer.render(
+    state,
+    state.isPausedForLevelUp ? 0 : dt,
+    inputManager.getAimWorldPoint(),
+  );
   fpsCounter.update(
     rawDt,
     gameRenderer.getDrawCalls(),
     state.activeEnemyCount,
   );
+  levelUpModal.update(state);
 
   if (primary) {
     const config = VEHICLES[primary.typeId];
@@ -85,7 +109,7 @@ function loop(now: number): void {
     const ammoRatio =
       primary.maxAmmo > 0 ? primary.ammo / primary.maxAmmo : 0;
 
-    driveHud.update(primary, state.killCount);
+    driveHud.update(primary, state);
     inputManager.syncHudFeedback(
       primary.isBoosting,
       cooldownRatio,

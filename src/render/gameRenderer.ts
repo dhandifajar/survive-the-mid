@@ -1,8 +1,18 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { MONSTER_MODELS, VEHICLE_MODELS } from '../data/assets';
+import {
+  MONSTER_MODELS,
+  PROP_PACKS,
+  VEHICLE_MODELS,
+  WEAPON_PACKS,
+} from '../data/assets';
 import { CAMERA_CONFIG } from '../data/camera';
 import { ENEMY_POOL_SIZE, MONSTERS } from '../data/monsters';
+import {
+  LIGHTNING_POOL_SIZE,
+  MAX_ORBIT_TORCHES,
+  XP_ORB_POOL_SIZE,
+} from '../data/upgrades';
 import { VEHICLES } from '../data/vehicles';
 import { BULLET_POOL_SIZE, PRIMARY_WEAPONS } from '../data/weapons';
 import type { SimulationState, Vec2, VehicleState } from '../simulation/types';
@@ -20,6 +30,7 @@ const RETICLE_COLOR_MANUAL = 0x38bdf8;
 const RETICLE_COLOR_AUTO = 0xfacc15;
 const MUZZLE_PLANE_Y = PRIMARY_WEAPONS.machine_gun.muzzleOffsetY;
 const VAN_WHEEL_RADIUS = 0.38;
+const LIGHTNING_SUB_SEGMENTS = 4;
 
 interface VehicleVisual {
   typeId: VehicleState['typeId'];
@@ -33,6 +44,13 @@ interface VehicleVisual {
   frontWheelPivots: THREE.Object3D[];
   wheelMeshes: THREE.Object3D[];
   wheelSpin: number;
+  sideSawGroup: THREE.Group;
+  sideSawSpinners: THREE.Object3D[];
+  teslaGroup: THREE.Group;
+  sideSawModelAttached: boolean;
+  teslaModelAttached: boolean;
+  torchVisuals: THREE.Group[];
+  torchModelsAttached: boolean;
 }
 
 export class GameRenderer {
@@ -55,10 +73,14 @@ export class GameRenderer {
   private readonly bulletDummy = new THREE.Object3D();
   private readonly enemyDummy = new THREE.Object3D();
   private readonly shadowDummy = new THREE.Object3D();
+  private readonly orbDummy = new THREE.Object3D();
   private readonly enemyNormalColor = new THREE.Color(1, 1, 1);
   private readonly enemyHitColor = new THREE.Color(2.8, 2.8, 2.8);
 
   private vanTemplate: THREE.Group | null = null;
+  private sideSawTemplate: THREE.Object3D | null = null;
+  private teslaTemplate: THREE.Object3D | null = null;
+  private torchTemplate: THREE.Object3D | null = null;
   private floorMesh!: THREE.Mesh;
   private minorGrid!: THREE.GridHelper;
   private majorGrid!: THREE.GridHelper;
@@ -67,6 +89,13 @@ export class GameRenderer {
   private enemyFallbackInstances!: THREE.InstancedMesh;
   private tuyulBodyInstances: THREE.InstancedMesh | null = null;
   private tuyulEyesInstances: THREE.InstancedMesh | null = null;
+  private xpSmallFallbackInstances!: THREE.InstancedMesh;
+  private xpLargeFallbackInstances!: THREE.InstancedMesh;
+  private xpSmallInstances: THREE.InstancedMesh | null = null;
+  private xpLargeBodyInstances: THREE.InstancedMesh | null = null;
+  private xpLargeGlowInstances: THREE.InstancedMesh | null = null;
+  private lightningLines!: THREE.LineSegments;
+  private lightningPositions!: Float32Array;
   private reticleMesh!: THREE.Mesh;
   private reticleMaterial!: THREE.MeshBasicMaterial;
   private reticleAutoActive = false;
@@ -113,9 +142,13 @@ export class GameRenderer {
     this.setupFloor();
     this.setupBullets();
     this.setupEnemies();
+    this.setupXpOrbs();
+    this.setupLightning();
     this.setupReticle();
     this.loadVanModel();
     this.loadTuyulModel();
+    this.loadPickupsModel();
+    this.loadAutoWeaponsModel();
 
     this.onResizeBound = () => this.handleResize();
     window.addEventListener('resize', this.onResizeBound);
@@ -336,6 +369,193 @@ export class GameRenderer {
     );
   }
 
+  private setupXpOrbs(): void {
+    const smallGeo = new THREE.OctahedronGeometry(0.22, 0);
+    const smallMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+    this.xpSmallFallbackInstances = new THREE.InstancedMesh(
+      smallGeo,
+      smallMat,
+      XP_ORB_POOL_SIZE,
+    );
+    this.xpSmallFallbackInstances.count = 0;
+    this.xpSmallFallbackInstances.frustumCulled = false;
+    this.xpSmallFallbackInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.scene.add(this.xpSmallFallbackInstances);
+
+    const largeGeo = new THREE.OctahedronGeometry(0.34, 0);
+    const largeMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    this.xpLargeFallbackInstances = new THREE.InstancedMesh(
+      largeGeo,
+      largeMat,
+      XP_ORB_POOL_SIZE,
+    );
+    this.xpLargeFallbackInstances.count = 0;
+    this.xpLargeFallbackInstances.frustumCulled = false;
+    this.xpLargeFallbackInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.scene.add(this.xpLargeFallbackInstances);
+
+    this.disposables.push(smallGeo, smallMat, largeGeo, largeMat);
+  }
+
+  private loadPickupsModel(): void {
+    const loader = new GLTFLoader();
+    loader.load(
+      PROP_PACKS.pickups,
+      (gltf) => {
+        if (this.disposed) {
+          return;
+        }
+        const smallObj = gltf.scene.getObjectByName('Orb_XP_SmallGlow');
+        const largeBodyObj = gltf.scene.getObjectByName('Orb_XP_LargeBody');
+        const largeGlowObj = gltf.scene.getObjectByName('Orb_XP_LargeGlow');
+
+        if (smallObj instanceof THREE.Mesh) {
+          const sGeo = smallObj.geometry.clone();
+          const sMat = (
+            Array.isArray(smallObj.material)
+              ? smallObj.material[0]
+              : smallObj.material
+          ).clone();
+          const sInst = new THREE.InstancedMesh(sGeo, sMat, XP_ORB_POOL_SIZE);
+          sInst.count = 0;
+          sInst.frustumCulled = false;
+          sInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          this.xpSmallInstances = sInst;
+          this.scene.add(sInst);
+          this.xpSmallFallbackInstances.visible = false;
+          this.xpSmallFallbackInstances.count = 0;
+          this.disposables.push(sGeo, sMat);
+        }
+
+        if (
+          largeBodyObj instanceof THREE.Mesh &&
+          largeGlowObj instanceof THREE.Mesh
+        ) {
+          const lbGeo = largeBodyObj.geometry.clone();
+          const lbMat = (
+            Array.isArray(largeBodyObj.material)
+              ? largeBodyObj.material[0]
+              : largeBodyObj.material
+          ).clone() as THREE.MeshStandardMaterial;
+          if (lbGeo.getAttribute('color')) lbMat.vertexColors = true;
+          const lbInst = new THREE.InstancedMesh(lbGeo, lbMat, XP_ORB_POOL_SIZE);
+          lbInst.count = 0;
+          lbInst.frustumCulled = false;
+          lbInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+          const lgGeo = largeGlowObj.geometry.clone();
+          const lgMat = (
+            Array.isArray(largeGlowObj.material)
+              ? largeGlowObj.material[0]
+              : largeGlowObj.material
+          ).clone();
+          const lgInst = new THREE.InstancedMesh(lgGeo, lgMat, XP_ORB_POOL_SIZE);
+          lgInst.count = 0;
+          lgInst.frustumCulled = false;
+          lgInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+          this.xpLargeBodyInstances = lbInst;
+          this.xpLargeGlowInstances = lgInst;
+          this.scene.add(lbInst);
+          this.scene.add(lgInst);
+          this.xpLargeFallbackInstances.visible = false;
+          this.xpLargeFallbackInstances.count = 0;
+          this.disposables.push(lbGeo, lbMat, lgGeo, lgMat);
+        }
+      },
+      undefined,
+      (error) => {
+        console.warn(
+          `Gagal memuat ${PROP_PACKS.pickups}, memakai orb placeholder:`,
+          error,
+        );
+      },
+    );
+  }
+
+  private setupLightning(): void {
+    const vertexCount = LIGHTNING_POOL_SIZE * LIGHTNING_SUB_SEGMENTS * 2;
+    this.lightningPositions = new Float32Array(vertexCount * 3);
+    const geo = new THREE.BufferGeometry();
+    const attr = new THREE.BufferAttribute(this.lightningPositions, 3);
+    attr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', attr);
+    geo.setDrawRange(0, 0);
+
+    const mat = new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.95,
+    });
+    this.lightningLines = new THREE.LineSegments(geo, mat);
+    this.lightningLines.frustumCulled = false;
+    this.scene.add(this.lightningLines);
+
+    this.disposables.push(geo, mat);
+  }
+
+  private loadAutoWeaponsModel(): void {
+    const loader = new GLTFLoader();
+    loader.load(
+      WEAPON_PACKS.auto,
+      (gltf) => {
+        if (this.disposed) {
+          return;
+        }
+        this.sideSawTemplate = gltf.scene.getObjectByName('Auto_SideSaw') ?? null;
+        this.teslaTemplate = gltf.scene.getObjectByName('Auto_TeslaCoil') ?? null;
+        this.torchTemplate = gltf.scene.getObjectByName('Auto_Torch') ?? null;
+
+        for (const visual of this.vehicleVisuals.values()) {
+          this.attachAutoWeaponModels(visual);
+        }
+      },
+      undefined,
+      (error) => {
+        console.warn(
+          `Gagal memuat ${WEAPON_PACKS.auto}, memakai visual senjata placeholder:`,
+          error,
+        );
+      },
+    );
+  }
+
+  private attachAutoWeaponModels(visual: VehicleVisual): void {
+    if (this.sideSawTemplate && !visual.sideSawModelAttached) {
+      visual.sideSawGroup.clear();
+      visual.sideSawSpinners.length = 0;
+      for (const sx of [-1, 1]) {
+        const saw = this.sideSawTemplate.clone(true);
+        saw.position.set(sx * 1.18, 0.55, 0);
+        saw.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
+        saw.scale.setScalar(1.35);
+        visual.sideSawGroup.add(saw);
+        visual.sideSawSpinners.push(saw);
+      }
+      visual.sideSawModelAttached = true;
+    }
+
+    if (this.teslaTemplate && !visual.teslaModelAttached) {
+      visual.teslaGroup.clear();
+      const coil = this.teslaTemplate.clone(true);
+      coil.position.set(0, 1.56, 1.12);
+      coil.scale.setScalar(1.15);
+      visual.teslaGroup.add(coil);
+      visual.teslaModelAttached = true;
+    }
+
+    if (this.torchTemplate && !visual.torchModelsAttached) {
+      for (let i = 0; i < visual.torchVisuals.length; i += 1) {
+        const holder = visual.torchVisuals[i];
+        holder.clear();
+        const torch = this.torchTemplate.clone(true);
+        torch.scale.setScalar(1.25);
+        holder.add(torch);
+      }
+      visual.torchModelsAttached = true;
+    }
+  }
+
   private setupReticle(): void {
     const reticleGeometry = new THREE.RingGeometry(0.38, 0.56, 20);
     reticleGeometry.rotateX(-Math.PI / 2);
@@ -519,6 +739,46 @@ export class GameRenderer {
     shadow.position.y = 0.02;
     root.add(shadow);
 
+    // Auto weapon visual mounts (shown dynamically when item level > 0)
+    const sideSawGroup = new THREE.Group();
+    sideSawGroup.visible = false;
+    const sawFallbackGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.08, 12);
+    const sawFallbackMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      metalness: 0.7,
+      roughness: 0.3,
+    });
+    const sideSawSpinners: THREE.Object3D[] = [];
+    for (const sx of [-1, 1]) {
+      const saw = new THREE.Mesh(sawFallbackGeo, sawFallbackMat);
+      saw.position.set(sx * 1.28, 0.58, 0);
+      sideSawGroup.add(saw);
+      sideSawSpinners.push(saw);
+    }
+    bodyGroup.add(sideSawGroup);
+
+    const teslaGroup = new THREE.Group();
+    teslaGroup.visible = false;
+    const teslaFallbackGeo = new THREE.SphereGeometry(0.24, 10, 8);
+    const teslaFallbackMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const teslaFallback = new THREE.Mesh(teslaFallbackGeo, teslaFallbackMat);
+    teslaFallback.position.set(0, 1.85, 1.12);
+    teslaGroup.add(teslaFallback);
+    bodyGroup.add(teslaGroup);
+
+    const torchFallbackGeo = new THREE.ConeGeometry(0.22, 0.65, 7);
+    const torchFallbackMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+    const torchVisuals: THREE.Group[] = [];
+    for (let t = 0; t < MAX_ORBIT_TORCHES; t += 1) {
+      const holder = new THREE.Group();
+      holder.visible = false;
+      const flame = new THREE.Mesh(torchFallbackGeo, torchFallbackMat);
+      flame.position.y = 0.32;
+      holder.add(flame);
+      this.scene.add(holder);
+      torchVisuals.push(holder);
+    }
+
     this.disposables.push(
       bodyGeometry,
       bodyMaterial,
@@ -536,6 +796,12 @@ export class GameRenderer {
       flashMat,
       shadowGeometry,
       shadowMaterial,
+      sawFallbackGeo,
+      sawFallbackMat,
+      teslaFallbackGeo,
+      teslaFallbackMat,
+      torchFallbackGeo,
+      torchFallbackMat,
     );
 
     const visual: VehicleVisual = {
@@ -550,11 +816,19 @@ export class GameRenderer {
       frontWheelPivots: [],
       wheelMeshes: [],
       wheelSpin: 0,
+      sideSawGroup,
+      sideSawSpinners,
+      teslaGroup,
+      sideSawModelAttached: false,
+      teslaModelAttached: false,
+      torchVisuals,
+      torchModelsAttached: false,
     };
 
     if (vehicle.typeId === 'van' && this.vanTemplate) {
       this.attachVanModel(visual);
     }
+    this.attachAutoWeaponModels(visual);
 
     return visual;
   }
@@ -615,11 +889,45 @@ export class GameRenderer {
           flame.scale.set(1, 1, flamePulse);
         }
       }
+
+      // Auto weapons visual sync
+      const sawActive = !vehicle.destroyed && vehicle.autoWeaponLevels.side_saw > 0;
+      visual.sideSawGroup.visible = sawActive;
+      if (sawActive) {
+        const swing = Math.sin(this.flamePulseTime * 14) * 0.22;
+        for (let s = 0; s < visual.sideSawSpinners.length; s += 1) {
+          const sawObj = visual.sideSawSpinners[s];
+          const sideSign = s === 0 ? 1 : -1;
+          if (visual.sideSawModelAttached) {
+            sawObj.rotation.y = sideSign * (Math.PI / 2) + swing * sideSign;
+          } else {
+            sawObj.rotation.y += dt * 16 * sideSign;
+          }
+        }
+      }
+
+      visual.teslaGroup.visible =
+        !vehicle.destroyed && vehicle.autoWeaponLevels.tesla_coil > 0;
+
+      for (let t = 0; t < visual.torchVisuals.length; t += 1) {
+        const holder = visual.torchVisuals[t];
+        const pos = vehicle.orbitTorches[t];
+        if (!vehicle.destroyed && pos && pos.active) {
+          holder.visible = true;
+          holder.position.set(pos.x, 0.42, pos.z);
+          holder.rotation.y = this.flamePulseTime * 6 + t;
+        } else {
+          holder.visible = false;
+        }
+      }
     }
 
     for (const [id, visual] of this.vehicleVisuals) {
       if (!this.activeVehicleIds.has(id)) {
         this.scene.remove(visual.root);
+        for (let t = 0; t < visual.torchVisuals.length; t += 1) {
+          this.scene.remove(visual.torchVisuals[t]);
+        }
         this.vehicleVisuals.delete(id);
       }
     }
@@ -706,6 +1014,101 @@ export class GameRenderer {
     }
     this.enemyShadowInstances.count = enemyWriteIdx;
     this.enemyShadowInstances.instanceMatrix.needsUpdate = true;
+
+    // Update instanced XP orbs (small + large)
+    const orbs = state.xpOrbs;
+    const useSmallModel = this.xpSmallInstances !== null;
+    const useLargeModel =
+      this.xpLargeBodyInstances !== null && this.xpLargeGlowInstances !== null;
+    const smallInst = useSmallModel
+      ? this.xpSmallInstances!
+      : this.xpSmallFallbackInstances;
+    const largePrimaryInst = useLargeModel
+      ? this.xpLargeBodyInstances!
+      : this.xpLargeFallbackInstances;
+    const largeGlowInst = this.xpLargeGlowInstances;
+
+    let smallIdx = 0;
+    let largeIdx = 0;
+    for (let i = 0; i < orbs.length; i += 1) {
+      const orb = orbs[i];
+      if (!orb.active) {
+        continue;
+      }
+      const bob = Math.sin(elapsed * 4.5 + i * 0.7) * 0.1 + 0.18;
+      this.orbDummy.position.set(orb.position.x, bob, orb.position.z);
+      this.orbDummy.rotation.set(0, elapsed * 2.4 + i, 0);
+      const scale = orb.isLarge ? 1.35 : 1.15;
+      this.orbDummy.scale.set(scale, scale, scale);
+      this.orbDummy.updateMatrix();
+
+      if (orb.isLarge) {
+        largePrimaryInst.setMatrixAt(largeIdx, this.orbDummy.matrix);
+        if (useLargeModel && largeGlowInst) {
+          largeGlowInst.setMatrixAt(largeIdx, this.orbDummy.matrix);
+        }
+        largeIdx += 1;
+      } else {
+        smallInst.setMatrixAt(smallIdx, this.orbDummy.matrix);
+        smallIdx += 1;
+      }
+    }
+
+    smallInst.count = smallIdx;
+    smallInst.instanceMatrix.needsUpdate = true;
+    largePrimaryInst.count = largeIdx;
+    largePrimaryInst.instanceMatrix.needsUpdate = true;
+    if (useLargeModel && largeGlowInst) {
+      largeGlowInst.count = largeIdx;
+      largeGlowInst.instanceMatrix.needsUpdate = true;
+    }
+
+    // Update chain lightning segments (1 draw call)
+    const bolts = state.lightningBolts;
+    const pos = this.lightningPositions;
+    let floatCursor = 0;
+    for (let i = 0; i < bolts.length; i += 1) {
+      const bolt = bolts[i];
+      if (!bolt.active) {
+        continue;
+      }
+      const dx = bolt.x2 - bolt.x1;
+      const dz = bolt.z2 - bolt.z1;
+      const len = Math.hypot(dx, dz) || 1;
+      const perpX = -dz / len;
+      const perpZ = dx / len;
+
+      let prevX = bolt.x1;
+      let prevY = 1.65;
+      let prevZ = bolt.z1;
+      for (let s = 1; s <= LIGHTNING_SUB_SEGMENTS; s += 1) {
+        const t = s / LIGHTNING_SUB_SEGMENTS;
+        const jitter =
+          s < LIGHTNING_SUB_SEGMENTS
+            ? Math.sin(elapsed * 90 + i * 7.3 + s * 11.7) * 0.45
+            : 0;
+        const nx = bolt.x1 + dx * t + perpX * jitter;
+        const ny = 1.65 - t * 0.7 + (s < LIGHTNING_SUB_SEGMENTS ? jitter * 0.3 : 0);
+        const nz = bolt.z1 + dz * t + perpZ * jitter;
+
+        pos[floatCursor] = prevX;
+        pos[floatCursor + 1] = prevY;
+        pos[floatCursor + 2] = prevZ;
+        pos[floatCursor + 3] = nx;
+        pos[floatCursor + 4] = ny;
+        pos[floatCursor + 5] = nz;
+        floatCursor += 6;
+
+        prevX = nx;
+        prevY = ny;
+        prevZ = nz;
+      }
+    }
+    const lineAttr = this.lightningLines.geometry.getAttribute(
+      'position',
+    ) as THREE.BufferAttribute;
+    lineAttr.needsUpdate = true;
+    this.lightningLines.geometry.setDrawRange(0, floatCursor / 3);
 
     const primary = state.vehicles[0];
     if (primary) {

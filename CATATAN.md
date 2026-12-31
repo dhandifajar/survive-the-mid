@@ -4,9 +4,9 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 
 ## Status Saat Ini
 
-* **Tahap aktif:** Tahap 0 — Prototipe (Tugas `0.1`–`0.6` selesai; siap uji FPS PC & HP lalu masuk Tahap 1)
-* **Tugas terakhir selesai:** Tahap 0, Tugas 0.5 & 0.6 (Monster Tuyul `tuyul.glb` via `InstancedMesh`, *object pooling* 400 slot, `SpatialGrid` zero-allocation, tumbukan peluru/tabrakan/HP, kontrol stress test `12 / 200 / 400`, & deteksi *software renderer* GPU)
-* **Tugas berikutnya:** Uji FPS nyata di PC & HP (`200` / `400` monster) lalu Tahap 1, Tugas 1.1 & 1.2 (Sistem Orb XP & Level Up)
+* **Tahap aktif:** Tahap 1 — Versi Mini Solo
+* **Tugas terakhir selesai:** Tahap 1, Tugas 1.1 & 1.2 (Data upgrade/3 senjata otomatis/3 pasif, *object pool* Orb XP + penggabungan + magnet Van +25%, Level Up pause/3 pilihan/2× acak ulang, & visual 3D `pickups.glb` + `auto_weapons.glb` + petir)
+* **Tugas berikutnya:** Tahap 1, Tugas 1.3 (Tiga monster gelombang 1: Tuyul, Pocong, Genderuwo + mini boss Raja Genderuwo)
 
 ---
 
@@ -74,6 +74,7 @@ Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/bl
 | Tanggal | Tahap / Tugas | Perangkat | Jumlah Monster | FPS | Catatan |
 | --- | --- | --- | --- | --- | --- |
 | 1 Jan 2027 | Tahap 0.6 (Simulasi CPU headless) | Node.js v22 (PC dev) | 400 Tuyul | N/A | Rata-rata **0,180 ms/tick** (120 tick, 0 NaN) — ~1% budget 60 FPS |
+| 1 Jan 2027 | Tahap 1.2 (Simulasi CPU headless) | Node.js v22 (PC dev) | 400 Tuyul + 3 senjata otomatis Lv.5 | N/A | Rata-rata **0,162 ms/tick** (120 tick, 27 kill → 14 orb tergabung) |
 | - | Tahap 0.6 (Render PC) | - | 200 / 400 | - | Menunggu uji manual pengguna |
 | - | Tahap 0.6 (Render HP) | - | 200 | - | Menunggu uji manual pengguna (target ≥30 FPS) |
 
@@ -108,3 +109,10 @@ Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/bl
   * Merender Tuyul dengan `tuyul.glb` via `InstancedMesh` (`TuyulBody` + `TuyulEyes` = 2 draw call) + 1 draw call `blob shadow` untuk hingga 400 monster, lengkap dengan animasi lompat kecil, *hit-flash* putih, getaran kamera saat kena pukul, dan indikator reticle kunci target Auto (`src/render/gameRenderer.ts`).
   * Menambahkan penghitung `Monster` di `FpsCounter`, bar **HP** + **KILL** + overlay `KENDARAAN HANCUR` (`DriveHud`), panel kontrol stress test `12 / 200 / 400 / ULANG` (`StressControls`), dan deteksi *software renderer* dengan banner peringatan akselerasi GPU Chrome (`GpuWarning`).
   * Verifikasi: `npm run build` exit 0, isolasi `src/simulation/` = `CLEAN`, uji simulasi headless lulus 3/3 (400 Tuyul rata-rata `0,180 ms/tick`).
+* Menyelesaikan Tahap 1, Tugas 1.1 & 1.2:
+  * Menambahkan `src/data/upgrades.ts` (`getXpToNextLevel(L) = 10 + 5*(L-1)`, stat 5 level untuk Senapan Mesin, 3 senjata otomatis `side_saw`/`orbit_torch`/`tesla_coil`, dan 3 pasif `magnet`/`armor_plate`/`turbo_engine`), `xpMagnetMultiplier: 1.25` di `src/data/vehicles.ts`, dan `xpValue: 2` di `src/data/monsters.ts`.
+  * Mengimplementasikan `src/simulation/xpOrbPool.ts` (pool 320 slot, penggabungan orb berdekatan `mergeRadius: 2.3`, orb besar `>= 10`, magnet efektif kendaraan), `src/simulation/autoWeapons.ts` (gergaji samping, obor keliling dengan dorongan radial keluar agar tidak menjebak musuh di dalam cincin, dan rantai petir kumparan Tesla zero-GC), serta mekanisme Level Up pause/3 pilihan/2× acak ulang di `src/simulation/world.ts`.
+  * Merender Orb XP dari `pickups.glb` via `InstancedMesh` (kecil & besar), memasang visual `Auto_SideSaw`, `Auto_TeslaCoil`, dan `Auto_Torch` dari `auto_weapons.glb` langsung di kendaraan, serta garis petir `THREE.LineSegments` (1 draw call).
+  * Menambahkan XP bar atas-tengah + *build strip* di `DriveHud`, modal `LevelUpModal` (`[1][2][3]` & `R` acak ulang, responsif PC/HP), dan `setPaused()` di `InputManager`.
+  * Tuning: merapatkan radius `orbit_torch` (`2.75–3.45m`) & mengubah arah knockback obor menjauhi kendaraan sehingga efektif menjadi cincin pelindung.
+  * Verifikasi: `npm run build` exit 0, isolasi `src/simulation/` = `CLEAN`, uji simulasi headless lulus **6/6** (400 Tuyul + 3 senjata otomatis Lv.5 rata-rata `0,162 ms/tick`).
