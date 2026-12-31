@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { CAMERA_CONFIG } from '../data/camera';
 import { VEHICLES } from '../data/vehicles';
 import { BULLET_POOL_SIZE, PRIMARY_WEAPONS } from '../data/weapons';
@@ -16,13 +17,20 @@ const MAJOR_GRID_CELL_SIZE = FLOOR_SIZE / MAJOR_GRID_DIVISIONS; // 10
 const RETICLE_COLOR_MANUAL = 0x38bdf8;
 const RETICLE_COLOR_AUTO = 0xfacc15;
 const MUZZLE_PLANE_Y = PRIMARY_WEAPONS.machine_gun.muzzleOffsetY;
+const VAN_WHEEL_RADIUS = 0.38;
 
 interface VehicleVisual {
+  typeId: VehicleState['typeId'];
   root: THREE.Group;
   bodyGroup: THREE.Group;
-  boostFlame: THREE.Mesh;
-  turretGroup: THREE.Group;
+  placeholderGroup: THREE.Group;
+  modelGroup: THREE.Group | null;
+  turretPivot: THREE.Object3D;
   muzzleFlash: THREE.Mesh;
+  boostFlames: THREE.Mesh[];
+  frontWheelPivots: THREE.Object3D[];
+  wheelMeshes: THREE.Object3D[];
+  wheelSpin: number;
 }
 
 export class GameRenderer {
@@ -44,6 +52,7 @@ export class GameRenderer {
   private readonly rayHit = new THREE.Vector3();
   private readonly bulletDummy = new THREE.Object3D();
 
+  private vanTemplate: THREE.Group | null = null;
   private floorMesh!: THREE.Mesh;
   private minorGrid!: THREE.GridHelper;
   private majorGrid!: THREE.GridHelper;
@@ -59,6 +68,7 @@ export class GameRenderer {
   private currentAimShiftX = 0;
   private currentAimShiftZ = 0;
   private flamePulseTime = 0;
+  private disposed = false;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -85,7 +95,7 @@ export class GameRenderer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMappingExposure = 1.05;
 
     container.appendChild(this.renderer.domElement);
 
@@ -93,6 +103,7 @@ export class GameRenderer {
     this.setupFloor();
     this.setupBullets();
     this.setupReticle();
+    this.loadVanModel();
 
     this.onResizeBound = () => this.handleResize();
     window.addEventListener('resize', this.onResizeBound);
@@ -123,12 +134,17 @@ export class GameRenderer {
   }
 
   private setupLights(): void {
-    const hemiLight = new THREE.HemisphereLight(0x94b8e8, 0x1e293b, 0.95);
+    const hemiLight = new THREE.HemisphereLight(0x94b8e8, 0x1e293b, 1.05);
     this.scene.add(hemiLight);
 
-    const dirLight = new THREE.DirectionalLight(0xe2ecff, 1.15);
+    const dirLight = new THREE.DirectionalLight(0xe2ecff, 1.25);
     dirLight.position.set(12, 24, 10);
     this.scene.add(dirLight);
+
+    // Subtle cool back-left rim light so metallic PBR contours pop on dark ground
+    const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.55);
+    rimLight.position.set(-14, 14, -12);
+    this.scene.add(rimLight);
   }
 
   private setupFloor(): void {
@@ -142,7 +158,6 @@ export class GameRenderer {
     this.floorMesh.rotation.x = -Math.PI / 2;
     this.scene.add(this.floorMesh);
 
-    // Uniform-color dual-scale grids avoid jumping center axis lines
     this.minorGrid = new THREE.GridHelper(
       FLOOR_SIZE,
       MINOR_GRID_DIVISIONS,
@@ -201,11 +216,73 @@ export class GameRenderer {
     this.disposables.push(reticleGeometry, this.reticleMaterial);
   }
 
+  private loadVanModel(): void {
+    const loader = new GLTFLoader();
+    loader.load(
+      '/models/van.glb',
+      (gltf) => {
+        if (this.disposed) {
+          return;
+        }
+        this.vanTemplate = gltf.scene;
+        for (const visual of this.vehicleVisuals.values()) {
+          if (visual.typeId === 'van' && !visual.modelGroup) {
+            this.attachVanModel(visual);
+          }
+        }
+      },
+      undefined,
+      (error) => {
+        console.warn('Gagal memuat /models/van.glb, memakai placeholder:', error);
+      },
+    );
+  }
+
+  private attachVanModel(visual: VehicleVisual): void {
+    if (!this.vanTemplate) {
+      return;
+    }
+
+    const model = this.vanTemplate.clone(true);
+    visual.modelGroup = model;
+    visual.placeholderGroup.visible = false;
+    visual.bodyGroup.add(model);
+
+    const turretPivot = model.getObjectByName('TurretPivot');
+    if (turretPivot) {
+      visual.turretPivot = turretPivot;
+      turretPivot.add(visual.muzzleFlash);
+      const muzzlePoint = model.getObjectByName('MuzzlePoint');
+      if (muzzlePoint) {
+        visual.muzzleFlash.position.copy(muzzlePoint.position);
+      } else {
+        visual.muzzleFlash.position.set(0, 0.32, -1.46);
+      }
+    }
+
+    visual.frontWheelPivots.length = 0;
+    const pivotFL = model.getObjectByName('WheelPivot_FL');
+    const pivotFR = model.getObjectByName('WheelPivot_FR');
+    if (pivotFL) visual.frontWheelPivots.push(pivotFL);
+    if (pivotFR) visual.frontWheelPivots.push(pivotFR);
+
+    visual.wheelMeshes.length = 0;
+    const wheelNames = ['Wheel_FL', 'Wheel_FR', 'Wheel_RL', 'Wheel_RR'];
+    for (let i = 0; i < wheelNames.length; i += 1) {
+      const wheel = model.getObjectByName(wheelNames[i]);
+      if (wheel) {
+        visual.wheelMeshes.push(wheel);
+      }
+    }
+  }
+
   private createVehicleVisual(vehicle: VehicleState): VehicleVisual {
     const root = new THREE.Group();
     const bodyGroup = new THREE.Group();
+    const placeholderGroup = new THREE.Group();
     const config = VEHICLES[vehicle.typeId];
 
+    // Lightweight placeholder shown until /models/van.glb finishes loading
     const bodyGeometry = new THREE.BoxGeometry(
       vehicle.width,
       vehicle.height,
@@ -218,7 +295,7 @@ export class GameRenderer {
     });
     const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
     body.position.y = vehicle.height / 2;
-    bodyGroup.add(body);
+    placeholderGroup.add(body);
 
     const windshieldGeometry = new THREE.BoxGeometry(
       vehicle.width * 0.84,
@@ -234,7 +311,7 @@ export class GameRenderer {
     });
     const windshield = new THREE.Mesh(windshieldGeometry, windshieldMaterial);
     windshield.position.set(0, vehicle.height * 0.68, -vehicle.length / 2 - 0.04);
-    bodyGroup.add(windshield);
+    placeholderGroup.add(windshield);
 
     const headlightGeometry = new THREE.BoxGeometry(
       vehicle.width * 0.72,
@@ -244,17 +321,8 @@ export class GameRenderer {
     const headlightMaterial = new THREE.MeshBasicMaterial({ color: 0xfef08a });
     const headlights = new THREE.Mesh(headlightGeometry, headlightMaterial);
     headlights.position.set(0, vehicle.height * 0.28, -vehicle.length / 2 - 0.05);
-    bodyGroup.add(headlights);
+    placeholderGroup.add(headlights);
 
-    const flameGeometry = new THREE.ConeGeometry(vehicle.width * 0.3, 1.4, 8);
-    flameGeometry.rotateX(Math.PI / 2);
-    const flameMaterial = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-    const boostFlame = new THREE.Mesh(flameGeometry, flameMaterial);
-    boostFlame.position.set(0, vehicle.height * 0.26, vehicle.length / 2 + 0.65);
-    boostFlame.visible = false;
-    bodyGroup.add(boostFlame);
-
-    // Roof turret & muzzle flash
     const turretGroup = new THREE.Group();
     turretGroup.position.set(0, vehicle.height + 0.14, 0);
 
@@ -277,22 +345,37 @@ export class GameRenderer {
     barrel.position.set(0, 0.02, -0.62);
     turretGroup.add(barrel);
 
-    const flashGeo = new THREE.OctahedronGeometry(0.26, 0);
+    const flashGeo = new THREE.OctahedronGeometry(0.24, 0);
     const flashMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
     const muzzleFlash = new THREE.Mesh(flashGeo, flashMat);
     muzzleFlash.position.set(0, 0.02, -1.25);
     muzzleFlash.visible = false;
     turretGroup.add(muzzleFlash);
 
-    bodyGroup.add(turretGroup);
+    placeholderGroup.add(turretGroup);
+    bodyGroup.add(placeholderGroup);
+
+    // Twin exhaust boost flames aligned with Blender Van exhausts (±0.42, 0.34, +1.96)
+    const flameGeometry = new THREE.ConeGeometry(0.13, 0.95, 8);
+    flameGeometry.rotateX(Math.PI / 2);
+    const flameMaterial = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const flameLeft = new THREE.Mesh(flameGeometry, flameMaterial);
+    flameLeft.position.set(-0.42, 0.34, 2.38);
+    flameLeft.visible = false;
+    const flameRight = new THREE.Mesh(flameGeometry, flameMaterial);
+    flameRight.position.set(0.42, 0.34, 2.38);
+    flameRight.visible = false;
+    bodyGroup.add(flameLeft);
+    bodyGroup.add(flameRight);
+
     root.add(bodyGroup);
 
-    const shadowRadius = Math.max(vehicle.width, vehicle.length) * 0.62;
+    const shadowRadius = Math.max(vehicle.width, vehicle.length) * 0.66;
     const shadowGeometry = new THREE.CircleGeometry(shadowRadius, 24);
     const shadowMaterial = new THREE.MeshBasicMaterial({
       color: 0x020617,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.5,
       depthWrite: false,
     });
     const shadow = new THREE.Mesh(shadowGeometry, shadowMaterial);
@@ -319,7 +402,25 @@ export class GameRenderer {
       shadowMaterial,
     );
 
-    return { root, bodyGroup, boostFlame, turretGroup, muzzleFlash };
+    const visual: VehicleVisual = {
+      typeId: vehicle.typeId,
+      root,
+      bodyGroup,
+      placeholderGroup,
+      modelGroup: null,
+      turretPivot: turretGroup,
+      muzzleFlash,
+      boostFlames: [flameLeft, flameRight],
+      frontWheelPivots: [],
+      wheelMeshes: [],
+      wheelSpin: 0,
+    };
+
+    if (vehicle.typeId === 'van' && this.vanTemplate) {
+      this.attachVanModel(visual);
+    }
+
+    return visual;
   }
 
   public render(
@@ -348,17 +449,35 @@ export class GameRenderer {
       const speedRatio = Math.min(vehicle.speed / config.maxSpeed, 1);
       visual.bodyGroup.rotation.z = vehicle.steerAngle * speedRatio * 0.14;
 
-      visual.turretGroup.rotation.y = vehicle.aimAngle - vehicle.heading;
+      visual.turretPivot.rotation.y = vehicle.aimAngle - vehicle.heading;
       visual.muzzleFlash.visible = vehicle.muzzleFlashTimer > 0;
       if (visual.muzzleFlash.visible) {
         const s = 0.8 + ((this.flamePulseTime * 40) % 0.55);
         visual.muzzleFlash.scale.setScalar(s);
       }
 
-      visual.boostFlame.visible = vehicle.isBoosting;
-      if (vehicle.isBoosting) {
-        const pulse = 0.88 + Math.sin(this.flamePulseTime * 38) * 0.18;
-        visual.boostFlame.scale.set(1, 1, pulse);
+      // Spin all 4 wheels according to signed forward speed
+      const fwdX = -Math.sin(vehicle.heading);
+      const fwdZ = -Math.cos(vehicle.heading);
+      const fwdSpeed = vehicle.velocity.x * fwdX + vehicle.velocity.z * fwdZ;
+      visual.wheelSpin -= (fwdSpeed / VAN_WHEEL_RADIUS) * dt;
+      for (let w = 0; w < visual.wheelMeshes.length; w += 1) {
+        visual.wheelMeshes[w].rotation.x = visual.wheelSpin;
+      }
+
+      // Steer front wheel pivots visually
+      const steerVisualAngle = vehicle.steerAngle * 0.42;
+      for (let p = 0; p < visual.frontWheelPivots.length; p += 1) {
+        visual.frontWheelPivots[p].rotation.y = steerVisualAngle;
+      }
+
+      const flamePulse = 0.86 + Math.sin(this.flamePulseTime * 38) * 0.2;
+      for (let f = 0; f < visual.boostFlames.length; f += 1) {
+        const flame = visual.boostFlames[f];
+        flame.visible = vehicle.isBoosting;
+        if (vehicle.isBoosting) {
+          flame.scale.set(1, 1, flamePulse);
+        }
       }
     }
 
@@ -484,6 +603,7 @@ export class GameRenderer {
   }
 
   public dispose(): void {
+    this.disposed = true;
     window.removeEventListener('resize', this.onResizeBound);
     for (let i = 0; i < this.disposables.length; i += 1) {
       this.disposables[i].dispose();
