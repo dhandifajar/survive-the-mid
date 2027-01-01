@@ -111,7 +111,7 @@ export class InputManager {
           (target.closest('button') ||
             target.closest('#touch-controls') ||
             target.closest('#level-up-modal') ||
-            target.closest('.paper-overlay')))
+            target.closest('.comic-overlay')))
       ) {
         return;
       }

@@ -44,7 +44,15 @@ if (isSoftwareGpu) {
 
 const fpsCounter = new FpsCounter(container);
 let stressControls: StressControls | null = null;
+let menuOverlay: MenuOverlay | null = null;
 
+const handleToggleVfx = () => {
+  const next = !gameRenderer.isHighVfx();
+  gameRenderer.setHighVfx(next);
+  stressControls?.setVfxEnabled(next);
+  menuOverlay?.setVfxEnabled(next);
+  return next;
+};
 const handleStart = (difficulty: DifficultyId, durationMinutes: number) => {
   startRun(state, difficulty, durationMinutes);
   stressControls?.setActiveCount(state.targetEnemyCount);
@@ -63,16 +71,21 @@ const handleReturnToMenu = () => {
 };
 
 const driveHud = new DriveHud(container, handleTogglePause);
-const menuOverlay = new MenuOverlay(container, {
-  onStart: handleStart,
-  onResume: () => {
-    if (state.phase === 'paused') {
-      setGamePhase(state, 'playing');
-    }
+menuOverlay = new MenuOverlay(
+  container,
+  {
+    onStart: handleStart,
+    onResume: () => {
+      if (state.phase === 'paused') {
+        setGamePhase(state, 'playing');
+      }
+    },
+    onRestart: handleRestart,
+    onReturnToMenu: handleReturnToMenu,
+    onToggleVfx: handleToggleVfx,
   },
-  onRestart: handleRestart,
-  onReturnToMenu: handleReturnToMenu,
-});
+  gameRenderer.isHighVfx(),
+);
 menuOverlay.update(state);
 new GpuWarning(container, rendererInfo);
 
@@ -95,11 +108,7 @@ stressControls = new StressControls(
   () => {
     spawnMiniBossNow(state);
   },
-  () => {
-    const next = !gameRenderer.isHighVfx();
-    gameRenderer.setHighVfx(next);
-    return next;
-  },
+  handleToggleVfx,
   handleRestart,
 );
 const levelUpModal = new LevelUpModal(
@@ -125,7 +134,7 @@ window.addEventListener('keydown', (event) => {
     if (document.activeElement instanceof HTMLButtonElement) {
       return;
     }
-    if (state.phase === 'menu') {
+    if (state.phase === 'menu' && menuOverlay) {
       event.preventDefault();
       handleStart(
         menuOverlay.getSelectedDifficulty(),
@@ -174,7 +183,7 @@ function loop(now: number): void {
     state.activeEnemyCount,
   );
   levelUpModal.update(state);
-  menuOverlay.update(state);
+  menuOverlay?.update(state);
 
   if (primary) {
     const config = VEHICLES[primary.typeId];

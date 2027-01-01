@@ -26,7 +26,128 @@ export interface MenuOverlayCallbacks {
   onResume: () => void;
   onRestart: () => void;
   onReturnToMenu: () => void;
+  onToggleVfx: () => boolean;
 }
+
+const ICONS = {
+  play: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="#141214" stroke-width="1.6" stroke-linejoin="round"><path d="M5 3.5l15 8.5L5 20.5z"/></svg>',
+  bolt: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="#141214" stroke-width="1.5" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+  clock:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2.5"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><circle cx="12" cy="12" r="3.4"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  restart:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
+  exit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>',
+};
+
+const KEYBOARD_DIAGRAM_SVG = `
+<svg viewBox="0 0 420 156" class="comic-ctrl-svg" role="img" aria-label="Diagram kontrol keyboard dan mouse">
+  <!-- Keyboard base -->
+  <rect x="64" y="34" width="212" height="106" rx="8" fill="#4f6d82" stroke="#141214" stroke-width="3.5"/>
+  <rect x="64" y="42" width="212" height="98" rx="6" fill="#3c5b6e" stroke="#141214" stroke-width="0"/>
+  <!-- Keys -->
+  <g font-family="'Segoe UI', system-ui, sans-serif" font-weight="900" text-anchor="middle" fill="#141214">
+    <!-- ESC -->
+    <rect x="74" y="42" width="32" height="22" rx="4" fill="#d9e4ea" stroke="#141214" stroke-width="2.5"/>
+    <text x="90" y="57" font-size="9.5">ESC</text>
+    <!-- W -->
+    <rect x="122" y="48" width="28" height="24" rx="4" fill="#f5be3b" stroke="#141214" stroke-width="2.5"/>
+    <text x="136" y="64" font-size="11">W</text>
+    <!-- A S D -->
+    <rect x="92" y="76" width="28" height="24" rx="4" fill="#f5be3b" stroke="#141214" stroke-width="2.5"/>
+    <text x="106" y="92" font-size="11">A</text>
+    <rect x="124" y="76" width="28" height="24" rx="4" fill="#f5be3b" stroke="#141214" stroke-width="2.5"/>
+    <text x="138" y="92" font-size="11">S</text>
+    <rect x="156" y="76" width="28" height="24" rx="4" fill="#f5be3b" stroke="#141214" stroke-width="2.5"/>
+    <text x="170" y="92" font-size="11">D</text>
+    <!-- R -->
+    <rect x="166" y="44" width="28" height="24" rx="4" fill="#f4ebd0" stroke="#141214" stroke-width="2.5"/>
+    <text x="180" y="60" font-size="11">R</text>
+    <!-- T -->
+    <rect x="200" y="44" width="28" height="24" rx="4" fill="#f4ebd0" stroke="#141214" stroke-width="2.5"/>
+    <text x="214" y="60" font-size="11">T</text>
+    <!-- SPACE -->
+    <rect x="106" y="106" width="122" height="22" rx="4" fill="#d9383a" stroke="#141214" stroke-width="2.5"/>
+    <text x="167" y="121" font-size="10" fill="#f4ebd0">SPASI</text>
+  </g>
+  <!-- Mouse -->
+  <g>
+    <rect x="314" y="46" width="56" height="84" rx="26" fill="#4f6d82" stroke="#141214" stroke-width="3.5"/>
+    <path d="M342 46 V84 M314 84 H370" stroke="#141214" stroke-width="3"/>
+    <path d="M316 74 C316 54 328 48 340.5 48 V82 H316 Z" fill="#f5be3b"/>
+    <rect x="338" y="57" width="8" height="16" rx="4" fill="#f4ebd0" stroke="#141214" stroke-width="2"/>
+  </g>
+  <!-- Callout lines -->
+  <g stroke="#141214" stroke-width="2" fill="none">
+    <polyline points="74,53 56,53 56,22"/>
+    <polyline points="180,44 180,22"/>
+    <polyline points="214,44 214,26 254,26"/>
+    <polyline points="328,58 328,22"/>
+    <polyline points="92,88 56,88"/>
+    <polyline points="228,117 284,117 284,142"/>
+  </g>
+  <!-- Callout badges -->
+  <g font-family="'Segoe UI', system-ui, sans-serif" font-weight="900" font-size="10" text-anchor="middle">
+    <rect x="14" y="6" width="76" height="20" rx="3" fill="#ffffff" stroke="#141214" stroke-width="2.2"/>
+    <text x="52" y="20" fill="#141214">ESC: JEDA</text>
+
+    <rect x="136" y="6" width="88" height="20" rx="3" fill="#ffffff" stroke="#141214" stroke-width="2.2"/>
+    <text x="180" y="20" fill="#141214">R: RELOAD</text>
+
+    <rect x="232" y="16" width="68" height="20" rx="3" fill="#ffffff" stroke="#141214" stroke-width="2.2"/>
+    <text x="266" y="30" fill="#141214">T: AUTO</text>
+
+    <rect x="304" y="6" width="110" height="20" rx="3" fill="#ffffff" stroke="#141214" stroke-width="2.2"/>
+    <text x="359" y="20" fill="#141214">BIDIK &amp; TEMBAK</text>
+
+    <rect x="6" y="78" width="56" height="22" rx="3" fill="#ffffff" stroke="#141214" stroke-width="2.2"/>
+    <text x="34" y="93" fill="#141214">SETIR</text>
+
+    <rect x="242" y="131" width="90" height="20" rx="3" fill="#ffffff" stroke="#141214" stroke-width="2.2"/>
+    <text x="287" y="145" fill="#141214">SPASI: BOOST</text>
+  </g>
+</svg>
+`;
+
+const TOUCH_DIAGRAM_SVG = `
+<svg viewBox="0 0 420 124" class="comic-ctrl-svg" role="img" aria-label="Diagram kontrol sentuh HP">
+  <!-- Phone frame -->
+  <rect x="78" y="16" width="264" height="94" rx="14" fill="#2c3a44" stroke="#141214" stroke-width="3.5"/>
+  <rect x="92" y="24" width="236" height="78" rx="6" fill="#3c5b6e" stroke="#141214" stroke-width="2.5"/>
+  <!-- Left move stick -->
+  <circle cx="128" cy="72" r="22" fill="#f4ebd0" fill-opacity="0.28" stroke="#141214" stroke-width="2.5"/>
+  <circle cx="128" cy="72" r="10" fill="#f5be3b" stroke="#141214" stroke-width="2.5"/>
+  <!-- Right aim stick -->
+  <circle cx="292" cy="72" r="22" fill="#f4ebd0" fill-opacity="0.28" stroke="#141214" stroke-width="2.5"/>
+  <circle cx="292" cy="72" r="10" fill="#f4ebd0" stroke="#141214" stroke-width="2.5"/>
+  <!-- Boost & Reload buttons -->
+  <circle cx="238" cy="80" r="13" fill="#d9383a" stroke="#141214" stroke-width="2.2"/>
+  <text x="238" y="83" font-family="'Segoe UI', sans-serif" font-size="6.8" font-weight="900" text-anchor="middle" fill="#f4ebd0">BST</text>
+  <circle cx="242" cy="48" r="11" fill="#f5be3b" stroke="#141214" stroke-width="2.2"/>
+  <text x="242" y="51" font-family="'Segoe UI', sans-serif" font-size="6.8" font-weight="900" text-anchor="middle" fill="#141214">ISI</text>
+  <!-- Callout lines -->
+  <g stroke="#141214" stroke-width="2" fill="none">
+    <polyline points="106,72 62,72"/>
+    <polyline points="314,72 346,72"/>
+    <polyline points="238,93 238,110"/>
+    <polyline points="242,37 242,14"/>
+  </g>
+  <!-- Callout badges -->
+  <g font-family="'Segoe UI', system-ui, sans-serif" font-weight="900" font-size="10" text-anchor="middle">
+    <rect x="6" y="61" width="60" height="22" rx="3" fill="#ffffff" stroke="#141214" stroke-width="2.2"/>
+    <text x="36" y="76" fill="#141214">SETIR</text>
+
+    <rect x="334" y="61" width="80" height="22" rx="3" fill="#ffffff" stroke="#141214" stroke-width="2.2"/>
+    <text x="374" y="76" fill="#141214">BIDIK/TEMBAK</text>
+
+    <rect x="196" y="2" width="92" height="19" rx="3" fill="#ffffff" stroke="#141214" stroke-width="2.2"/>
+    <text x="242" y="15" fill="#141214">ISI PELURU</text>
+
+    <rect x="204" y="102" width="68" height="19" rx="3" fill="#ffffff" stroke="#141214" stroke-width="2.2"/>
+    <text x="238" y="115" fill="#141214">BOOST</text>
+  </g>
+</svg>
+`;
 
 export class MenuOverlay {
   private readonly menuEl: HTMLDivElement;
@@ -37,8 +158,9 @@ export class MenuOverlay {
   private readonly difficultyHintEl: HTMLDivElement;
   private readonly durationBtns = new Map<number, HTMLButtonElement>();
 
-  private readonly pauseMetaEl: HTMLDivElement;
-  private readonly pauseStatsEl: HTMLDivElement;
+  private readonly pauseStatusEl: HTMLDivElement;
+  private readonly pauseVfxTitleEl: HTMLSpanElement;
+  private readonly pauseVfxDescEl: HTMLSpanElement;
 
   private readonly resultCardEl: HTMLDivElement;
   private readonly resultStampEl: HTMLDivElement;
@@ -56,48 +178,90 @@ export class MenuOverlay {
   private lastPauseKey = '';
   private lastResultKey = '';
 
-  constructor(container: HTMLElement, callbacks: MenuOverlayCallbacks) {
-    // -------- MAIN MENU --------
+  constructor(
+    container: HTMLElement,
+    callbacks: MenuOverlayCallbacks,
+    initialHighVfx = true,
+  ) {
+    // -------- HOME MENU (COMIC SPLIT: BOXY MENU + ACTION-MOVIE POSTER) --------
     this.menuEl = document.createElement('div');
     this.menuEl.id = 'main-menu-overlay';
-    this.menuEl.className = 'paper-overlay';
+    this.menuEl.className = 'comic-overlay is-home-overlay';
 
-    const menuCard = document.createElement('div');
-    menuCard.className = 'paper-card menu-card';
-    this.appendCorners(menuCard);
+    const homeLayout = document.createElement('div');
+    homeLayout.className = 'comic-home-layout';
 
-    const crest = document.createElement('div');
-    crest.className = 'paper-crest';
-    crest.textContent = '◆ HUTAN MISTIS NUSANTARA ◆';
+    const leftSlab = document.createElement('div');
+    leftSlab.className = 'comic-left-slab is-home';
 
+    const brand = document.createElement('div');
+    brand.className = 'comic-brand';
+    const brandTag = document.createElement('div');
+    brandTag.className = 'comic-brand-tag';
+    brandTag.textContent = '◆ HUTAN MISTIS NUSANTARA ◆';
     const title = document.createElement('h1');
-    title.className = 'menu-title';
-    title.textContent = 'SURVIVE THE-MID';
+    title.className = 'comic-mega-title';
+    title.textContent = 'SURVIVE THE-MID!';
+    brand.appendChild(brandTag);
+    brand.appendChild(title);
 
-    const subtitle = document.createElement('p');
-    subtitle.className = 'paper-subtitle';
-    subtitle.textContent =
-      'Tembus kegelapan hutan, kumpulkan pusaka, dan bertahan hingga fajar tiba.';
+    const menuStack = document.createElement('div');
+    menuStack.className = 'comic-menu-stack';
 
-    const divider1 = this.createDivider();
+    // 1. Primary Start Action Button
+    const startBtn = this.createComicButton({
+      variant: 'is-crimson',
+      tilt: 'tilt-a',
+      iconSvg: ICONS.play,
+      title: 'MULAI AKSI!',
+      caption: 'Tancap gas, tabrak gerombolan sampai fajar!',
+      onClick: () => {
+        callbacks.onStart(this.selectedDifficulty, this.selectedDuration);
+      },
+    });
 
-    // Duration selector
-    const durSection = document.createElement('div');
-    durSection.className = 'menu-section';
-    const durLabel = document.createElement('div');
-    durLabel.className = 'menu-section-label';
-    durLabel.textContent = 'DURASI BERTAHAN';
+    // 2. Difficulty Box Panel
+    const diffPanel = document.createElement('div');
+    diffPanel.className = 'comic-box-panel is-gold tilt-b';
+    const diffHead = document.createElement('div');
+    diffHead.className = 'comic-panel-head';
+    diffHead.innerHTML = `<span class="comic-btn-icon">${ICONS.bolt}</span><span class="comic-panel-title">KESULITAN!</span>`;
+    const diffRow = document.createElement('div');
+    diffRow.className = 'comic-chip-grid';
+    for (const diffId of DIFFICULTY_ORDER) {
+      const cfg = DIFFICULTIES[diffId];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `comic-stamp-chip is-${diffId}`;
+      btn.textContent = cfg.label.toUpperCase();
+      btn.addEventListener('click', () => {
+        this.selectedDifficulty = diffId;
+        this.syncSelectors();
+        btn.blur();
+      });
+      this.difficultyBtns.set(diffId, btn);
+      diffRow.appendChild(btn);
+    }
+    this.difficultyHintEl = document.createElement('div');
+    this.difficultyHintEl.className = 'comic-panel-caption';
+    diffPanel.appendChild(diffHead);
+    diffPanel.appendChild(diffRow);
+    diffPanel.appendChild(this.difficultyHintEl);
+
+    // 3. Duration Box Panel
+    const durPanel = document.createElement('div');
+    durPanel.className = 'comic-box-panel is-gold tilt-c';
+    const durHead = document.createElement('div');
+    durHead.className = 'comic-panel-head';
+    durHead.innerHTML = `<span class="comic-btn-icon">${ICONS.clock}</span><span class="comic-panel-title">DURASI!</span>`;
     const durRow = document.createElement('div');
-    durRow.className = 'menu-chip-row';
-
+    durRow.className = 'comic-chip-grid';
     for (const opt of DURATION_OPTIONS) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `paper-chip${opt.unlocked ? '' : ' is-locked'}`;
+      btn.className = `comic-stamp-chip is-duration${opt.unlocked ? '' : ' is-locked'}`;
       btn.disabled = !opt.unlocked;
-      btn.innerHTML = opt.unlocked
-        ? `<span>${opt.label}</span>`
-        : `<span>${opt.label}</span><small>SEGERA</small>`;
+      btn.textContent = opt.unlocked ? opt.label.toUpperCase() : `${opt.minutes}M 🔒`;
       if (opt.unlocked) {
         btn.addEventListener('click', () => {
           this.selectedDuration = opt.minutes;
@@ -108,203 +272,247 @@ export class MenuOverlay {
       this.durationBtns.set(opt.minutes, btn);
       durRow.appendChild(btn);
     }
-    durSection.appendChild(durLabel);
-    durSection.appendChild(durRow);
+    const durHint = document.createElement('div');
+    durHint.className = 'comic-panel-caption';
+    durHint.textContent = 'Bertahan hidup sampai matahari menyingsing...';
+    durPanel.appendChild(durHead);
+    durPanel.appendChild(durRow);
+    durPanel.appendChild(durHint);
 
-    // Difficulty selector
-    const diffSection = document.createElement('div');
-    diffSection.className = 'menu-section';
-    const diffLabel = document.createElement('div');
-    diffLabel.className = 'menu-section-label';
-    diffLabel.textContent = 'TINGKAT KESULITAN';
-    const diffRow = document.createElement('div');
-    diffRow.className = 'menu-diff-row';
+    // 4. Compact Keycap Strip
+    const keysPanel = document.createElement('div');
+    keysPanel.className = 'comic-box-panel is-cream tilt-d comic-keys-strip';
+    keysPanel.innerHTML =
+      `<span class="comic-mini-key"><kbd>WASD</kbd> Setir</span>` +
+      `<span class="comic-mini-key"><kbd>KLIK</kbd> Tembak</span>` +
+      `<span class="comic-mini-key"><kbd>SPASI</kbd> Boost</span>` +
+      `<span class="comic-mini-key"><kbd>T</kbd> Auto</span>` +
+      `<span class="comic-mini-key"><kbd>ESC</kbd> Jeda</span>`;
 
-    for (const diffId of DIFFICULTY_ORDER) {
-      const cfg = DIFFICULTIES[diffId];
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `paper-diff-btn is-${diffId}`;
-      btn.innerHTML =
-        `<span class="diff-name">${cfg.label.toUpperCase()}</span>` +
-        `<span class="diff-stats">HP ${Math.round(cfg.enemyHpMul * 100)}% · DMG ${Math.round(cfg.enemyDamageMul * 100)}%</span>`;
-      btn.addEventListener('click', () => {
-        this.selectedDifficulty = diffId;
-        this.syncSelectors();
-        btn.blur();
-      });
-      this.difficultyBtns.set(diffId, btn);
-      diffRow.appendChild(btn);
-    }
+    menuStack.appendChild(startBtn);
+    menuStack.appendChild(diffPanel);
+    menuStack.appendChild(durPanel);
+    menuStack.appendChild(keysPanel);
+    leftSlab.appendChild(brand);
+    leftSlab.appendChild(menuStack);
 
-    this.difficultyHintEl = document.createElement('div');
-    this.difficultyHintEl.className = 'menu-diff-hint';
-    diffSection.appendChild(diffLabel);
-    diffSection.appendChild(diffRow);
-    diffSection.appendChild(this.difficultyHintEl);
+    // Right Column: Framed Action-Movie Comic Poster
+    const heroStage = document.createElement('div');
+    heroStage.className = 'comic-hero-stage';
 
-    const startBtn = document.createElement('button');
-    startBtn.type = 'button';
-    startBtn.className = 'paper-cta-btn';
-    startBtn.textContent = 'MULAI BERTAHAN';
-    startBtn.addEventListener('click', () => {
-      callbacks.onStart(this.selectedDifficulty, this.selectedDuration);
-      startBtn.blur();
-    });
+    const posterFrame = document.createElement('div');
+    posterFrame.className = 'comic-poster-frame';
 
-    const menuFooter = document.createElement('div');
-    menuFooter.className = 'menu-footer-note';
-    menuFooter.textContent =
-      'PC: WASD Setir · Klik Tembak · R Reload · Spasi Boost · T Auto · Esc Jeda';
+    const issueStamp = document.createElement('div');
+    issueStamp.className = 'comic-issue-stamp';
+    issueStamp.textContent = 'EDISI MALAM #01 · VAN SURVIVOR';
 
-    menuCard.appendChild(crest);
-    menuCard.appendChild(title);
-    menuCard.appendChild(subtitle);
-    menuCard.appendChild(divider1);
-    menuCard.appendChild(durSection);
-    menuCard.appendChild(diffSection);
-    menuCard.appendChild(startBtn);
-    menuCard.appendChild(menuFooter);
-    this.menuEl.appendChild(menuCard);
+    const sfxBadge = document.createElement('div');
+    sfxBadge.className = 'comic-sfx-burst';
+    sfxBadge.textContent = 'BRAKK!!';
+
+    const heroImg = document.createElement('img');
+    heroImg.className = 'comic-poster-img';
+    heroImg.src = '/images/menu_hero.jpg';
+    heroImg.alt = 'Survivor Van menabrak monster sambil menembak di hutan berkabut';
+    heroImg.draggable = false;
+
+    const narratorStrip = document.createElement('div');
+    narratorStrip.className = 'comic-narrator-strip';
+    narratorStrip.textContent = 'SATU VAN. RIBUAN HANTU. GAS POL SAMPAI FAJAR!';
+
+    posterFrame.appendChild(issueStamp);
+    posterFrame.appendChild(sfxBadge);
+    posterFrame.appendChild(heroImg);
+    posterFrame.appendChild(narratorStrip);
+    heroStage.appendChild(posterFrame);
+
+    homeLayout.appendChild(leftSlab);
+    homeLayout.appendChild(heroStage);
+    this.menuEl.appendChild(homeLayout);
     container.appendChild(this.menuEl);
 
-    // -------- PAUSE OVERLAY --------
+    // -------- PAUSE OVERLAY (MATCHES REFERENCE: LEFT STACK + RIGHT CONTROLS) --------
     this.pauseEl = document.createElement('div');
     this.pauseEl.id = 'pause-overlay';
-    this.pauseEl.className = 'paper-overlay';
+    this.pauseEl.className = 'comic-overlay is-pause-overlay';
 
-    const pauseCard = document.createElement('div');
-    pauseCard.className = 'paper-card pause-card';
-    this.appendCorners(pauseCard);
+    const pauseLayout = document.createElement('div');
+    pauseLayout.className = 'comic-pause-layout';
 
-    const pauseCrest = document.createElement('div');
-    pauseCrest.className = 'paper-crest';
-    pauseCrest.textContent = '◆ PERJALANAN DIHENTIKAN ◆';
+    const pauseLeft = document.createElement('div');
+    pauseLeft.className = 'comic-left-slab is-pause';
 
+    const pauseBrand = document.createElement('div');
+    pauseBrand.className = 'comic-brand';
     const pauseTitle = document.createElement('h2');
-    pauseTitle.className = 'pause-title';
-    pauseTitle.textContent = 'JEDA';
+    pauseTitle.className = 'comic-mega-title is-pause-title';
+    pauseTitle.textContent = 'GAME PAUSED';
+    this.pauseStatusEl = document.createElement('div');
+    this.pauseStatusEl.className = 'comic-status-tape';
+    this.pauseStatusEl.textContent = 'MODE NORMAL · SISA 10:00';
+    pauseBrand.appendChild(pauseTitle);
+    pauseBrand.appendChild(this.pauseStatusEl);
 
-    this.pauseMetaEl = document.createElement('div');
-    this.pauseMetaEl.className = 'pause-meta';
+    const pauseStack = document.createElement('div');
+    pauseStack.className = 'comic-menu-stack';
 
-    this.pauseStatsEl = document.createElement('div');
-    this.pauseStatsEl.className = 'pause-stats';
-
-    const pauseActions = document.createElement('div');
-    pauseActions.className = 'paper-btn-stack';
-
-    const resumeBtn = document.createElement('button');
-    resumeBtn.type = 'button';
-    resumeBtn.className = 'paper-cta-btn';
-    resumeBtn.textContent = 'LANJUTKAN (Esc)';
-    resumeBtn.addEventListener('click', () => {
-      callbacks.onResume();
-      resumeBtn.blur();
+    const resumeBtn = this.createComicButton({
+      variant: 'is-gold',
+      tilt: 'tilt-a',
+      iconSvg: ICONS.play,
+      title: 'LANJUTKAN!',
+      caption: 'Ayo tancap gas lagi, malam masih panjang!',
+      onClick: () => callbacks.onResume(),
     });
 
-    const pauseRow = document.createElement('div');
-    pauseRow.className = 'paper-btn-row';
-
-    const pauseRestartBtn = document.createElement('button');
-    pauseRestartBtn.type = 'button';
-    pauseRestartBtn.className = 'paper-secondary-btn';
-    pauseRestartBtn.textContent = 'ULANGI';
-    pauseRestartBtn.addEventListener('click', () => {
-      callbacks.onRestart();
-      pauseRestartBtn.blur();
+    const vfxBtn = document.createElement('button');
+    vfxBtn.type = 'button';
+    vfxBtn.className = 'comic-action-btn is-gold tilt-b';
+    vfxBtn.innerHTML =
+      `<span class="comic-btn-icon">${ICONS.gear}</span>` +
+      `<span class="comic-btn-body">` +
+      `<span class="comic-btn-title"></span>` +
+      `<span class="comic-btn-caption"></span>` +
+      `</span>`;
+    this.pauseVfxTitleEl = vfxBtn.querySelector('.comic-btn-title')!;
+    this.pauseVfxDescEl = vfxBtn.querySelector('.comic-btn-caption')!;
+    vfxBtn.addEventListener('click', () => {
+      const next = callbacks.onToggleVfx();
+      this.setVfxEnabled(next);
+      vfxBtn.blur();
     });
 
-    const pauseMenuBtn = document.createElement('button');
-    pauseMenuBtn.type = 'button';
-    pauseMenuBtn.className = 'paper-secondary-btn';
-    pauseMenuBtn.textContent = 'MENU UTAMA';
-    pauseMenuBtn.addEventListener('click', () => {
-      callbacks.onReturnToMenu();
-      pauseMenuBtn.blur();
+    const restartBtn = this.createComicButton({
+      variant: 'is-gold',
+      tilt: 'tilt-c',
+      iconSvg: ICONS.restart,
+      title: 'ULANGI!',
+      caption: 'Mulai dari nol dengan tantangan yang sama...',
+      onClick: () => callbacks.onRestart(),
     });
 
-    pauseRow.appendChild(pauseRestartBtn);
-    pauseRow.appendChild(pauseMenuBtn);
-    pauseActions.appendChild(resumeBtn);
-    pauseActions.appendChild(pauseRow);
+    const exitBtn = this.createComicButton({
+      variant: 'is-crimson',
+      tilt: 'tilt-d',
+      iconSvg: ICONS.exit,
+      title: 'MENU UTAMA!',
+      caption: '...serius? Sudah mau kabur duluan?',
+      onClick: () => callbacks.onReturnToMenu(),
+    });
 
-    pauseCard.appendChild(pauseCrest);
-    pauseCard.appendChild(pauseTitle);
-    pauseCard.appendChild(this.pauseMetaEl);
-    pauseCard.appendChild(this.createDivider());
-    pauseCard.appendChild(this.pauseStatsEl);
-    pauseCard.appendChild(pauseActions);
-    this.pauseEl.appendChild(pauseCard);
+    pauseStack.appendChild(resumeBtn);
+    pauseStack.appendChild(vfxBtn);
+    pauseStack.appendChild(restartBtn);
+    pauseStack.appendChild(exitBtn);
+    pauseLeft.appendChild(pauseBrand);
+    pauseLeft.appendChild(pauseStack);
+
+    // Right Column: Comic CONTROLS Board
+    const controlsBoard = document.createElement('div');
+    controlsBoard.className = 'comic-controls-panel';
+
+    const controlsTitle = document.createElement('div');
+    controlsTitle.className = 'comic-controls-title';
+    controlsTitle.textContent = 'KONTROL';
+
+    const kbBox = document.createElement('div');
+    kbBox.className = 'comic-controls-box';
+    kbBox.innerHTML =
+      `<div class="comic-controls-sub">KEYBOARD / MOUSE</div>` +
+      KEYBOARD_DIAGRAM_SVG;
+
+    const touchBox = document.createElement('div');
+    touchBox.className = 'comic-controls-box';
+    touchBox.innerHTML =
+      `<div class="comic-controls-sub">KONTROL HP / SENTUH</div>` +
+      TOUCH_DIAGRAM_SVG;
+
+    controlsBoard.appendChild(controlsTitle);
+    controlsBoard.appendChild(kbBox);
+    controlsBoard.appendChild(touchBox);
+
+    pauseLayout.appendChild(pauseLeft);
+    pauseLayout.appendChild(controlsBoard);
+    this.pauseEl.appendChild(pauseLayout);
     container.appendChild(this.pauseEl);
 
-    // -------- RESULT OVERLAY (VICTORY / DEFEAT) --------
+    // -------- RESULT OVERLAY (VICTORY / DEFEAT — COMIC SPLASH CARD) --------
     this.resultEl = document.createElement('div');
     this.resultEl.id = 'result-overlay';
-    this.resultEl.className = 'paper-overlay';
+    this.resultEl.className = 'comic-overlay is-result-overlay';
 
     this.resultCardEl = document.createElement('div');
-    this.resultCardEl.className = 'paper-card result-card';
-    this.appendCorners(this.resultCardEl);
+    this.resultCardEl.className = 'comic-result-card';
 
+    const resultHeader = document.createElement('div');
+    resultHeader.className = 'comic-result-header';
     this.resultStampEl = document.createElement('div');
-    this.resultStampEl.className = 'result-stamp';
-
+    this.resultStampEl.className = 'comic-result-stamp';
     this.resultTitleEl = document.createElement('h2');
-    this.resultTitleEl.className = 'result-title';
-
+    this.resultTitleEl.className = 'comic-mega-title is-result-title';
     this.resultSubtitleEl = document.createElement('p');
-    this.resultSubtitleEl.className = 'paper-subtitle';
+    this.resultSubtitleEl.className = 'comic-result-subtitle';
+    resultHeader.appendChild(this.resultStampEl);
+    resultHeader.appendChild(this.resultTitleEl);
+    resultHeader.appendChild(this.resultSubtitleEl);
 
     const statsGrid = document.createElement('div');
-    statsGrid.className = 'result-stats-grid';
+    statsGrid.className = 'comic-result-stats';
     this.resultDiffEl = this.createStatBox(statsGrid, 'KESULITAN');
     this.resultTimeEl = this.createStatBox(statsGrid, 'WAKTU');
     this.resultLevelEl = this.createStatBox(statsGrid, 'LEVEL');
     this.resultKillsEl = this.createStatBox(statsGrid, 'KILL');
 
+    const buildBox = document.createElement('div');
+    buildBox.className = 'comic-result-build';
     const buildLabel = document.createElement('div');
-    buildLabel.className = 'menu-section-label result-build-label';
+    buildLabel.className = 'comic-controls-sub';
     buildLabel.textContent = 'SUSUNAN PUSAKA';
     this.resultBuildEl = document.createElement('div');
-    this.resultBuildEl.className = 'result-build-strip';
+    this.resultBuildEl.className = 'comic-result-build-strip';
+    buildBox.appendChild(buildLabel);
+    buildBox.appendChild(this.resultBuildEl);
 
     const resultActions = document.createElement('div');
-    resultActions.className = 'paper-btn-stack';
-
-    const playAgainBtn = document.createElement('button');
-    playAgainBtn.type = 'button';
-    playAgainBtn.className = 'paper-cta-btn';
-    playAgainBtn.textContent = 'MAIN LAGI (Enter)';
-    playAgainBtn.addEventListener('click', () => {
-      callbacks.onRestart();
-      playAgainBtn.blur();
+    resultActions.className = 'comic-result-actions';
+    const playAgainBtn = this.createComicButton({
+      variant: 'is-crimson',
+      tilt: 'tilt-a',
+      iconSvg: ICONS.restart,
+      title: 'MAIN LAGI!',
+      caption: 'Gas lagi dan pecahkan rekor terbaikmu! (Enter)',
+      onClick: () => callbacks.onRestart(),
     });
-
-    const resultMenuBtn = document.createElement('button');
-    resultMenuBtn.type = 'button';
-    resultMenuBtn.className = 'paper-secondary-btn';
-    resultMenuBtn.textContent = 'KEMBALI KE MENU';
-    resultMenuBtn.addEventListener('click', () => {
-      callbacks.onReturnToMenu();
-      resultMenuBtn.blur();
+    const resultMenuBtn = this.createComicButton({
+      variant: 'is-gold',
+      tilt: 'tilt-b',
+      iconSvg: ICONS.exit,
+      title: 'MENU UTAMA',
+      caption: 'Ganti kesulitan atau durasi bertahan',
+      onClick: () => callbacks.onReturnToMenu(),
     });
-
     resultActions.appendChild(playAgainBtn);
     resultActions.appendChild(resultMenuBtn);
 
-    this.resultCardEl.appendChild(this.resultStampEl);
-    this.resultCardEl.appendChild(this.resultTitleEl);
-    this.resultCardEl.appendChild(this.resultSubtitleEl);
-    this.resultCardEl.appendChild(this.createDivider());
+    this.resultCardEl.appendChild(resultHeader);
     this.resultCardEl.appendChild(statsGrid);
-    this.resultCardEl.appendChild(buildLabel);
-    this.resultCardEl.appendChild(this.resultBuildEl);
+    this.resultCardEl.appendChild(buildBox);
     this.resultCardEl.appendChild(resultActions);
     this.resultEl.appendChild(this.resultCardEl);
     container.appendChild(this.resultEl);
 
+    this.setVfxEnabled(initialHighVfx);
     this.syncSelectors();
+  }
+
+  public setVfxEnabled(enabled: boolean): void {
+    this.pauseVfxTitleEl.textContent = enabled
+      ? 'GRAFIK VFX: ON'
+      : 'GRAFIK VFX: OFF';
+    this.pauseVfxDescEl.textContent = enabled
+      ? 'Bloom & kilau aktif — matikan biar makin ngebut!'
+      : 'Mode hemat aktif — FPS maksimal untuk HP/PC ringan!';
   }
 
   public getSelectedDifficulty(): DifficultyId {
@@ -340,8 +548,7 @@ export class MenuOverlay {
       if (key !== this.lastPauseKey) {
         this.lastPauseKey = key;
         const diff = DIFFICULTIES[state.difficulty];
-        this.pauseMetaEl.textContent = `Mode ${diff.label} · Sisa ${formatTimeMMSS(remSec, 'floor')}`;
-        this.pauseStatsEl.textContent = `Level ${state.level} · ☠ ${state.killCount} monster`;
+        this.pauseStatusEl.textContent = `MODE ${diff.label.toUpperCase()} · SISA ${formatTimeMMSS(remSec, 'floor')} · LV ${state.level} · ☠ ${state.killCount}`;
       }
     } else if (state.phase === 'victory' || state.phase === 'defeat') {
       const isWin = state.phase === 'victory';
@@ -354,13 +561,11 @@ export class MenuOverlay {
         const diff = DIFFICULTIES[state.difficulty];
         this.resultCardEl.classList.toggle('is-victory', isWin);
         this.resultCardEl.classList.toggle('is-defeat', !isWin);
-        this.resultStampEl.textContent = isWin ? 'MENANG' : 'KALAH';
-        this.resultTitleEl.textContent = isWin
-          ? 'FAJAR TIBA!'
-          : 'KENDARAAN HANCUR';
+        this.resultStampEl.textContent = isWin ? 'MENANG!' : 'KALAH!';
+        this.resultTitleEl.textContent = isWin ? 'FAJAR TIBA!' : 'VAN HANCUR!';
         this.resultSubtitleEl.textContent = isWin
-          ? 'Kamu berhasil menembus malam Hutan Mistis hingga pagi menyingsing.'
-          : 'Gerombolan malam menelan kendaraanmu sebelum fajar sempat tiba.';
+          ? 'Kamu berhasil menembus malam Hutan Mistis hingga pagi menyingsing!'
+          : 'Gerombolan malam menelan kendaraanmu sebelum fajar sempat tiba...';
         this.resultDiffEl.textContent = diff.label.toUpperCase();
         this.resultTimeEl.textContent = `${formatTimeMMSS(shownElapsed, 'floor')} / ${formatTimeMMSS(state.targetDurationSec, 'floor')}`;
         this.resultLevelEl.textContent = `LV ${state.level}`;
@@ -372,7 +577,7 @@ export class MenuOverlay {
           const summary = getUpgradeDisplaySummary(primary);
           for (let i = 0; i < summary.length; i += 1) {
             const chip = document.createElement('span');
-            chip.className = 'result-build-chip';
+            chip.className = 'comic-build-chip';
             chip.textContent = summary[i];
             this.resultBuildEl.appendChild(chip);
           }
@@ -387,6 +592,32 @@ export class MenuOverlay {
     this.resultEl.remove();
   }
 
+  private createComicButton(opts: {
+    variant: 'is-gold' | 'is-crimson';
+    tilt: 'tilt-a' | 'tilt-b' | 'tilt-c' | 'tilt-d';
+    iconSvg: string;
+    title: string;
+    caption: string;
+    onClick: () => void;
+  }): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `comic-action-btn ${opts.variant} ${opts.tilt}`;
+    btn.innerHTML =
+      `<span class="comic-btn-icon">${opts.iconSvg}</span>` +
+      `<span class="comic-btn-body">` +
+      `<span class="comic-btn-title"></span>` +
+      `<span class="comic-btn-caption"></span>` +
+      `</span>`;
+    btn.querySelector('.comic-btn-title')!.textContent = opts.title;
+    btn.querySelector('.comic-btn-caption')!.textContent = opts.caption;
+    btn.addEventListener('click', () => {
+      opts.onClick();
+      btn.blur();
+    });
+    return btn;
+  }
+
   private syncSelectors(): void {
     for (const [minutes, btn] of this.durationBtns) {
       btn.classList.toggle('is-selected', minutes === this.selectedDuration);
@@ -395,35 +626,17 @@ export class MenuOverlay {
       btn.classList.toggle('is-selected', diffId === this.selectedDifficulty);
     }
     const cfg = DIFFICULTIES[this.selectedDifficulty];
-    this.difficultyHintEl.textContent = `${cfg.tagline} (Boss HP ${Math.round(cfg.bossHpMul * 100)}% · XP ${Math.round(cfg.xpMul * 100)}%)`;
-  }
-
-  private appendCorners(parent: HTMLElement): void {
-    const names = ['tl', 'tr', 'bl', 'br'];
-    for (let i = 0; i < names.length; i += 1) {
-      const c = document.createElement('span');
-      c.className = `tarot-corner ${names[i]}`;
-      c.setAttribute('aria-hidden', 'true');
-      parent.appendChild(c);
-    }
-  }
-
-  private createDivider(): HTMLDivElement {
-    const d = document.createElement('div');
-    d.className = 'tarot-divider paper-divider';
-    d.setAttribute('aria-hidden', 'true');
-    d.textContent = '◆';
-    return d;
+    this.difficultyHintEl.textContent = `${cfg.tagline} (HP ${Math.round(cfg.enemyHpMul * 100)}% · DMG ${Math.round(cfg.enemyDamageMul * 100)}% · Boss ${Math.round(cfg.bossHpMul * 100)}% · XP ${Math.round(cfg.xpMul * 100)}%)`;
   }
 
   private createStatBox(parent: HTMLElement, label: string): HTMLSpanElement {
     const box = document.createElement('div');
-    box.className = 'result-stat-box';
+    box.className = 'comic-stat-box';
     const lbl = document.createElement('span');
-    lbl.className = 'result-stat-label';
+    lbl.className = 'comic-stat-label';
     lbl.textContent = label;
     const val = document.createElement('span');
-    val.className = 'result-stat-value';
+    val.className = 'comic-stat-value';
     val.textContent = '-';
     box.appendChild(lbl);
     box.appendChild(val);
