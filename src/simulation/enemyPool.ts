@@ -23,6 +23,8 @@ export function createEnemyPool(capacity: number): EnemyState[] {
       slamTimer: 3.2,
       slamWindup: 0,
       telegraphIndex: -1,
+      rangedTimer: 1.6,
+      enraged: false,
     };
   }
   return pool;
@@ -58,9 +60,12 @@ export function spawnEnemy(
       enemy.torchHitCooldown = 0;
       enemy.animPhase = animPhase;
       enemy.hopProgress = 0;
-      enemy.slamTimer = config.isBoss ? 2.6 : 0;
+      enemy.slamTimer = config.isBoss ? 2.4 : 0;
       enemy.slamWindup = 0;
       enemy.telegraphIndex = -1;
+      enemy.rangedTimer =
+        config.behavior === 'ranged' || config.isBoss ? 1.6 : 0;
+      enemy.enraged = false;
       state.activeEnemyCount += 1;
       if (config.isBoss) {
         state.activeBossIndex = i;

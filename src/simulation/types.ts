@@ -51,6 +51,17 @@ export interface LightningBoltFx {
   z2: number;
   ttl: number;
   maxTtl: number;
+  level: number;
+}
+
+export interface EnemyProjectileState {
+  active: boolean;
+  position: Vec2;
+  velocity: Vec2;
+  radius: number;
+  damage: number;
+  ttl: number;
+  isBossShot: boolean;
 }
 
 export interface XpOrbState {
@@ -153,6 +164,8 @@ export interface EnemyState {
   slamTimer: number;
   slamWindup: number;
   telegraphIndex: number;
+  rangedTimer: number;
+  enraged: boolean;
 }
 
 export interface SimulationState {
@@ -172,6 +185,7 @@ export interface SimulationState {
   xpOrbs: XpOrbState[];
   activeXpOrbCount: number;
   lightningBolts: LightningBoltFx[];
+  enemyProjectiles: EnemyProjectileState[];
   telegraphs: GroundTelegraph[];
   vfxEvents: VfxEvent[];
   vfxSeq: number;

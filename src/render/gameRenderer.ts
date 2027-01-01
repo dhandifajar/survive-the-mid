@@ -21,6 +21,7 @@ import {
 } from '../data/map';
 import {
   ENEMY_POOL_SIZE,
+  ENEMY_PROJECTILE_POOL_SIZE,
   MONSTERS,
   TELEGRAPH_POOL_SIZE,
   type MonsterTypeId,
@@ -60,12 +61,18 @@ interface VehicleVisual {
   wheelMeshes: THREE.Object3D[];
   wheelSpin: number;
   sideSawGroup: THREE.Group;
-  sideSawSpinners: THREE.Object3D[];
+  sideSawBlades: THREE.Mesh[];
+  sideSawBladeMat: THREE.MeshStandardMaterial;
   teslaGroup: THREE.Group;
-  sideSawModelAttached: boolean;
+  teslaCoilObj: THREE.Object3D | null;
   teslaModelAttached: boolean;
+  torchRing: THREE.Mesh;
+  torchRingMat: THREE.MeshBasicMaterial;
   torchVisuals: THREE.Group[];
+  torchFallbackMat: THREE.MeshBasicMaterial;
   torchModelsAttached: boolean;
+  lastSawLevel: number;
+  lastTorchLevel: number;
 }
 
 interface MonsterInstanceGroup {
@@ -119,18 +126,87 @@ function applyFresnelRim(
 function createHeadlightConeTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
-  canvas.height = 128;
+  canvas.height = 192;
   const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createLinearGradient(0, 0, 0, 128);
-  grad.addColorStop(0, 'rgba(254, 249, 195, 0.42)');
-  grad.addColorStop(0.35, 'rgba(254, 240, 138, 0.16)');
-  grad.addColorStop(1, 'rgba(254, 240, 138, 0.0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 128, 128);
+  const img = ctx.createImageData(128, 192);
+  for (let y = 0; y < 192; y += 1) {
+    const v = y / 191;
+    const distFade = Math.pow(v, 1.85);
+    for (let x = 0; x < 128; x += 1) {
+      const nx = (x / 127) * 2 - 1;
+      const sideFade = Math.exp(-nx * nx * 4.2);
+      const alpha = Math.max(0, Math.min(1, sideFade * distFade * 0.34));
+      const p = (y * 128 + x) * 4;
+      img.data[p] = 255;
+      img.data[p + 1] = Math.round(240 - (1 - v) * 24);
+      img.data[p + 2] = Math.round(196 - (1 - v) * 58);
+      img.data[p + 3] = Math.round(alpha * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
   return tex;
+}
+
+function createTaperedBeamGeometry(
+  nearWidth: number,
+  farWidth: number,
+  length: number,
+): THREE.BufferGeometry {
+  const nw = nearWidth * 0.5;
+  const fw = farWidth * 0.5;
+  const geo = new THREE.BufferGeometry();
+  const positions = new Float32Array([
+    -fw, 0, -length,
+     fw, 0, -length,
+    -nw, 0,  0,
+     nw, 0,  0,
+  ]);
+  const uvs = new Float32Array([
+    0, 0,
+    1, 0,
+    0, 1,
+    1, 1,
+  ]);
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex([0, 2, 1, 1, 2, 3]);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createSpinningSawBladeGeometry(
+  radius: number,
+  teeth = 12,
+): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  const innerR = radius * 0.72;
+  const steps = teeth * 2;
+  for (let i = 0; i <= steps; i += 1) {
+    const a = (i / steps) * Math.PI * 2;
+    const isTip = i % 2 === 1;
+    const r = isTip ? radius : innerR;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
+  }
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, radius * 0.18, 0, Math.PI * 2, true);
+  shape.holes.push(hole);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.06,
+    bevelEnabled: true,
+    bevelThickness: 0.015,
+    bevelSize: 0.015,
+    bevelSegments: 1,
+  });
+  geo.rotateX(-Math.PI / 2);
+  geo.translate(0, -0.03, 0);
+  return geo;
 }
 
 const MONSTER_GLB_SPECS: ReadonlyArray<{
@@ -153,6 +229,13 @@ const MONSTER_GLB_SPECS: ReadonlyArray<{
     bodyName: 'PocongBody',
     glowName: 'PocongGlow',
     capacity: ENEMY_POOL_SIZE,
+  },
+  {
+    typeId: 'kuntilanak',
+    url: MONSTER_MODELS.kuntilanak,
+    bodyName: 'KuntilanakBody',
+    glowName: 'KuntilanakGlow',
+    capacity: 120,
   },
   {
     typeId: 'genderuwo',
@@ -205,7 +288,6 @@ export class GameRenderer {
   private readonly enemyHitColor = new THREE.Color(2.8, 2.8, 2.8);
 
   private vanTemplate: THREE.Group | null = null;
-  private sideSawTemplate: THREE.Object3D | null = null;
   private teslaTemplate: THREE.Object3D | null = null;
   private torchTemplate: THREE.Object3D | null = null;
   private propShadowInstances!: THREE.InstancedMesh;
@@ -216,6 +298,8 @@ export class GameRenderer {
   private floorTileStride = 8;
   private faintGrid!: THREE.GridHelper;
   private bulletInstances!: THREE.InstancedMesh;
+  private bulletMaterial!: THREE.MeshBasicMaterial;
+  private enemyProjectileInstances!: THREE.InstancedMesh;
   private enemyShadowInstances!: THREE.InstancedMesh;
   private enemyFallbackInstances!: THREE.InstancedMesh;
   private fallbackWriteCount = 0;
@@ -226,10 +310,13 @@ export class GameRenderer {
   private xpLargeGlowInstances: THREE.InstancedMesh | null = null;
   private lightningLines!: THREE.LineSegments;
   private lightningPositions!: Float32Array;
+  private lightningColors!: Float32Array;
   private reticleMesh!: THREE.Mesh;
   private reticleMaterial!: THREE.MeshBasicMaterial;
   private reticleAutoActive = false;
   private headlightTex!: THREE.CanvasTexture;
+  private lastBulletTier = -1;
+  private emberTimer = 0;
 
   private cameraInitialized = false;
   private cameraTargetX = 0;
@@ -633,14 +720,13 @@ export class GameRenderer {
 
   private setupBullets(): void {
     const bulletGeometry = new THREE.BoxGeometry(0.18, 0.18, 0.95);
-    // HDR-bright yellow so selective bloom gives bullets crisp tracer glow
-    const bulletMaterial = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(2.2, 2.0, 0.7),
+    this.bulletMaterial = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(1.9, 1.75, 0.65),
       toneMapped: false,
     });
     this.bulletInstances = new THREE.InstancedMesh(
       bulletGeometry,
-      bulletMaterial,
+      this.bulletMaterial,
       BULLET_POOL_SIZE,
     );
     this.bulletInstances.count = 0;
@@ -648,7 +734,22 @@ export class GameRenderer {
     this.bulletInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(this.bulletInstances);
 
-    this.disposables.push(bulletGeometry, bulletMaterial);
+    const eProjGeo = new THREE.OctahedronGeometry(1, 1);
+    const eProjMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(2.4, 0.35, 0.9),
+      toneMapped: false,
+    });
+    this.enemyProjectileInstances = new THREE.InstancedMesh(
+      eProjGeo,
+      eProjMat,
+      ENEMY_PROJECTILE_POOL_SIZE,
+    );
+    this.enemyProjectileInstances.count = 0;
+    this.enemyProjectileInstances.frustumCulled = false;
+    this.enemyProjectileInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.scene.add(this.enemyProjectileInstances);
+
+    this.disposables.push(bulletGeometry, this.bulletMaterial, eProjGeo, eProjMat);
   }
 
   private setupEnemies(): void {
@@ -805,10 +906,12 @@ export class GameRenderer {
   }
 
   private setupXpOrbs(): void {
-    const smallGeo = new THREE.OctahedronGeometry(0.22, 0);
-    const smallMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0.2, 1.6, 1.8),
-      toneMapped: false,
+    const smallGeo = new THREE.OctahedronGeometry(0.14, 0);
+    const smallMat = new THREE.MeshStandardMaterial({
+      color: 0x0e7490,
+      emissive: 0x22d3ee,
+      emissiveIntensity: 0.62,
+      roughness: 0.3,
     });
     this.xpSmallFallbackInstances = new THREE.InstancedMesh(
       smallGeo,
@@ -820,10 +923,12 @@ export class GameRenderer {
     this.xpSmallFallbackInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(this.xpSmallFallbackInstances);
 
-    const largeGeo = new THREE.OctahedronGeometry(0.34, 0);
-    const largeMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(2.0, 1.5, 0.3),
-      toneMapped: false,
+    const largeGeo = new THREE.OctahedronGeometry(0.22, 0);
+    const largeMat = new THREE.MeshStandardMaterial({
+      color: 0xb45309,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.85,
+      roughness: 0.28,
     });
     this.xpLargeFallbackInstances = new THREE.InstancedMesh(
       largeGeo,
@@ -856,7 +961,12 @@ export class GameRenderer {
             Array.isArray(smallObj.material)
               ? smallObj.material[0]
               : smallObj.material
-          ).clone();
+          ).clone() as THREE.MeshStandardMaterial;
+          if ('emissiveIntensity' in sMat) {
+            sMat.emissiveIntensity = 0.72;
+          }
+          sMat.color.setHex(0x22b8cf);
+          if (sMat.emissive) sMat.emissive.setHex(0x0ea5e9);
           const sInst = new THREE.InstancedMesh(sGeo, sMat, XP_ORB_POOL_SIZE);
           sInst.count = 0;
           sInst.frustumCulled = false;
@@ -889,7 +999,10 @@ export class GameRenderer {
             Array.isArray(largeGlowObj.material)
               ? largeGlowObj.material[0]
               : largeGlowObj.material
-          ).clone();
+          ).clone() as THREE.MeshStandardMaterial;
+          if ('emissiveIntensity' in lgMat) {
+            lgMat.emissiveIntensity = 0.95;
+          }
           const lgInst = new THREE.InstancedMesh(lgGeo, lgMat, XP_ORB_POOL_SIZE);
           lgInst.count = 0;
           lgInst.frustumCulled = false;
@@ -912,16 +1025,20 @@ export class GameRenderer {
   }
 
   private setupLightning(): void {
-    const vertexCount = LIGHTNING_POOL_SIZE * LIGHTNING_SUB_SEGMENTS * 2;
+    const vertexCount = LIGHTNING_POOL_SIZE * LIGHTNING_SUB_SEGMENTS * 4;
     this.lightningPositions = new Float32Array(vertexCount * 3);
+    this.lightningColors = new Float32Array(vertexCount * 3);
     const geo = new THREE.BufferGeometry();
-    const attr = new THREE.BufferAttribute(this.lightningPositions, 3);
-    attr.setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute('position', attr);
+    const posAttr = new THREE.BufferAttribute(this.lightningPositions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    const colAttr = new THREE.BufferAttribute(this.lightningColors, 3);
+    colAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posAttr);
+    geo.setAttribute('color', colAttr);
     geo.setDrawRange(0, 0);
 
     const mat = new THREE.LineBasicMaterial({
-      color: new THREE.Color(0.5, 2.0, 2.8),
+      vertexColors: true,
       transparent: true,
       opacity: 0.96,
       toneMapped: false,
@@ -941,7 +1058,6 @@ export class GameRenderer {
         if (this.disposed) {
           return;
         }
-        this.sideSawTemplate = gltf.scene.getObjectByName('Auto_SideSaw') ?? null;
         this.teslaTemplate = gltf.scene.getObjectByName('Auto_TeslaCoil') ?? null;
         this.torchTemplate = gltf.scene.getObjectByName('Auto_Torch') ?? null;
 
@@ -957,26 +1073,13 @@ export class GameRenderer {
   }
 
   private attachAutoWeaponModels(visual: VehicleVisual): void {
-    if (this.sideSawTemplate && !visual.sideSawModelAttached) {
-      visual.sideSawGroup.clear();
-      visual.sideSawSpinners.length = 0;
-      for (const sx of [-1, 1]) {
-        const saw = this.sideSawTemplate.clone(true);
-        saw.position.set(sx * 1.18, 0.55, 0);
-        saw.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
-        saw.scale.setScalar(1.35);
-        visual.sideSawGroup.add(saw);
-        visual.sideSawSpinners.push(saw);
-      }
-      visual.sideSawModelAttached = true;
-    }
-
     if (this.teslaTemplate && !visual.teslaModelAttached) {
       visual.teslaGroup.clear();
       const coil = this.teslaTemplate.clone(true);
       coil.position.set(0, 1.56, 1.12);
       coil.scale.setScalar(1.15);
       visual.teslaGroup.add(coil);
+      visual.teslaCoilObj = coil;
       visual.teslaModelAttached = true;
     }
 
@@ -1099,25 +1202,34 @@ export class GameRenderer {
     placeholderGroup.add(turretGroup);
     bodyGroup.add(placeholderGroup);
 
-    // Volumetric fake headlight cones + local point light illuminating misty ground
-    const coneGeo = new THREE.PlaneGeometry(2.6, 12.0);
-    coneGeo.rotateX(-Math.PI / 2);
-    const coneMat = new THREE.MeshBasicMaterial({
+    // Realistic tapered headlight fan beams + real SpotLight illuminating terrain & monsters!
+    const beamGeo = createTaperedBeamGeometry(0.36, 5.2, 14.5);
+    const beamMat = new THREE.MeshBasicMaterial({
       map: this.headlightTex,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.78,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
     for (const sx of [-0.62, 0.62]) {
-      const beam = new THREE.Mesh(coneGeo, coneMat);
-      beam.position.set(sx, 0.24, -vehicle.length / 2 - 6.0);
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.set(sx, 0.52, -vehicle.length / 2 - 0.15);
+      beam.rotation.x = -0.025;
       bodyGroup.add(beam);
     }
-    const headlightPoint = new THREE.PointLight(0xfef3c7, 3.0, 20, 1.4);
-    headlightPoint.position.set(0, 1.6, -vehicle.length / 2 - 3.8);
-    bodyGroup.add(headlightPoint);
+
+    const spotLight = new THREE.SpotLight(0xfff1cc, 24, 34, Math.PI / 4.8, 0.85, 1.25);
+    spotLight.position.set(0, 1.15, -vehicle.length / 2 - 0.1);
+    const spotTarget = new THREE.Object3D();
+    spotTarget.position.set(0, 0.0, -vehicle.length / 2 - 15.0);
+    bodyGroup.add(spotTarget);
+    spotLight.target = spotTarget;
+    bodyGroup.add(spotLight);
+
+    const localFill = new THREE.PointLight(0xfef3c7, 1.1, 8, 1.6);
+    localFill.position.set(0, 1.4, -vehicle.length / 2 - 1.5);
+    bodyGroup.add(localFill);
 
     // Twin boost flames (HDR-bright so bloom lights up exhaust!)
     const flameGeometry = new THREE.ConeGeometry(0.14, 1.05, 8);
@@ -1150,21 +1262,33 @@ export class GameRenderer {
     shadow.position.y = 0.025;
     root.add(shadow);
 
-    // Auto weapon visual mounts
+    // Auto weapon visual mounts: true 360° spinning buzzsaws on steel arms!
     const sideSawGroup = new THREE.Group();
     sideSawGroup.visible = false;
-    const sawFallbackGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.08, 12);
-    const sawFallbackMat = new THREE.MeshStandardMaterial({
-      color: 0xcbd5e1,
-      metalness: 0.7,
-      roughness: 0.3,
+    const armGeo = new THREE.BoxGeometry(0.56, 0.12, 0.18);
+    const armMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      metalness: 0.72,
+      roughness: 0.38,
     });
-    const sideSawSpinners: THREE.Object3D[] = [];
+    const sawBladeGeo = createSpinningSawBladeGeometry(0.56, 12);
+    const sideSawBladeMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      metalness: 0.85,
+      roughness: 0.25,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
+    });
+    const sideSawBlades: THREE.Mesh[] = [];
     for (const sx of [-1, 1]) {
-      const saw = new THREE.Mesh(sawFallbackGeo, sawFallbackMat);
-      saw.position.set(sx * 1.28, 0.58, 0);
-      sideSawGroup.add(saw);
-      sideSawSpinners.push(saw);
+      const arm = new THREE.Mesh(armGeo, armMat);
+      arm.position.set(sx * 1.12, 0.56, 0);
+      sideSawGroup.add(arm);
+
+      const blade = new THREE.Mesh(sawBladeGeo, sideSawBladeMat);
+      blade.position.set(sx * 1.44, 0.56, 0);
+      sideSawGroup.add(blade);
+      sideSawBlades.push(blade);
     }
     bodyGroup.add(sideSawGroup);
 
@@ -1179,6 +1303,20 @@ export class GameRenderer {
     teslaFallback.position.set(0, 1.85, 1.12);
     teslaGroup.add(teslaFallback);
     bodyGroup.add(teslaGroup);
+
+    const torchRingGeo = new THREE.RingGeometry(0.94, 1.0, 48);
+    torchRingGeo.rotateX(-Math.PI / 2);
+    const torchRingMat = new THREE.MeshBasicMaterial({
+      color: 0xf97316,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const torchRing = new THREE.Mesh(torchRingGeo, torchRingMat);
+    torchRing.position.y = 0.08;
+    torchRing.visible = false;
+    this.scene.add(torchRing);
 
     const torchFallbackGeo = new THREE.ConeGeometry(0.22, 0.65, 7);
     const torchFallbackMat = new THREE.MeshBasicMaterial({
@@ -1201,16 +1339,20 @@ export class GameRenderer {
       bodyMaterial,
       flashGeo,
       flashMat,
-      coneGeo,
-      coneMat,
+      beamGeo,
+      beamMat,
       flameGeometry,
       flameMaterial,
       shadowGeometry,
       shadowMaterial,
-      sawFallbackGeo,
-      sawFallbackMat,
+      armGeo,
+      armMat,
+      sawBladeGeo,
+      sideSawBladeMat,
       teslaFallbackGeo,
       teslaFallbackMat,
+      torchRingGeo,
+      torchRingMat,
       torchFallbackGeo,
       torchFallbackMat,
     );
@@ -1228,12 +1370,18 @@ export class GameRenderer {
       wheelMeshes: [],
       wheelSpin: 0,
       sideSawGroup,
-      sideSawSpinners,
+      sideSawBlades,
+      sideSawBladeMat,
       teslaGroup,
-      sideSawModelAttached: false,
+      teslaCoilObj: null,
       teslaModelAttached: false,
+      torchRing,
+      torchRingMat,
       torchVisuals,
+      torchFallbackMat,
       torchModelsAttached: false,
+      lastSawLevel: 0,
+      lastTorchLevel: 0,
     };
 
     if (vehicle.typeId === 'van' && this.vanTemplate) {
@@ -1343,23 +1491,73 @@ export class GameRenderer {
         }
       }
 
-      const sawActive = !vehicle.destroyed && vehicle.autoWeaponLevels.side_saw > 0;
+      const sawLvl = vehicle.autoWeaponLevels.side_saw;
+      const sawActive = !vehicle.destroyed && sawLvl > 0;
       visual.sideSawGroup.visible = sawActive;
       if (sawActive) {
-        const swing = Math.sin(this.flamePulseTime * 14) * 0.22;
-        for (let s = 0; s < visual.sideSawSpinners.length; s += 1) {
-          const sawObj = visual.sideSawSpinners[s];
-          const sideSign = s === 0 ? 1 : -1;
-          if (visual.sideSawModelAttached) {
-            sawObj.rotation.y = sideSign * (Math.PI / 2) + swing * sideSign;
-          } else {
-            sawObj.rotation.y += dt * 16 * sideSign;
+        if (sawLvl !== visual.lastSawLevel) {
+          visual.lastSawLevel = sawLvl;
+          const sawScale = 0.92 + (sawLvl - 1) * 0.14;
+          for (let s = 0; s < visual.sideSawBlades.length; s += 1) {
+            visual.sideSawBlades[s].scale.setScalar(sawScale);
           }
+          if (sawLvl === 1) {
+            visual.sideSawBladeMat.color.setHex(0xcbd5e1);
+            visual.sideSawBladeMat.emissive.setHex(0x000000);
+            visual.sideSawBladeMat.emissiveIntensity = 0;
+          } else if (sawLvl <= 3) {
+            visual.sideSawBladeMat.color.setHex(0xfde68a);
+            visual.sideSawBladeMat.emissive.setHex(0xf97316);
+            visual.sideSawBladeMat.emissiveIntensity = 0.35 + (sawLvl - 2) * 0.25;
+          } else {
+            visual.sideSawBladeMat.color.setHex(0xffedd5);
+            visual.sideSawBladeMat.emissive.setHex(0xef4444);
+            visual.sideSawBladeMat.emissiveIntensity = 0.8 + (sawLvl - 4) * 0.4;
+          }
+        }
+        const spinSpeed = 18 + sawLvl * 5;
+        visual.sideSawBlades[0].rotation.y += dt * spinSpeed;
+        visual.sideSawBlades[1].rotation.y -= dt * spinSpeed;
+      }
+
+      const teslaLvl = vehicle.autoWeaponLevels.tesla_coil;
+      const teslaActive = !vehicle.destroyed && teslaLvl > 0;
+      visual.teslaGroup.visible = teslaActive;
+      if (teslaActive && visual.teslaCoilObj) {
+        visual.teslaCoilObj.scale.setScalar(1.0 + teslaLvl * 0.11);
+      }
+
+      const torchLvl = vehicle.autoWeaponLevels.orbit_torch;
+      const torchActive = !vehicle.destroyed && torchLvl > 0;
+      if (torchLvl !== visual.lastTorchLevel) {
+        visual.lastTorchLevel = torchLvl;
+        if (torchLvl <= 2) {
+          visual.torchRingMat.color.setHex(0xf97316);
+          visual.torchFallbackMat.color.setRGB(2.2, 0.95, 0.2);
+        } else if (torchLvl <= 4) {
+          visual.torchRingMat.color.setHex(0xfacc15);
+          visual.torchFallbackMat.color.setRGB(2.6, 1.8, 0.3);
+        } else {
+          visual.torchRingMat.color.setHex(0x38bdf8);
+          visual.torchFallbackMat.color.setRGB(0.6, 2.1, 2.8);
         }
       }
 
-      visual.teslaGroup.visible =
-        !vehicle.destroyed && vehicle.autoWeaponLevels.tesla_coil > 0;
+      visual.torchRing.visible = torchActive && torchLvl >= 3;
+      if (visual.torchRing.visible) {
+        const ringR = 2.75 + (torchLvl - 1) * 0.175;
+        visual.torchRing.position.set(vehicle.position.x, 0.08, vehicle.position.z);
+        visual.torchRing.scale.setScalar(ringR);
+        visual.torchRingMat.opacity = torchLvl >= 5 ? 0.55 : 0.26;
+      }
+
+      if (dt > 0) {
+        this.emberTimer -= dt;
+      }
+      const emitEmbers = torchActive && this.emberTimer <= 0;
+      if (emitEmbers) {
+        this.emberTimer = 0.075;
+      }
 
       for (let t = 0; t < visual.torchVisuals.length; t += 1) {
         const holder = visual.torchVisuals[t];
@@ -1367,7 +1565,17 @@ export class GameRenderer {
         if (!vehicle.destroyed && pos && pos.active) {
           holder.visible = true;
           holder.position.set(pos.x, 0.42, pos.z);
-          holder.rotation.y = this.flamePulseTime * 6 + t;
+          holder.rotation.y = this.flamePulseTime * 7 + t;
+          holder.scale.setScalar(0.95 + torchLvl * 0.1);
+          if (emitEmbers) {
+            if (torchLvl >= 5) {
+              this.particles.emitEmber(pos.x, 0.95, pos.z, 0.5, 2.0, 2.6, 0.16);
+            } else if (torchLvl >= 3) {
+              this.particles.emitEmber(pos.x, 0.9, pos.z, 2.4, 1.7, 0.35, 0.14);
+            } else {
+              this.particles.emitEmber(pos.x, 0.85, pos.z, 2.2, 0.85, 0.2, 0.12);
+            }
+          }
         } else {
           holder.visible = false;
         }
@@ -1377,6 +1585,7 @@ export class GameRenderer {
     for (const [id, visual] of this.vehicleVisuals) {
       if (!this.activeVehicleIds.has(id)) {
         this.scene.remove(visual.root);
+        this.scene.remove(visual.torchRing);
         for (let t = 0; t < visual.torchVisuals.length; t += 1) {
           this.scene.remove(visual.torchVisuals[t]);
         }
@@ -1384,9 +1593,21 @@ export class GameRenderer {
       }
     }
 
-    // Update instanced bullets (1 draw call)
+    const primaryVeh = state.vehicles[0];
+    if (primaryVeh && primaryVeh.weaponLevel !== this.lastBulletTier) {
+      this.lastBulletTier = primaryVeh.weaponLevel;
+      if (primaryVeh.weaponLevel <= 1) {
+        this.bulletMaterial.color.setRGB(1.9, 1.75, 0.65);
+      } else if (primaryVeh.weaponLevel <= 3) {
+        this.bulletMaterial.color.setRGB(2.4, 1.3, 0.35);
+      } else {
+        this.bulletMaterial.color.setRGB(0.65, 2.1, 2.8);
+      }
+    }
+
     let writeIdx = 0;
     const bullets = state.bullets;
+    const bScale = primaryVeh ? 1 + (primaryVeh.weaponLevel - 1) * 0.14 : 1;
     for (let i = 0; i < bullets.length; i += 1) {
       const bullet = bullets[i];
       if (!bullet.active) continue;
@@ -1396,12 +1617,29 @@ export class GameRenderer {
         bullet.position.z,
       );
       this.bulletDummy.rotation.set(0, bullet.heading, 0);
+      this.bulletDummy.scale.set(bScale, bScale, bScale);
       this.bulletDummy.updateMatrix();
       this.bulletInstances.setMatrixAt(writeIdx, this.bulletDummy.matrix);
       writeIdx += 1;
     }
     this.bulletInstances.count = writeIdx;
     this.bulletInstances.instanceMatrix.needsUpdate = true;
+
+    const elapsed = state.elapsedTime;
+    let eProjWrite = 0;
+    const eProj = state.enemyProjectiles;
+    for (let i = 0; i < eProj.length; i += 1) {
+      const p = eProj[i];
+      if (!p.active) continue;
+      this.orbDummy.position.set(p.position.x, 1.05, p.position.z);
+      this.orbDummy.rotation.set(elapsed * 5 + i, elapsed * 4, 0);
+      this.orbDummy.scale.setScalar(p.radius * (p.isBossShot ? 1.1 : 0.92));
+      this.orbDummy.updateMatrix();
+      this.enemyProjectileInstances.setMatrixAt(eProjWrite, this.orbDummy.matrix);
+      eProjWrite += 1;
+    }
+    this.enemyProjectileInstances.count = eProjWrite;
+    this.enemyProjectileInstances.instanceMatrix.needsUpdate = true;
 
     // Reset monster group write counters
     for (const group of this.monsterGroups.values()) {
@@ -1411,7 +1649,6 @@ export class GameRenderer {
     let shadowWriteIdx = 0;
 
     const enemies = state.enemies;
-    const elapsed = state.elapsedTime;
     for (let i = 0; i < enemies.length; i += 1) {
       const enemy = enemies[i];
       if (!enemy.active) continue;
@@ -1439,15 +1676,18 @@ export class GameRenderer {
         }
       } else if (cfg.behavior === 'boss_slam') {
         if (enemy.slamWindup > 0) {
-          const t = 1 - enemy.slamWindup / (cfg.slamTelegraphDuration ?? 1.15);
+          const t = 1 - enemy.slamWindup / (cfg.slamTelegraphDuration ?? 1.1);
           sy *= 1 - t * 0.18;
           sx *= 1 + t * 0.12;
           sz *= 1 + t * 0.12;
         } else {
-          const stride = elapsed * 6 + enemy.animPhase;
+          const stride = elapsed * (enemy.enraged ? 8.5 : 6) + enemy.animPhase;
           yOffset = Math.abs(Math.sin(stride)) * 0.14;
           wobble = Math.sin(stride) * 0.05;
         }
+      } else if (cfg.behavior === 'ranged') {
+        yOffset = 0.25 + Math.sin(elapsed * 3.4 + enemy.animPhase) * 0.16;
+        wobble = Math.sin(elapsed * 2.2 + enemy.animPhase) * 0.06;
       } else {
         const wave = elapsed * (cfg.mass >= 4 ? 7.5 : 11) + enemy.animPhase;
         yOffset = Math.abs(Math.sin(wave)) * (cfg.mass >= 4 ? 0.08 : 0.12);
@@ -1559,10 +1799,10 @@ export class GameRenderer {
     for (let i = 0; i < orbs.length; i += 1) {
       const orb = orbs[i];
       if (!orb.active) continue;
-      const bob = Math.sin(elapsed * 4.5 + i * 0.7) * 0.1 + 0.22;
+      const bob = Math.sin(elapsed * 4.5 + i * 0.7) * 0.06 + 0.14;
       this.orbDummy.position.set(orb.position.x, bob, orb.position.z);
-      this.orbDummy.rotation.set(0, elapsed * 2.4 + i, 0);
-      const scale = orb.isLarge ? 1.35 : 1.15;
+      this.orbDummy.rotation.set(0, elapsed * 2.0 + i, 0);
+      const scale = orb.isLarge ? 0.76 : 0.56;
       this.orbDummy.scale.set(scale, scale, scale);
       this.orbDummy.updateMatrix();
 
@@ -1586,9 +1826,9 @@ export class GameRenderer {
       largeGlowInst.instanceMatrix.needsUpdate = true;
     }
 
-    // Update chain lightning segments (1 draw call)
     const bolts = state.lightningBolts;
     const pos = this.lightningPositions;
+    const cols = this.lightningColors;
     let floatCursor = 0;
     for (let i = 0; i < bolts.length; i += 1) {
       const bolt = bolts[i];
@@ -1599,36 +1839,65 @@ export class GameRenderer {
       const perpX = -dz / len;
       const perpZ = dx / len;
 
-      let prevX = bolt.x1;
-      let prevY = 1.65;
-      let prevZ = bolt.z1;
-      for (let s = 1; s <= LIGHTNING_SUB_SEGMENTS; s += 1) {
-        const t = s / LIGHTNING_SUB_SEGMENTS;
-        const jitter =
-          s < LIGHTNING_SUB_SEGMENTS
-            ? Math.sin(elapsed * 90 + i * 7.3 + s * 11.7) * 0.45
-            : 0;
-        const nx = bolt.x1 + dx * t + perpX * jitter;
-        const ny = 1.65 - t * 0.7 + (s < LIGHTNING_SUB_SEGMENTS ? jitter * 0.3 : 0);
-        const nz = bolt.z1 + dz * t + perpZ * jitter;
+      let cr = 0.5;
+      let cg = 2.0;
+      let cb = 2.8;
+      if (bolt.level >= 5) {
+        cr = 2.8;
+        cg = 2.3;
+        cb = 0.85;
+      } else if (bolt.level >= 3) {
+        cr = 1.65;
+        cg = 0.95;
+        cb = 2.8;
+      }
 
-        pos[floatCursor] = prevX;
-        pos[floatCursor + 1] = prevY;
-        pos[floatCursor + 2] = prevZ;
-        pos[floatCursor + 3] = nx;
-        pos[floatCursor + 4] = ny;
-        pos[floatCursor + 5] = nz;
-        floatCursor += 6;
+      const branches = bolt.level >= 3 ? 2 : 1;
+      for (let br = 0; br < branches; br += 1) {
+        let prevX = bolt.x1;
+        let prevY = 1.65;
+        let prevZ = bolt.z1;
+        const amp = br === 0 ? 0.45 : 0.72;
+        const phaseShift = br * 3.1;
+        for (let s = 1; s <= LIGHTNING_SUB_SEGMENTS; s += 1) {
+          const t = s / LIGHTNING_SUB_SEGMENTS;
+          const jitter =
+            s < LIGHTNING_SUB_SEGMENTS
+              ? Math.sin(elapsed * 95 + i * 7.3 + s * 11.7 + phaseShift) * amp
+              : 0;
+          const nx = bolt.x1 + dx * t + perpX * jitter;
+          const ny = 1.65 - t * 0.7 + (s < LIGHTNING_SUB_SEGMENTS ? jitter * 0.3 : 0);
+          const nz = bolt.z1 + dz * t + perpZ * jitter;
 
-        prevX = nx;
-        prevY = ny;
-        prevZ = nz;
+          pos[floatCursor] = prevX;
+          pos[floatCursor + 1] = prevY;
+          pos[floatCursor + 2] = prevZ;
+          pos[floatCursor + 3] = nx;
+          pos[floatCursor + 4] = ny;
+          pos[floatCursor + 5] = nz;
+
+          cols[floatCursor] = cr;
+          cols[floatCursor + 1] = cg;
+          cols[floatCursor + 2] = cb;
+          cols[floatCursor + 3] = cr;
+          cols[floatCursor + 4] = cg;
+          cols[floatCursor + 5] = cb;
+
+          floatCursor += 6;
+          prevX = nx;
+          prevY = ny;
+          prevZ = nz;
+        }
       }
     }
-    const lineAttr = this.lightningLines.geometry.getAttribute(
+    const linePosAttr = this.lightningLines.geometry.getAttribute(
       'position',
     ) as THREE.BufferAttribute;
-    lineAttr.needsUpdate = true;
+    const lineColAttr = this.lightningLines.geometry.getAttribute(
+      'color',
+    ) as THREE.BufferAttribute;
+    linePosAttr.needsUpdate = true;
+    lineColAttr.needsUpdate = true;
     this.lightningLines.geometry.setDrawRange(0, floatCursor / 3);
 
     const primary = state.vehicles[0];

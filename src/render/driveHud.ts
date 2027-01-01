@@ -301,11 +301,13 @@ export class DriveHud {
       const hpCeil = Math.max(0, Math.ceil(boss.hp));
       const bPct =
         boss.maxHp > 0 ? Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100)) : 0;
-      const bKey = `${boss.id}:${hpCeil}:${Math.round(bPct)}`;
+      const bKey = `${boss.id}:${hpCeil}:${Math.round(bPct)}:${boss.enraged ? 1 : 0}`;
       if (bKey !== this.lastBossKey) {
         this.lastBossKey = bKey;
         this.bossHud.classList.add('is-visible');
-        this.bossNameText.textContent = `◆ ${bCfg.name.toUpperCase()} ◆`;
+        this.bossNameText.textContent = boss.enraged
+          ? `◆ ${bCfg.name.toUpperCase()} (MENGAMUK!) ◆`
+          : `◆ ${bCfg.name.toUpperCase()} ◆`;
         this.bossHpText.textContent = `${hpCeil}/${boss.maxHp}`;
         this.bossHpFill.style.width = `${bPct}%`;
       }

@@ -287,6 +287,31 @@ export class ParticleSystem {
     );
   }
 
+  public emitEmber(
+    x: number,
+    y: number,
+    z: number,
+    r: number,
+    g: number,
+    b: number,
+    size = 0.15,
+  ): void {
+    this.spawn(
+      x + (Math.random() - 0.5) * 0.25,
+      y,
+      z + (Math.random() - 0.5) * 0.25,
+      (Math.random() - 0.5) * 1.2,
+      1.2 + Math.random() * 1.5,
+      (Math.random() - 0.5) * 1.2,
+      0.22 + Math.random() * 0.18,
+      size,
+      -0.8,
+      r,
+      g,
+      b,
+    );
+  }
+
   public update(dt: number, elapsed: number, focusX: number, focusZ: number): void {
     // Update action particles
     let writeIdx = 0;

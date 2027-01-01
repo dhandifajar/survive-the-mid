@@ -1,6 +1,7 @@
 import { MAP_CONFIG } from '../data/map';
 import {
   ENEMY_POOL_SIZE,
+  ENEMY_PROJECTILE_POOL_SIZE,
   MONSTERS,
   SPAWN_CONFIG,
   TELEGRAPH_POOL_SIZE,
@@ -41,6 +42,7 @@ import { createChunkMap, forEachPropInArea, syncActiveChunks } from './chunkMap'
 import { clearAllEnemies, createEnemyPool, spawnEnemy } from './enemyPool';
 import { SpatialGrid } from './spatialGrid';
 import type {
+  EnemyProjectileState,
   EnemyState,
   GroundTelegraph,
   SimulationState,
@@ -178,6 +180,59 @@ function nextRandom(state: SimulationState): number {
   return state.rngState / 4294967296;
 }
 
+function createEnemyProjectilePool(capacity: number): EnemyProjectileState[] {
+  const pool: EnemyProjectileState[] = new Array(capacity);
+  for (let i = 0; i < capacity; i += 1) {
+    pool[i] = {
+      active: false,
+      position: { x: 0, z: 0 },
+      velocity: { x: 0, z: 0 },
+      radius: 0.4,
+      damage: 10,
+      ttl: 0,
+      isBossShot: false,
+    };
+  }
+  return pool;
+}
+
+function clearAllEnemyProjectiles(state: SimulationState): void {
+  const pool = state.enemyProjectiles;
+  for (let i = 0; i < pool.length; i += 1) {
+    pool[i].active = false;
+  }
+}
+
+function spawnEnemyProjectile(
+  state: SimulationState,
+  x: number,
+  z: number,
+  vx: number,
+  vz: number,
+  radius: number,
+  damage: number,
+  ttl: number,
+  isBossShot: boolean,
+): boolean {
+  const pool = state.enemyProjectiles;
+  for (let i = 0; i < pool.length; i += 1) {
+    const p = pool[i];
+    if (!p.active) {
+      p.active = true;
+      p.position.x = x;
+      p.position.z = z;
+      p.velocity.x = vx;
+      p.velocity.z = vz;
+      p.radius = radius;
+      p.damage = damage;
+      p.ttl = ttl;
+      p.isBossShot = isBossShot;
+      return true;
+    }
+  }
+  return false;
+}
+
 function pickWave1MonsterType(state: SimulationState): MonsterTypeId {
   const elapsed = state.elapsedTime;
   const r = nextRandom(state);
@@ -191,6 +246,7 @@ function pickWave1MonsterType(state: SimulationState): MonsterTypeId {
   }
   if (r < phase.tuyul) return 'tuyul';
   if (r < phase.tuyul + phase.pocong) return 'pocong';
+  if (r < phase.tuyul + phase.pocong + phase.kuntilanak) return 'kuntilanak';
   return 'genderuwo';
 }
 
@@ -589,6 +645,7 @@ export function createSimulationState(): SimulationState {
     xpOrbs: createXpOrbPool(XP_ORB_POOL_SIZE),
     activeXpOrbCount: 0,
     lightningBolts: createLightningPool(LIGHTNING_POOL_SIZE),
+    enemyProjectiles: createEnemyProjectilePool(ENEMY_PROJECTILE_POOL_SIZE),
     telegraphs: createTelegraphPool(TELEGRAPH_POOL_SIZE),
     vfxEvents: createVfxEventPool(VFX_EVENT_POOL_SIZE),
     vfxSeq: 0,
@@ -696,6 +753,7 @@ export function resetPrototypeRun(state: SimulationState): void {
   clearAllEnemies(state);
   clearAllXpOrbs(state);
   clearAllLightning(state);
+  clearAllEnemyProjectiles(state);
   clearAllTelegraphs(state);
   state.spatialGrid.clear();
   syncActiveChunks(state.chunkMap, state.vehicles);
@@ -807,8 +865,26 @@ function executeBossSlam(state: SimulationState, boss: EnemyState): void {
   const radSq = radius * radius;
 
   emitVfx(state, 'slam', boss.position.x, 0.35, boss.position.z, 2.2);
-  state.screenShake = Math.max(state.screenShake, 0.45);
+  state.screenShake = Math.max(state.screenShake, 0.48);
   state.hitstopTimer = Math.max(state.hitstopTimer, 0.035);
+
+  // Radial shock orbs released on boss slam (more when enraged!)
+  const ringCount = boss.enraged ? 8 : 6;
+  const ringSpeed = (cfg.projectileSpeed ?? 13.5) * 0.78;
+  for (let i = 0; i < ringCount; i += 1) {
+    const a = (i / ringCount) * Math.PI * 2 + (boss.enraged ? 0.2 : 0);
+    spawnEnemyProjectile(
+      state,
+      boss.position.x,
+      boss.position.z,
+      Math.cos(a) * ringSpeed,
+      Math.sin(a) * ringSpeed,
+      0.52,
+      Math.round((cfg.projectileDamage ?? 16) * 0.85),
+      2.4,
+      true,
+    );
+  }
 
   if (boss.telegraphIndex !== -1) {
     const tel = state.telegraphs[boss.telegraphIndex];
@@ -908,7 +984,50 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
         enemy.hopProgress = 0;
         speedMul = 0.12;
       }
+    } else if (eCfg.behavior === 'ranged') {
+      enemy.rangedTimer = Math.max(0, enemy.rangedTimer - dt);
+      if (target) {
+        const dx = target.position.x - enemy.position.x;
+        const dz = target.position.z - enemy.position.z;
+        const dist = Math.hypot(dx, dz);
+        const pref = eCfg.preferredRange ?? 11.5;
+        if (dist < pref * 0.72) {
+          speedMul = 0.05;
+        } else if (dist <= pref * 1.2) {
+          speedMul = 0.28;
+        } else {
+          speedMul = 1.05;
+        }
+        if (enemy.rangedTimer <= 0 && dist <= 18 && dist > 1.5) {
+          enemy.rangedTimer = eCfg.rangedCooldown ?? 2.8;
+          const pSpeed = eCfg.projectileSpeed ?? 12.5;
+          const inv = 1 / dist;
+          spawnEnemyProjectile(
+            state,
+            enemy.position.x,
+            enemy.position.z,
+            dx * inv * pSpeed,
+            dz * inv * pSpeed,
+            eCfg.projectileRadius ?? 0.42,
+            eCfg.projectileDamage ?? 11,
+            2.6,
+            false,
+          );
+          emitVfx(state, 'hit', enemy.position.x, 1.35, enemy.position.z, 0.7);
+        }
+      }
     } else if (eCfg.behavior === 'boss_slam') {
+      // Phase 2 Enrage below 50% HP: faster movement & shorter cooldowns
+      const enrageRatio = eCfg.enrageHpRatio ?? 0.5;
+      if (!enemy.enraged && enemy.hp <= enemy.maxHp * enrageRatio) {
+        enemy.enraged = true;
+        emitVfx(state, 'slam', enemy.position.x, 1.0, enemy.position.z, 2.0);
+        state.screenShake = Math.max(state.screenShake, 0.35);
+      }
+      const cdMul = enemy.enraged ? 0.75 : 1.0;
+      const moveMul = enemy.enraged ? 1.25 : 1.0;
+      speedMul = moveMul;
+
       if (enemy.slamWindup > 0) {
         enemy.slamWindup -= dt;
         speedMul = 0;
@@ -923,26 +1042,51 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
         }
         if (enemy.slamWindup <= 0) {
           enemy.slamWindup = 0;
-          enemy.slamTimer = eCfg.slamCooldown ?? 5.5;
+          enemy.slamTimer = (eCfg.slamCooldown ?? 4.8) * cdMul;
           executeBossSlam(state, enemy);
         }
       } else {
         enemy.slamTimer = Math.max(0, enemy.slamTimer - dt);
-        if (target && enemy.slamTimer <= 0) {
+        enemy.rangedTimer = Math.max(0, enemy.rangedTimer - dt);
+
+        if (target) {
           const dx = target.position.x - enemy.position.x;
           const dz = target.position.z - enemy.position.z;
+          const distSq = dx * dx + dz * dz;
           const triggerR = WAVE1_CONFIG.bossSlamTriggerRange;
-          if (dx * dx + dz * dz <= triggerR * triggerR) {
-            const dur = eCfg.slamTelegraphDuration ?? 1.15;
+          if (enemy.slamTimer <= 0 && distSq <= triggerR * triggerR) {
+            const dur = (eCfg.slamTelegraphDuration ?? 1.1) * (enemy.enraged ? 0.85 : 1.0);
             enemy.slamWindup = dur;
             enemy.telegraphIndex = allocateTelegraph(
               state,
               enemy.position.x,
               enemy.position.z,
-              eCfg.slamRadius ?? 6.5,
+              eCfg.slamRadius ?? 7.0,
               dur,
             );
             speedMul = 0;
+          } else if (enemy.rangedTimer <= 0 && distSq > 25 && distSq <= 900) {
+            enemy.rangedTimer = (eCfg.rangedCooldown ?? 4.2) * cdMul;
+            const baseAng = Math.atan2(dz, dx);
+            const fanCount = enemy.enraged ? 8 : 5;
+            const spread = 0.22;
+            const pSpeed = (eCfg.projectileSpeed ?? 13.5) * (enemy.enraged ? 1.12 : 1.0);
+            for (let f = 0; f < fanCount; f += 1) {
+              const offset = (f - (fanCount - 1) * 0.5) * spread;
+              const a = baseAng + offset;
+              spawnEnemyProjectile(
+                state,
+                enemy.position.x,
+                enemy.position.z,
+                Math.cos(a) * pSpeed,
+                Math.sin(a) * pSpeed,
+                eCfg.projectileRadius ?? 0.55,
+                eCfg.projectileDamage ?? 16,
+                2.8,
+                true,
+              );
+            }
+            emitVfx(state, 'ram', enemy.position.x, 1.8, enemy.position.z, 1.4);
           }
         }
       }
@@ -1195,6 +1339,70 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
           v.muzzleFlashTimer = 0;
           break;
         }
+      }
+    }
+  }
+
+  // Enemy projectiles movement & collision with obstacles/vehicles
+  const eProj = state.enemyProjectiles;
+  for (let i = 0; i < eProj.length; i += 1) {
+    const p = eProj[i];
+    if (!p.active) continue;
+    p.ttl -= dt;
+    if (p.ttl <= 0) {
+      p.active = false;
+      continue;
+    }
+    p.position.x += p.velocity.x * dt;
+    p.position.z += p.velocity.z * dt;
+
+    let blocked = false;
+    forEachPropInArea(
+      state.chunkMap,
+      p.position.x,
+      p.position.z,
+      p.radius,
+      (prop) => {
+        if (blocked || !prop.blocksBullets) return;
+        const dx = p.position.x - prop.x;
+        const dz = p.position.z - prop.z;
+        const rSum = p.radius + prop.radius;
+        if (dx * dx + dz * dz <= rSum * rSum) {
+          blocked = true;
+          emitVfx(state, 'hit', p.position.x, 1.0, p.position.z, 0.7);
+          p.active = false;
+        }
+      },
+    );
+    if (blocked) continue;
+
+    for (let vIdx = 0; vIdx < vehicles.length; vIdx += 1) {
+      const v = vehicles[vIdx];
+      if (v.destroyed) continue;
+      const dx = v.position.x - p.position.x;
+      const dz = v.position.z - p.position.z;
+      const rSum = v.collisionRadius * 0.85 + p.radius;
+      if (dx * dx + dz * dz <= rSum * rSum) {
+        const armorLvl = v.passiveLevels.armor_plate;
+        const dmgReduction =
+          armorLvl > 0 ? PASSIVE_STATS.armor_plate.damageReduction[armorLvl - 1] : 0;
+        const taken = Math.max(1, p.damage * (1 - dmgReduction));
+        v.hp = Math.max(0, v.hp - taken);
+        v.hitFlashTimer = 0.16;
+        state.screenShake = Math.max(state.screenShake, p.isBossShot ? 0.28 : 0.14);
+        emitVfx(state, 'ram', p.position.x, 0.9, p.position.z, p.isBossShot ? 1.15 : 0.75);
+        p.active = false;
+
+        if (v.hp <= 0) {
+          v.destroyed = true;
+          v.isBoosting = false;
+          v.boostRemaining = 0;
+          v.velocity.x = 0;
+          v.velocity.z = 0;
+          v.speed = 0;
+          v.muzzleFlashTimer = 0;
+        }
+        break;
       }
     }
   }

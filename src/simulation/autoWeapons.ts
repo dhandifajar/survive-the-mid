@@ -35,6 +35,7 @@ export function createLightningPool(
       z2: 0,
       ttl: 0,
       maxTtl: 0.16,
+      level: 1,
     };
   }
   return pool;
@@ -54,7 +55,8 @@ function spawnLightningSegment(
   z1: number,
   x2: number,
   z2: number,
-  duration = 0.16,
+  level = 1,
+  duration = 0.2,
 ): void {
   for (let i = 0; i < pool.length; i += 1) {
     const bolt = pool[i];
@@ -64,6 +66,7 @@ function spawnLightningSegment(
       bolt.z1 = z1;
       bolt.x2 = x2;
       bolt.z2 = z2;
+      bolt.level = level;
       bolt.ttl = duration;
       bolt.maxTtl = duration;
       return;
@@ -267,6 +270,8 @@ export function stepAutoWeapons(
             originZ,
             target.position.x,
             target.position.z,
+            teslaLvl,
+            0.22,
           );
 
           target.hp -= damage;

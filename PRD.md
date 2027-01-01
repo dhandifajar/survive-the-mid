@@ -30,7 +30,7 @@ Di luar cakupan versi 1: PvP, upgrade permanen, aplikasi native, mabar satu laya
 ## 3. Alur permainan
 
 1. Menu utama: Solo atau Mabar.
-2. Pilih durasi dan kendaraan.
+2. Pilih durasi, **tingkat kesulitan (`Mudah / Normal / Sulit`)**, dan kendaraan.
 3. Berkendara, menembak, dan mengambil orb XP.
 4. Naik level: pilih 1 dari 3 upgrade.
 5. Hadapi mini boss, lalu boss di menit terakhir.
