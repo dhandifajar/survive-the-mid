@@ -42,7 +42,10 @@ export function spawnEnemy(
   const config = MONSTERS[typeId];
   const diff = DIFFICULTIES[state.difficulty];
   const hpMul = config.isBoss ? diff.bossHpMul : diff.enemyHpMul;
-  const scaledMaxHp = Math.max(1, Math.round(config.maxHp * hpMul));
+  const endlessHpMul = state.isEndless
+    ? 1 + Math.max(0, state.endlessWave - 1) * (config.isBoss ? 0.25 : 0.14)
+    : 1;
+  const scaledMaxHp = Math.max(1, Math.round(config.maxHp * hpMul * endlessHpMul));
 
   for (let i = 0; i < pool.length; i += 1) {
     const enemy = pool[i];

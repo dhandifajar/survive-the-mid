@@ -3,7 +3,6 @@ import { MONSTERS } from '../data/monsters';
 import { VEHICLES } from '../data/vehicles';
 import { PRIMARY_WEAPONS } from '../data/weapons';
 import type { SimulationState, VehicleState } from '../simulation/types';
-import { getUpgradeDisplaySummary } from '../simulation/world';
 import { formatTimeMMSS } from './menuOverlay';
 
 export class DriveHud {
@@ -18,7 +17,6 @@ export class DriveHud {
   private readonly timerText: HTMLSpanElement;
   private readonly xpValueText: HTMLSpanElement;
   private readonly xpFill: HTMLDivElement;
-  private readonly buildStrip: HTMLDivElement;
   private readonly bossHud: HTMLDivElement;
   private readonly bossNameText: HTMLSpanElement;
   private readonly bossHpText: HTMLSpanElement;
@@ -48,7 +46,6 @@ export class DriveHud {
   private lastAmmoText = '';
   private lastAmmoFillKey = '';
   private lastXpKey = '';
-  private lastBuildKey = '';
   private lastBossKey = '';
 
   constructor(container: HTMLElement, onPause: () => void) {
@@ -86,12 +83,8 @@ export class DriveHud {
     this.xpFill.style.width = '0%';
     xpTrack.appendChild(this.xpFill);
 
-    this.buildStrip = document.createElement('div');
-    this.buildStrip.id = 'build-strip';
-
     this.xpHud.appendChild(xpRow);
     this.xpHud.appendChild(xpTrack);
-    this.xpHud.appendChild(this.buildStrip);
     this.topCenterDock.appendChild(this.xpHud);
 
     // Boss HP bar (stacked cleanly beneath XP HUD)
@@ -271,20 +264,35 @@ export class DriveHud {
         surfaceState === 'river' ? 'SUNGAI' : 'LUMPUR';
     }
 
-    const remainingCeil = Math.min(
-      state.targetDurationSec,
-      Math.ceil(Math.max(0, state.targetDurationSec - state.elapsedTime)),
-    );
     const diffCfg = DIFFICULTIES[state.difficulty];
     const diffLabel = diffCfg.label.toUpperCase();
-    const timerUrgency =
-      remainingCeil <= 30 ? 'is-critical' : remainingCeil <= 60 ? 'is-warn' : '';
-    const timerKey = `${remainingCeil}:${diffLabel}:${timerUrgency}`;
+    let timerTextStr: string;
+    let timerClass: string;
+    let timerTitle: string;
+    let timerKey: string;
+    if (state.isEndless) {
+      const elapsedFloor = Math.floor(state.elapsedTime);
+      timerTextStr = `∞ ${formatTimeMMSS(elapsedFloor, 'floor')} · G${state.endlessWave}`;
+      timerClass = 'hud-timer is-endless';
+      timerTitle = `Mode Tanpa Batas · Gelombang ${state.endlessWave} · Kesulitan: ${diffLabel}`;
+      timerKey = `endless:${elapsedFloor}:${state.endlessWave}:${diffLabel}`;
+    } else {
+      const remainingCeil = Math.min(
+        state.targetDurationSec,
+        Math.ceil(Math.max(0, state.targetDurationSec - state.elapsedTime)),
+      );
+      const timerUrgency =
+        remainingCeil <= 30 ? 'is-critical' : remainingCeil <= 60 ? 'is-warn' : '';
+      timerTextStr = formatTimeMMSS(remainingCeil, 'floor');
+      timerClass = `hud-timer ${timerUrgency}`.trim();
+      timerTitle = `Kesulitan: ${diffLabel}`;
+      timerKey = `${remainingCeil}:${diffLabel}:${timerUrgency}`;
+    }
     if (timerKey !== this.lastTimerKey) {
       this.lastTimerKey = timerKey;
-      this.timerText.textContent = formatTimeMMSS(remainingCeil, 'floor');
-      this.timerText.title = `Kesulitan: ${diffLabel}`;
-      this.timerText.className = `hud-timer ${timerUrgency}`.trim();
+      this.timerText.textContent = timerTextStr;
+      this.timerText.title = timerTitle;
+      this.timerText.className = timerClass;
     }
 
     const fogSpan = Math.max(1, diffCfg.fogRampEndSec - diffCfg.fogRampStartSec);
@@ -308,34 +316,6 @@ export class DriveHud {
       this.xpLevelText.textContent = `LV ${state.level}`;
       this.xpValueText.textContent = `${state.xp} / ${state.xpToNext} XP`;
       this.xpFill.style.width = `${xpPercent}%`;
-    }
-
-    const badges = getUpgradeDisplaySummary(vehicle);
-    const buildKey = badges.join('|');
-    if (buildKey !== this.lastBuildKey) {
-      this.lastBuildKey = buildKey;
-      this.buildStrip.textContent = '';
-      for (let i = 0; i < badges.length; i += 1) {
-        const chip = document.createElement('span');
-        const label = badges[i];
-        let catClass = 'is-primary';
-        if (
-          label.startsWith('Gergaji') ||
-          label.startsWith('Obor') ||
-          label.startsWith('Petir')
-        ) {
-          catClass = 'is-auto';
-        } else if (
-          label.startsWith('Magnet') ||
-          label.startsWith('Baja') ||
-          label.startsWith('Turbo')
-        ) {
-          catClass = 'is-passive';
-        }
-        chip.className = `build-chip ${catClass}`;
-        chip.textContent = label;
-        this.buildStrip.appendChild(chip);
-      }
     }
 
     const boss =

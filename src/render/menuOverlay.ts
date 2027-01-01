@@ -16,6 +16,41 @@ import {
 import type { SimulationState } from '../simulation/types';
 import { getUpgradeDisplaySummary } from '../simulation/world';
 import { HeroPosterAnimator } from './heroPosterAnimator';
+import { VehiclePreview3D } from './vehiclePreview3d';
+
+const ENDLESS_RECORD_KEY = 'survive_the_mid_endless_best_v1';
+
+interface EndlessRecord {
+  bestSec: number;
+  bestKills: number;
+  bestWave: number;
+}
+
+function loadEndlessRecord(): EndlessRecord | null {
+  try {
+    const raw = window.localStorage.getItem(ENDLESS_RECORD_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<EndlessRecord>;
+    if (typeof parsed.bestSec !== 'number' || !Number.isFinite(parsed.bestSec)) {
+      return null;
+    }
+    return {
+      bestSec: Math.max(0, parsed.bestSec),
+      bestKills: typeof parsed.bestKills === 'number' ? parsed.bestKills : 0,
+      bestWave: typeof parsed.bestWave === 'number' ? parsed.bestWave : 1,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveEndlessRecord(rec: EndlessRecord): void {
+  try {
+    window.localStorage.setItem(ENDLESS_RECORD_KEY, JSON.stringify(rec));
+  } catch {
+    // ignore storage quota / privacy mode errors
+  }
+}
 
 export function formatTimeMMSS(
   totalSeconds: number,
@@ -179,7 +214,13 @@ export class MenuOverlay {
   private readonly vehicleHintEl: HTMLDivElement;
   private readonly issueStampEl: HTMLDivElement;
   private readonly heroAnimator: HeroPosterAnimator;
+  private readonly vehiclePreview: VehiclePreview3D;
+  private readonly previewCardEl: HTMLDivElement;
+  private readonly previewTitleEl: HTMLSpanElement;
+  private readonly previewPerkEl: HTMLDivElement;
   private readonly durationBtns = new Map<number, HTMLButtonElement>();
+  private readonly durationHintEl: HTMLDivElement;
+  private endlessRecord: EndlessRecord | null = loadEndlessRecord();
   private readonly coopBtn: HTMLButtonElement | null = null;
   private readonly coopTitleEl: HTMLSpanElement | null = null;
   private readonly coopStatusEl: HTMLDivElement;
@@ -304,11 +345,11 @@ export class MenuOverlay {
     durHead.className = 'comic-panel-head';
     durHead.innerHTML = `<span class="comic-btn-icon">${ICONS.clock}</span><span class="comic-panel-title">DURASI!</span>`;
     const durRow = document.createElement('div');
-    durRow.className = 'comic-chip-grid';
+    durRow.className = 'comic-chip-grid is-duration-grid';
     for (const opt of DURATION_OPTIONS) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `comic-stamp-chip is-duration${opt.unlocked ? '' : ' is-locked'}`;
+      btn.className = `comic-stamp-chip is-duration${opt.isEndless ? ' is-endless' : ''}${opt.unlocked ? '' : ' is-locked'}`;
       btn.disabled = !opt.unlocked;
       btn.textContent = opt.unlocked ? opt.label.toUpperCase() : `${opt.minutes}M 🔒`;
       if (opt.unlocked) {
@@ -321,12 +362,11 @@ export class MenuOverlay {
       this.durationBtns.set(opt.minutes, btn);
       durRow.appendChild(btn);
     }
-    const durHint = document.createElement('div');
-    durHint.className = 'comic-panel-caption';
-    durHint.textContent = 'Bertahan hidup sampai matahari menyingsing...';
+    this.durationHintEl = document.createElement('div');
+    this.durationHintEl.className = 'comic-panel-caption';
     durPanel.appendChild(durHead);
     durPanel.appendChild(durRow);
-    durPanel.appendChild(durHint);
+    durPanel.appendChild(this.durationHintEl);
 
     // 4. Compact Keycap Strip
     const keysPanel = document.createElement('div');
@@ -451,8 +491,44 @@ export class MenuOverlay {
     posterFrame.appendChild(heroImg);
     posterFrame.appendChild(narratorStrip);
     this.heroAnimator = new HeroPosterAnimator(posterFrame);
+
+    // Slow-rotating 3D Vehicle Garage Preview Card (drag to spin + expand toggle)
+    this.previewCardEl = document.createElement('div');
+    this.previewCardEl.className = 'comic-veh-preview';
+
+    const prevHead = document.createElement('div');
+    prevHead.className = 'comic-veh-preview-head';
+    this.previewTitleEl = document.createElement('span');
+    this.previewTitleEl.className = 'comic-veh-preview-title';
+    this.previewTitleEl.textContent = 'GARASI 3D · VAN';
+    const expandBtn = document.createElement('button');
+    expandBtn.type = 'button';
+    expandBtn.className = 'comic-veh-preview-expand-btn';
+    expandBtn.title = 'Perbesar / Perkecil Preview 3D';
+    expandBtn.textContent = '⛶';
+    expandBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const expanded = this.previewCardEl.classList.toggle('is-expanded');
+      expandBtn.textContent = expanded ? '✕' : '⛶';
+      expandBtn.blur();
+    });
+    prevHead.appendChild(this.previewTitleEl);
+    prevHead.appendChild(expandBtn);
+
+    const prevViewport = document.createElement('div');
+    prevViewport.className = 'comic-veh-preview-viewport';
+    this.vehiclePreview = new VehiclePreview3D(prevViewport, this.selectedVehicle);
+
+    this.previewPerkEl = document.createElement('div');
+    this.previewPerkEl.className = 'comic-veh-preview-foot';
+
+    this.previewCardEl.appendChild(prevHead);
+    this.previewCardEl.appendChild(prevViewport);
+    this.previewCardEl.appendChild(this.previewPerkEl);
+
     heroStage.appendChild(sunburst);
     heroStage.appendChild(posterFrame);
+    heroStage.appendChild(this.previewCardEl);
 
     homeLayout.appendChild(leftSlab);
     homeLayout.appendChild(heroStage);
@@ -723,6 +799,7 @@ export class MenuOverlay {
       this.lastPhase = state.phase;
       this.menuEl.classList.toggle('is-visible', state.phase === 'menu');
       this.heroAnimator.setActive(state.phase === 'menu');
+      this.vehiclePreview.setActive(state.phase === 'menu');
       this.pauseEl.classList.toggle('is-visible', state.phase === 'paused');
       this.resultEl.classList.toggle(
         'is-visible',
@@ -738,33 +815,67 @@ export class MenuOverlay {
     }
 
     if (state.phase === 'paused') {
-      const remSec = Math.ceil(
-        Math.max(0, state.targetDurationSec - state.elapsedTime),
-      );
-      const key = `${state.difficulty}:${remSec}:${state.level}:${state.killCount}`;
+      const key = state.isEndless
+        ? `endless:${state.difficulty}:${Math.floor(state.elapsedTime)}:${state.endlessWave}:${state.level}:${state.killCount}`
+        : `${state.difficulty}:${Math.ceil(Math.max(0, state.targetDurationSec - state.elapsedTime))}:${state.level}:${state.killCount}`;
       if (key !== this.lastPauseKey) {
         this.lastPauseKey = key;
         const diff = DIFFICULTIES[state.difficulty];
-        this.pauseStatusEl.textContent = `MODE ${diff.label.toUpperCase()} · SISA ${formatTimeMMSS(remSec, 'floor')} · LV ${state.level} · ☠ ${state.killCount}`;
+        if (state.isEndless) {
+          this.pauseStatusEl.textContent = `TANPA BATAS · BERTAHAN ${formatTimeMMSS(state.elapsedTime, 'floor')} · G${state.endlessWave} · LV ${state.level} · ☠ ${state.killCount}`;
+        } else {
+          const remSec = Math.ceil(
+            Math.max(0, state.targetDurationSec - state.elapsedTime),
+          );
+          this.pauseStatusEl.textContent = `MODE ${diff.label.toUpperCase()} · SISA ${formatTimeMMSS(remSec, 'floor')} · LV ${state.level} · ☠ ${state.killCount}`;
+        }
       }
     } else if (state.phase === 'victory' || state.phase === 'defeat') {
       const isWin = state.phase === 'victory';
-      const shownElapsed = isWin
-        ? state.targetDurationSec
-        : Math.min(state.elapsedTime, state.targetDurationSec);
-      const key = `${state.phase}:${state.difficulty}:${Math.floor(shownElapsed)}:${state.level}:${state.killCount}`;
+      const shownElapsed =
+        state.isEndless || !isWin
+          ? state.isEndless
+            ? state.elapsedTime
+            : Math.min(state.elapsedTime, state.targetDurationSec)
+          : state.targetDurationSec;
+      const key = `${state.phase}:${state.isEndless ? 1 : 0}:${state.endlessWave}:${state.difficulty}:${Math.floor(shownElapsed)}:${state.level}:${state.killCount}`;
       if (key !== this.lastResultKey) {
         this.lastResultKey = key;
         const diff = DIFFICULTIES[state.difficulty];
-        this.resultCardEl.classList.toggle('is-victory', isWin);
-        this.resultCardEl.classList.toggle('is-defeat', !isWin);
-        this.resultStampEl.textContent = isWin ? 'MENANG!' : 'KALAH!';
-        this.resultTitleEl.textContent = isWin ? 'FAJAR TIBA!' : 'VAN HANCUR!';
-        this.resultSubtitleEl.textContent = isWin
-          ? 'Kamu berhasil menembus malam Hutan Mistis hingga pagi menyingsing!'
-          : 'Gerombolan malam menelan kendaraanmu sebelum fajar sempat tiba...';
-        this.resultDiffEl.textContent = diff.label.toUpperCase();
-        this.resultTimeEl.textContent = `${formatTimeMMSS(shownElapsed, 'floor')} / ${formatTimeMMSS(state.targetDurationSec, 'floor')}`;
+        if (state.isEndless) {
+          const prevBest = this.endlessRecord?.bestSec ?? 0;
+          const isNewBest = Math.floor(shownElapsed) > Math.floor(prevBest);
+          if (isNewBest) {
+            this.endlessRecord = {
+              bestSec: shownElapsed,
+              bestKills: state.killCount,
+              bestWave: state.endlessWave,
+            };
+            saveEndlessRecord(this.endlessRecord);
+          }
+          const vName = VEHICLES[state.selectedVehicleType].name;
+          this.resultCardEl.classList.toggle('is-victory', isNewBest);
+          this.resultCardEl.classList.toggle('is-defeat', !isNewBest);
+          this.resultStampEl.textContent = isNewBest ? 'REKOR BARU!' : 'SURVIVAL SELESAI';
+          this.resultTitleEl.textContent = `BERTAHAN ${formatTimeMMSS(shownElapsed, 'floor')}!`;
+          this.resultSubtitleEl.textContent = `${vName} tumbang di Gelombang ${state.endlessWave}. ${
+            isNewBest
+              ? 'Rekor bertahan hidup terbaik berhasil dipecahkan!'
+              : `Rekor terbaik: ${formatTimeMMSS(prevBest, 'floor')}.`
+          }`;
+          this.resultDiffEl.textContent = `${diff.label.toUpperCase()} ∞`;
+          this.resultTimeEl.textContent = `${formatTimeMMSS(shownElapsed, 'floor')} (G${state.endlessWave})`;
+        } else {
+          this.resultCardEl.classList.toggle('is-victory', isWin);
+          this.resultCardEl.classList.toggle('is-defeat', !isWin);
+          this.resultStampEl.textContent = isWin ? 'MENANG!' : 'KALAH!';
+          this.resultTitleEl.textContent = isWin ? 'FAJAR TIBA!' : 'VAN HANCUR!';
+          this.resultSubtitleEl.textContent = isWin
+            ? 'Kamu berhasil menembus malam Hutan Mistis hingga pagi menyingsing!'
+            : 'Gerombolan malam menelan kendaraanmu sebelum fajar sempat tiba...';
+          this.resultDiffEl.textContent = diff.label.toUpperCase();
+          this.resultTimeEl.textContent = `${formatTimeMMSS(shownElapsed, 'floor')} / ${formatTimeMMSS(state.targetDurationSec, 'floor')}`;
+        }
         this.resultLevelEl.textContent = `LV ${state.level}`;
         this.resultKillsEl.textContent = String(state.killCount);
 
@@ -785,6 +896,7 @@ export class MenuOverlay {
 
   public dispose(): void {
     this.heroAnimator.dispose();
+    this.vehiclePreview.dispose();
     this.menuEl.removeEventListener('pointermove', this.onMenuPointerMoveBound);
     this.menuEl.removeEventListener('pointerleave', this.onMenuPointerLeaveBound);
     this.menuEl.remove();
@@ -838,6 +950,20 @@ export class MenuOverlay {
     }
     const vCfg = VEHICLES[this.selectedVehicle];
     this.vehicleHintEl.textContent = `HP ${vCfg.maxHp} · Speed ${vCfg.maxSpeed.toFixed(1)} · ${vCfg.perkLabel}`;
+    this.previewTitleEl.textContent = `GARASI 3D · ${vCfg.name.toUpperCase()}`;
+    this.previewPerkEl.textContent = `${vCfg.tagline} · ${vCfg.perkLabel} (geser putar)`;
+    this.vehiclePreview.setVehicle(this.selectedVehicle);
+
+    if (this.selectedDuration <= 0) {
+      this.endlessRecord = loadEndlessRecord();
+      const recText = this.endlessRecord
+        ? ` · Rekor: ${formatTimeMMSS(this.endlessRecord.bestSec, 'floor')} (G${this.endlessRecord.bestWave})`
+        : '';
+      this.durationHintEl.textContent = `Bertahan sampai mobil hancur! Gelombang makin ganas tiap menit${recText}.`;
+    } else {
+      this.durationHintEl.textContent = 'Bertahan hidup sampai matahari menyingsing...';
+    }
+
     this.issueStampEl.textContent =
       this.selectedVehicle === 'truk'
         ? 'EDISI MALAM #01 · TRUK BAJA'

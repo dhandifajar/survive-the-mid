@@ -715,6 +715,9 @@ export function createSimulationState(): SimulationState {
     phase: 'menu',
     selectedVehicleType: DEFAULT_VEHICLE,
     difficulty: DEFAULT_DIFFICULTY,
+    isEndless: false,
+    endlessWave: 1,
+    nextBossTime: WAVE1_CONFIG.bossSpawnTime,
     targetDurationSec: DEFAULT_DURATION_MINUTES * 60,
     elapsedTime: 0,
     rngState: 0x5f3759df,
@@ -860,6 +863,8 @@ export function resetPrototypeRun(state: SimulationState): void {
   state.screenShake = 0;
   state.bossSpawnedOnce = false;
   state.activeBossIndex = -1;
+  state.endlessWave = 1;
+  state.nextBossTime = WAVE1_CONFIG.bossSpawnTime;
   state.level = 1;
   state.xp = 0;
   state.xpToNext = getXpToNextLevel(1);
@@ -905,7 +910,10 @@ export function startRun(
     setSelectedVehicleType(state, vehicleTypeId);
   }
   state.difficulty = difficulty;
-  state.targetDurationSec = Math.max(60, Math.round(durationMinutes * 60));
+  state.isEndless = durationMinutes <= 0;
+  state.targetDurationSec = state.isEndless
+    ? 0
+    : Math.max(60, Math.round(durationMinutes * 60));
   resetPrototypeRun(state);
 }
 
@@ -946,8 +954,28 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
     return;
   }
 
-  // Automatic mini-boss spawn at 90s (only once per run unless triggered manually)
-  if (!state.bossSpawnedOnce && state.elapsedTime >= WAVE1_CONFIG.bossSpawnTime) {
+  // Endless escalation: tougher waves every 60s & recurring mini-bosses every 120s
+  if (state.isEndless) {
+    const wave = Math.floor(state.elapsedTime / 60) + 1;
+    if (wave > state.endlessWave) {
+      state.endlessWave = wave;
+      const baseTarget = Math.round(
+        SPAWN_CONFIG.defaultTargetCount * DIFFICULTIES[state.difficulty].targetCountMul,
+      );
+      const nextTarget = Math.min(ENEMY_POOL_SIZE, baseTarget + (wave - 1) * 14);
+      if (nextTarget > state.targetEnemyCount) {
+        state.targetEnemyCount = nextTarget;
+      }
+    }
+    if (state.elapsedTime >= state.nextBossTime && state.activeBossIndex === -1) {
+      spawnMiniBossNow(state);
+      state.nextBossTime = state.elapsedTime + 120;
+    }
+  } else if (
+    !state.bossSpawnedOnce &&
+    state.elapsedTime >= WAVE1_CONFIG.bossSpawnTime
+  ) {
+    // Automatic mini-boss spawn at 90s (only once per timed run unless triggered manually)
     spawnMiniBossNow(state);
   }
 
@@ -1261,7 +1289,10 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
         const invDist = 1 / Math.sqrt(distSq);
         const dirX = dx * invDist;
         const dirZ = dz * invDist;
-        const eSpeed = eCfg.speed * diff.enemySpeedMul * speedMul;
+        const endlessSpeedMul = state.isEndless
+          ? 1 + Math.min(0.45, Math.max(0, state.endlessWave - 1) * 0.03)
+          : 1;
+        const eSpeed = eCfg.speed * diff.enemySpeedMul * endlessSpeedMul * speedMul;
         enemy.position.x += dirX * eSpeed * dt;
         enemy.position.z += dirZ * eSpeed * dt;
         enemy.heading = Math.atan2(-dirX, -dirZ);
@@ -2091,7 +2122,7 @@ export function stepSimulation(
     state.pendingLevelUps = 0;
     state.levelUpChoices = [];
     state.phase = 'defeat';
-  } else if (state.elapsedTime >= state.targetDurationSec) {
+  } else if (!state.isEndless && state.elapsedTime >= state.targetDurationSec) {
     state.isPausedForLevelUp = false;
     state.pendingLevelUps = 0;
     state.levelUpChoices = [];

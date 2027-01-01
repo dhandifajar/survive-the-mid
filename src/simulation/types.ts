@@ -181,6 +181,9 @@ export interface SimulationState {
   phase: GamePhase;
   selectedVehicleType: VehicleTypeId;
   difficulty: DifficultyId;
+  isEndless: boolean;
+  endlessWave: number;
+  nextBossTime: number;
   targetDurationSec: number;
   elapsedTime: number;
   rngState: number;

@@ -216,3 +216,13 @@ Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/bl
     * Uji kendaraan `verify_vehicles_21.ts`: **`VEHICLES_21_TESTS_PASSED`** (`Truk aux turret OK | bullets=1, mainAmmo=30/30`; `Ram vs Genderuwo OK | Pikap dmg=18.0 loss=42.0% kb=2.5 | Truk dmg=53.2 loss=18.0% kb=7.4`).
     * Uji E2E Colyseus `verify_colyseus_spike.ts`: **`COLYSEUS_SPIKE_E2E_PASSED`**.
   * **Status:** Tahap 2 dimulai — **`2.1` selesai**. Berikutnya: **Tahap 2, Tugas `2.2` (Senjata, modul, & 12 kombo evolusi Pusaka)**.
+* **Mode Bertahan Tanpa Batas (`∞`), HUD Survival Bersih, & Preview Garasi 3D Berputar:**
+  * **Sembunyikan badge level senjata di HUD live (`src/render/driveHud.ts`):** menghapus `#build-strip` (`MG Lv.X`, `Gergaji Lv.X`, dll.) selama bermain agar rasa *survival* lebih murni & layar bersih (kekuatan senjata terbaca dari evolusi warna/efek 3D & suara). Ringkasan penuh `SUSUNAN PUSAKA` tetap ditampilkan di **Layar Hasil**.
+  * **Mode Survive Tanpa Batas (`src/data/gameConfig.ts`, `types.ts`, `enemyPool.ts`, `world.ts`, `driveHud.ts`, `menuOverlay.ts`):**
+    * Pilihan durasi **`TANPA BATAS ∞`** (`minutes: 0`, `isEndless: true`) di grid 2×2 Menu Utama; tidak pernah memicu `victory` dan terus berjalan sampai kendaraan hancur.
+    * Eskalasi tiap 60 detik (`endlessWave`): jumlah monster `+14/gelombang`, HP monster `+14%/gelombang` (boss `+25%`), kecepatan naik bertahap (maks `+45%`), serta **Raja Genderuwo muncul ulang tiap 120 dtk**.
+    * Timer HUD berubah menjadi hitung-naik **`∞ MM:SS · GX`** berwarna emas, rekor pribadi (`bestSec`, `bestKills`, `bestWave`) disimpan di `localStorage` (`survive_the_mid_endless_best_v1`), dan Layar Hasil menampilkan **`REKOR BARU!`** / **`SURVIVAL SELESAI`**.
+  * **Preview Mobil 3D Berputar Pelan (`src/render/vehiclePreview3d.ts`, `menuOverlay.ts`, `style.css`):**
+    * Kartu **`GARASI 3D`** di sudut kanan-bawah poster menu (bisa diperbesar 1 klik `⛶` & digeser putar manual) dengan *turntable* logam bercincin emas/cyan dan pencahayaan 3 titik.
+    * Menampilkan **`van.glb`**, **`pikap.glb`**, dan **`truk.glb`** (termasuk skala lebih besar & turret atap kembar Truk) berputar pelan 360°, dengan animasi *pop-in* saat ganti kendaraan dan **otomatis *pause* saat gameplay** (`0%` beban saat main).
+  * **Verifikasi:** `npm run build` exit 0 (`558ms`, `dist/assets/index-DWH1XuK1.css` `50.82 kB`, `dist/assets/index-D3tByrEq.js` `1.079,46 kB`), `npm run typecheck:server` exit 0, `SIM_ISOLATION_CLEAN`, dan uji headless **`ENDLESS_MODE_TEST_PASSED`** (`wave=11 | target=16->156 | tuyulHp=28->67 | nextBoss=770s`).

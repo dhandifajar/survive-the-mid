@@ -80,10 +80,12 @@ export interface DurationOption {
   minutes: number;
   label: string;
   unlocked: boolean;
+  isEndless?: boolean;
 }
 
 export const DURATION_OPTIONS: readonly DurationOption[] = [
   { minutes: 10, label: '10 Menit', unlocked: true },
+  { minutes: 0, label: 'Tanpa Batas ∞', unlocked: true, isEndless: true },
   { minutes: 15, label: '15 Menit', unlocked: false },
   { minutes: 20, label: '20 Menit', unlocked: false },
 ];
