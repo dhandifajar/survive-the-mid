@@ -11,6 +11,7 @@ import {
 import { VEHICLES, type VehicleTypeId } from './data/vehicles';
 import type { PrimaryWeaponId } from './data/weapons';
 import { InputManager } from './input/inputManager';
+import { ConvoyClient } from './net/convoyClient';
 import { CoopSpikeClient } from './net/coopSpikeClient';
 import { AutoToggle } from './render/autoToggle';
 import { DriveHud } from './render/driveHud';
@@ -19,6 +20,7 @@ import { FpsCounter } from './render/fpsCounter';
 import { GameRenderer } from './render/gameRenderer';
 import { GpuWarning } from './render/gpuWarning';
 import { LevelUpModal } from './render/levelUpModal';
+import { LobbyOverlay } from './render/lobbyOverlay';
 import { MenuOverlay } from './render/menuOverlay';
 import { SoundSystem } from './render/soundSystem';
 import { StressControls } from './render/stressControls';
@@ -45,12 +47,13 @@ if (!container) {
 }
 
 const state = createSimulationState();
-let appMode: 'solo' | 'coop-spike' = 'solo';
+let appMode: 'solo' | 'coop-spike' | 'convoy' = 'solo';
 let localVehicleId = state.vehicles[0]?.id ?? 'local-1';
 container.dataset.phase = state.phase;
 container.dataset.mode = appMode;
 
 const coopClient = new CoopSpikeClient();
+const convoyClient = new ConvoyClient();
 
 // Compact top-center banner visible only in Mabar Spike mode
 const coopBanner = document.createElement('div');
@@ -85,6 +88,7 @@ if (!settings.audioEnabled && !soundSystem.isMuted()) {
 }
 let stressControls: StressControls | null = null;
 let menuOverlay: MenuOverlay | null = null;
+let lobbyOverlay: LobbyOverlay | null = null;
 let inputManager: InputManager | null = null;
 let driveHudRef: DriveHud | null = null;
 let coopConnecting = false;
@@ -141,19 +145,70 @@ function restoreSoloState(errorMsg?: string): void {
   setGamePhase(state, 'menu');
   stressControls?.setActiveCount(state.targetEnemyCount);
   lastCoopBannerKey = '';
-  menuOverlay?.setCoopBusy(false);
-  menuOverlay?.setCoopStatus(errorMsg ?? null, Boolean(errorMsg));
+  if (errorMsg) {
+    driveHudRef?.showNotice(errorMsg, 5.0);
+  }
 }
 
-const handleLeaveCoopSpike = () => {
+const handleLeaveOnline = () => {
   soundSystem.playUiClick();
   void coopClient.disconnect();
+  void convoyClient.disconnect();
+  lobbyOverlay?.close();
   restoreSoloState();
 };
 coopLeaveBtn.addEventListener('click', () => {
-  handleLeaveCoopSpike();
+  handleLeaveOnline();
   coopLeaveBtn.blur();
 });
+
+const convoyCallbacks = {
+  onLobbyState: (lobby: Parameters<LobbyOverlay['setLobbyState']>[0]) => {
+    lobbyOverlay?.setLobbyState(lobby);
+  },
+  onLobbyError: (message: string) => {
+    lobbyOverlay?.setStatus(message, true);
+  },
+  onMatchStarted: () => {
+    const sid = convoyClient.getSessionId();
+    if (!sid) return;
+    lobbyOverlay?.close();
+    appMode = 'convoy';
+    localVehicleId = sid;
+    container!.dataset.mode = appMode;
+    state.vehicles = [];
+    for (let i = 0; i < state.enemies.length; i += 1) {
+      state.enemies[i].active = false;
+    }
+    state.activeEnemyCount = 0;
+    state.isPausedForLevelUp = false;
+    setGamePhase(state, 'playing');
+    inputManager?.setLocalVehicleId(sid);
+    gameRenderer.setFocusVehicleId(sid);
+    lastCoopBannerKey = '';
+    resetFpsWatchdog(4.0);
+  },
+  onDisconnect: (reason: string) => {
+    if (appMode === 'convoy') {
+      restoreSoloState(reason);
+    } else if (lobbyOverlay?.getIsOpen()) {
+      lobbyOverlay.setLobbyState(null);
+      lobbyOverlay.setStatus(reason, true);
+    }
+  },
+};
+
+const handleOpenLobby = (prefillCode?: string) => {
+  soundSystem.unlock();
+  soundSystem.playUiClick();
+  lobbyOverlay?.open({
+    vehicleType: menuOverlay?.getSelectedVehicle() ?? state.selectedVehicleType,
+    weaponId: menuOverlay?.getSelectedWeapon() ?? state.selectedWeaponId,
+    difficulty: menuOverlay?.getSelectedDifficulty() ?? state.difficulty,
+    durationMinutes: menuOverlay?.getSelectedDuration() ?? 10,
+    prefillCode,
+  });
+};
 
 const handleStartCoopSpike = async () => {
   if (coopConnecting) {
@@ -162,8 +217,6 @@ const handleStartCoopSpike = async () => {
   soundSystem.unlock();
   soundSystem.playUiClick();
   coopConnecting = true;
-  menuOverlay?.setCoopBusy(true);
-  menuOverlay?.setCoopStatus('Menghubungkan ke server Colyseus...');
 
   try {
     const vehicleType = menuOverlay?.getSelectedVehicle() ?? state.selectedVehicleType;
@@ -185,14 +238,12 @@ const handleStartCoopSpike = async () => {
     inputManager?.setLocalVehicleId(sessionId);
     gameRenderer.setFocusVehicleId(sessionId);
     lastCoopBannerKey = '';
-    menuOverlay?.setCoopStatus(null);
   } catch (err) {
     const msg =
       err instanceof Error ? err.message : 'Gagal terhubung ke server mabar.';
-    menuOverlay?.setCoopStatus(msg, true);
+    driveHudRef?.showNotice(msg, 5.0);
   } finally {
     coopConnecting = false;
-    menuOverlay?.setCoopBusy(false);
   }
 };
 
@@ -239,11 +290,12 @@ const handleStart = (
 ) => {
   soundSystem.unlock();
   soundSystem.playUiClick();
-  if (appMode === 'coop-spike') {
+  if (appMode !== 'solo') {
     void coopClient.disconnect();
+    void convoyClient.disconnect();
     restoreSoloState();
   }
-  menuOverlay?.setCoopStatus(null);
+  lobbyOverlay?.close();
   startRun(state, difficulty, durationMinutes, vehicleType, weaponId);
   resetFpsWatchdog(4.0);
   stressControls?.setActiveCount(state.targetEnemyCount);
@@ -251,7 +303,7 @@ const handleStart = (
 const handleRestart = () => {
   soundSystem.unlock();
   soundSystem.playUiClick();
-  if (appMode === 'coop-spike') {
+  if (appMode !== 'solo') {
     return;
   }
   resetPrototypeRun(state);
@@ -259,8 +311,8 @@ const handleRestart = () => {
   stressControls?.setActiveCount(state.targetEnemyCount);
 };
 const handleTogglePause = () => {
-  if (appMode === 'coop-spike') {
-    handleLeaveCoopSpike();
+  if (appMode !== 'solo') {
+    handleLeaveOnline();
     return;
   }
   soundSystem.playUiClick();
@@ -271,8 +323,9 @@ const handleTogglePause = () => {
 };
 const handleReturnToMenu = () => {
   soundSystem.playUiClick();
-  if (appMode === 'coop-spike') {
+  if (appMode !== 'solo') {
     void coopClient.disconnect();
+    void convoyClient.disconnect();
     restoreSoloState();
     return;
   }
@@ -302,9 +355,7 @@ menuOverlay = new MenuOverlay(
       soundSystem.playUiClick();
       setSelectedWeaponId(state, weaponId);
     },
-    onStartCoopSpike: () => {
-      void handleStartCoopSpike();
-    },
+    onOpenLobby: () => handleOpenLobby(),
     onResume: () => {
       if (state.phase === 'paused') {
         soundSystem.playUiClick();
@@ -323,6 +374,36 @@ menuOverlay = new MenuOverlay(
   settings,
 );
 menuOverlay.update(state);
+lobbyOverlay = new LobbyOverlay(container, {
+  onCreateRoom: async (opts) => {
+    const sid = await convoyClient.createRoom(opts, convoyCallbacks);
+    lobbyOverlay?.setLocalSessionId(sid);
+    const snap = convoyClient.getLobbyState();
+    if (snap) {
+      lobbyOverlay?.setLobbyState(snap);
+    }
+  },
+  onJoinRoom: async (opts) => {
+    const sid = await convoyClient.joinByCode(opts.code, opts, convoyCallbacks);
+    lobbyOverlay?.setLocalSessionId(sid);
+    const snap = convoyClient.getLobbyState();
+    if (snap) {
+      lobbyOverlay?.setLobbyState(snap);
+    }
+  },
+  onUpdatePlayer: (patch) => convoyClient.updatePlayer(patch),
+  onUpdateSettings: (patch) => convoyClient.updateSettings(patch),
+  onStartMatch: () => convoyClient.startMatch(),
+  onLeaveRoom: () => {
+    void convoyClient.disconnect();
+    lobbyOverlay?.setLobbyState(null);
+    lobbyOverlay?.setStatus(null);
+  },
+  onClose: () => {
+    lobbyOverlay?.close();
+  },
+  onUiClick: () => soundSystem.playUiClick(),
+});
 new GpuWarning(container, rendererInfo);
 
 let autoToggle: AutoToggle | null = null;
@@ -367,12 +448,24 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (event.code === 'Escape' || event.code === 'KeyP') {
+    if (lobbyOverlay?.getIsOpen() && event.code === 'Escape') {
+      event.preventDefault();
+      if (convoyClient.isConnected()) {
+        void convoyClient.disconnect();
+      }
+      lobbyOverlay.close();
+      return;
+    }
     if (state.phase === 'playing' || state.phase === 'paused') {
       event.preventDefault();
       handleTogglePause();
     }
   } else if (event.code === 'Enter') {
-    if (document.activeElement instanceof HTMLButtonElement) {
+    if (
+      document.activeElement instanceof HTMLButtonElement ||
+      document.activeElement instanceof HTMLInputElement ||
+      lobbyOverlay?.getIsOpen()
+    ) {
       return;
     }
     if (state.phase === 'menu' && menuOverlay) {
@@ -393,8 +486,12 @@ window.addEventListener('keydown', (event) => {
   }
 });
 
-// Support ?mabar=1 query param for instant 2-tab Colyseus spike testing
-if (new URLSearchParams(window.location.search).get('mabar') === '1') {
+// Support ?room=XXXXXX invite link and ?mabar=1 spike shortcut
+const urlParams = new URLSearchParams(window.location.search);
+const inviteRoomCode = urlParams.get('room');
+if (inviteRoomCode && inviteRoomCode.trim().length > 0) {
+  handleOpenLobby(inviteRoomCode);
+} else if (urlParams.get('mabar') === '1') {
   void handleStartCoopSpike();
 }
 
@@ -411,6 +508,8 @@ window.addEventListener('pagehide', () => {
   unloading = true;
   cancelAnimationFrame(rafId);
   void coopClient.disconnect();
+  void convoyClient.disconnect();
+  lobbyOverlay?.dispose();
   menuOverlay?.dispose();
   levelUpModal.dispose();
   driveHud.dispose();
@@ -436,7 +535,21 @@ function loop(now: number): void {
     inputManager!.update(primary.position, projectAim, dt);
   }
 
-  if (appMode === 'coop-spike') {
+  if (appMode === 'convoy') {
+    const cmd = inputManager!.getCommands()[0];
+    if (cmd && !isSimFrozen) {
+      convoyClient.sendInput(cmd, dt);
+    }
+    convoyClient.applyToSimulationState(state, dt);
+
+    const playerCount = convoyClient.getPlayerCount();
+    const roomCode = convoyClient.getRoomCode();
+    const bannerKey = `convoy:${roomCode}:${playerCount}`;
+    if (bannerKey !== lastCoopBannerKey) {
+      lastCoopBannerKey = bannerKey;
+      coopBannerText.textContent = `KONVOI · KODE ${roomCode} · ${playerCount}/4`;
+    }
+  } else if (appMode === 'coop-spike') {
     const cmd = inputManager!.getCommands()[0];
     if (cmd && !isSimFrozen) {
       coopClient.sendInput(cmd, dt);
@@ -454,7 +567,7 @@ function loop(now: number): void {
     stepSimulation(state, inputManager!.getCommands(), dt);
   }
 
-  soundSystem.updateFromState(state, appMode === 'coop-spike' ? localVehicleId : null);
+  soundSystem.updateFromState(state, appMode !== 'solo' ? localVehicleId : null);
 
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;
@@ -468,7 +581,11 @@ function loop(now: number): void {
   fpsCounter.update(
     rawDt,
     gameRenderer.getDrawCalls(),
-    appMode === 'coop-spike' ? coopClient.getPlayerCount() : state.activeEnemyCount,
+    appMode === 'convoy'
+      ? convoyClient.getPlayerCount()
+      : appMode === 'coop-spike'
+        ? coopClient.getPlayerCount()
+        : state.activeEnemyCount,
   );
   driveHud.tickNotice(rawDt > 0 && rawDt < 0.25 ? rawDt : 0);
 

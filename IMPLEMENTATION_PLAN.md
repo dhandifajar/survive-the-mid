@@ -43,7 +43,7 @@ Checklist pengerjaan bertahap dari Tahap 0 hingga Tahap 4. Kerjakan berurutan da
 ## Tahap 3: Mabar Online — Mode A (Konvoi)
 **Syarat selesai:** 4 pemain bisa menyelesaikan mode 20 menit tanpa *desync* yang mengganggu.
 
-* [ ] **3.1 Room & lobi:** Buat/gabung room via kode atau link (tanpa akun, cukup nama).
+* [x] **3.1 Room & lobi:** Buat/gabung room via kode atau link (tanpa akun, cukup nama).
 * [ ] **3.2 Sinkronisasi server-authoritative:** Server Colyseus menjalankan `simulation/` untuk posisi monster, damage, dan XP; klien melakukan interpolasi gerak.
 * [ ] **3.3 Mekanik tim:** XP bersama, batas waktu pilih upgrade 15 detik (auto-pick jika habis), sistem *revive* 3 detik di dekat kendaraan hancur, dan penyesuaian jumlah/HP monster.
 * [ ] **3.4 Reconnect 60 detik:** Jika koneksi putus, kendaraan dijalankan otomatis dan kebal selama 60 detik sambil menunggu pemain kembali.

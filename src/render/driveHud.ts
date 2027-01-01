@@ -3,7 +3,18 @@ import { MONSTERS } from '../data/monsters';
 import { VEHICLES } from '../data/vehicles';
 import { PRIMARY_WEAPONS } from '../data/weapons';
 import type { SimulationState, VehicleState } from '../simulation/types';
+import {
+  isFullscreenActive,
+  isFullscreenSupported,
+  onFullscreenChange,
+  toggleFullscreen,
+} from './fullscreen';
 import { formatTimeMMSS } from './menuOverlay';
+
+const FS_ENTER_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>';
+const FS_EXIT_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M16 3v3a2 2 0 0 0 2 2h3"/><path d="M8 21v-3a2 2 0 0 0-2-2H3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>';
 
 export class DriveHud {
   private readonly element: HTMLDivElement;
@@ -28,8 +39,11 @@ export class DriveHud {
   private lastNoticeVisible = false;
   private lastNoticeText = '';
   private readonly pauseButton: HTMLButtonElement;
+  private readonly fsButton: HTMLButtonElement;
   private readonly onPausePointerDownBound: (event: PointerEvent) => void;
   private readonly onPauseClickBound: () => void;
+  private readonly onFsClickBound: () => void;
+  private readonly unsubscribeFs: () => void;
   private readonly hpStatus: HTMLSpanElement;
   private readonly hpFill: HTMLDivElement;
   private readonly speedValue: HTMLSpanElement;
@@ -165,7 +179,21 @@ export class DriveHud {
     this.pauseButton.addEventListener('pointerdown', this.onPausePointerDownBound);
     this.pauseButton.addEventListener('click', this.onPauseClickBound);
 
+    this.fsButton = document.createElement('button');
+    this.fsButton.type = 'button';
+    this.fsButton.className = 'hud-fs-btn';
+    this.onFsClickBound = () => {
+      void toggleFullscreen();
+      this.fsButton.blur();
+    };
+    this.fsButton.addEventListener('pointerdown', this.onPausePointerDownBound);
+    this.fsButton.addEventListener('click', this.onFsClickBound);
+    this.fsButton.style.display = isFullscreenSupported() ? '' : 'none';
+    this.syncFsButton(isFullscreenActive());
+    this.unsubscribeFs = onFullscreenChange((active) => this.syncFsButton(active));
+
     headerRight.appendChild(this.killBadgeEl);
+    headerRight.appendChild(this.fsButton);
     headerRight.appendChild(this.pauseButton);
 
     headerRow.appendChild(titleLeft);
@@ -502,7 +530,20 @@ export class DriveHud {
     }
   }
 
+  private syncFsButton(active: boolean): void {
+    this.fsButton.innerHTML = active ? FS_EXIT_ICON : FS_ENTER_ICON;
+    this.fsButton.title = active ? 'Keluar Layar Penuh' : 'Layar Penuh';
+    this.fsButton.setAttribute(
+      'aria-label',
+      active ? 'Keluar Layar Penuh' : 'Layar Penuh',
+    );
+    this.fsButton.classList.toggle('is-active', active);
+  }
+
   public dispose(): void {
+    this.unsubscribeFs();
+    this.fsButton.removeEventListener('pointerdown', this.onPausePointerDownBound);
+    this.fsButton.removeEventListener('click', this.onFsClickBound);
     this.pauseButton.removeEventListener('pointerdown', this.onPausePointerDownBound);
     this.pauseButton.removeEventListener('click', this.onPauseClickBound);
     this.topCenterDock.remove();

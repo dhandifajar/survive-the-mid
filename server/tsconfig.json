@@ -16,6 +16,7 @@
     "./**/*.ts",
     "../src/simulation/**/*.ts",
     "../src/data/**/*.ts",
-    "../src/net/spikeProtocol.ts"
+    "../src/net/spikeProtocol.ts",
+    "../src/net/convoyProtocol.ts"
   ]
 }

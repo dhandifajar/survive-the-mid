@@ -29,6 +29,12 @@ import {
 } from '../data/weapons';
 import type { SimulationState } from '../simulation/types';
 import { getUpgradeDisplaySummary } from '../simulation/world';
+import {
+  isFullscreenActive,
+  isFullscreenSupported,
+  onFullscreenChange,
+  toggleFullscreen,
+} from './fullscreen';
 import { HeroPosterAnimator } from './heroPosterAnimator';
 import { VehiclePreview3D } from './vehiclePreview3d';
 
@@ -86,7 +92,7 @@ export interface MenuOverlayCallbacks {
   ) => void;
   onSelectVehicle?: (vehicleType: VehicleTypeId) => void;
   onSelectWeapon?: (weaponId: PrimaryWeaponId) => void;
-  onStartCoopSpike?: () => void;
+  onOpenLobby?: () => void;
   onResume: () => void;
   onRestart: () => void;
   onReturnToMenu: () => void;
@@ -220,11 +226,11 @@ const TOUCH_DIAGRAM_SVG = `
 export class MenuOverlay {
   private readonly menuEl: HTMLDivElement;
   private readonly homeLayoutEl: HTMLDivElement;
-  private readonly dangerBadgeEl: HTMLDivElement;
   private readonly pauseEl: HTMLDivElement;
   private readonly resultEl: HTMLDivElement;
   private readonly onMenuPointerMoveBound: (event: PointerEvent) => void;
   private readonly onMenuPointerLeaveBound: () => void;
+  private readonly unsubscribeFs: () => void;
 
   private readonly difficultyBtns = new Map<DifficultyId, HTMLButtonElement>();
   private readonly difficultyHintEl: HTMLDivElement;
@@ -232,7 +238,6 @@ export class MenuOverlay {
   private readonly vehicleHintEl: HTMLDivElement;
   private readonly weaponBtns = new Map<PrimaryWeaponId, HTMLButtonElement>();
   private readonly weaponHintEl: HTMLDivElement;
-  private readonly issueStampEl: HTMLDivElement;
   private readonly heroAnimator: HeroPosterAnimator;
   private readonly vehiclePreview: VehiclePreview3D;
   private readonly previewCardEl: HTMLDivElement;
@@ -241,14 +246,12 @@ export class MenuOverlay {
   private readonly durationBtns = new Map<number, HTMLButtonElement>();
   private readonly durationHintEl: HTMLDivElement;
   private endlessRecord: EndlessRecord | null = loadEndlessRecord();
-  private readonly coopBtn: HTMLButtonElement | null = null;
-  private readonly coopTitleEl: HTMLSpanElement | null = null;
-  private readonly coopStatusEl: HTMLDivElement;
 
   private readonly pauseStatusEl: HTMLDivElement;
-  private readonly pauseAudioBtn: HTMLButtonElement;
-  private readonly pauseQualityBtns = new Map<QualityPreset, HTMLButtonElement>();
-  private readonly pauseAutoQualityBtn: HTMLButtonElement;
+  private readonly audioBtns: HTMLButtonElement[] = [];
+  private readonly fsBtns: HTMLButtonElement[] = [];
+  private readonly qualityBtnsByPreset = new Map<QualityPreset, HTMLButtonElement[]>();
+  private readonly autoQualityBtns: HTMLButtonElement[] = [];
   private readonly pauseQualityHintEl: HTMLDivElement;
   private readonly pauseJoystickBtns = new Map<JoystickScale, HTMLButtonElement>();
 
@@ -297,17 +300,41 @@ export class MenuOverlay {
 
     const brand = document.createElement('div');
     brand.className = 'comic-brand';
-    const brandTag = document.createElement('div');
-    brandTag.className = 'comic-brand-tag';
-    brandTag.textContent = '◆ HUTAN MISTIS NUSANTARA ◆';
+    const brandRow = document.createElement('div');
+    brandRow.className = 'comic-brand-row';
     const title = document.createElement('h1');
     title.className = 'comic-mega-title';
-    title.textContent = 'SURVIVE THE-MID!';
-    this.dangerBadgeEl = document.createElement('div');
-    this.dangerBadgeEl.className = 'comic-danger-badge';
-    brand.appendChild(brandTag);
-    brand.appendChild(title);
-    brand.appendChild(this.dangerBadgeEl);
+    title.textContent = 'SURVIVE THE-MID';
+    const utilRow = document.createElement('div');
+    utilRow.className = 'comic-util-row';
+
+    if (isFullscreenSupported()) {
+      const homeFsBtn = document.createElement('button');
+      homeFsBtn.type = 'button';
+      homeFsBtn.className = 'comic-mini-toggle is-fs-toggle';
+      homeFsBtn.addEventListener('click', () => {
+        void toggleFullscreen();
+        homeFsBtn.blur();
+      });
+      this.fsBtns.push(homeFsBtn);
+      utilRow.appendChild(homeFsBtn);
+    }
+
+    const homeAudioBtn = document.createElement('button');
+    homeAudioBtn.type = 'button';
+    homeAudioBtn.className = 'comic-mini-toggle';
+    homeAudioBtn.addEventListener('click', () => {
+      const enabled = callbacks.onToggleAudio();
+      this.setAudioEnabled(enabled);
+      callbacks.onUiClick?.();
+      homeAudioBtn.blur();
+    });
+    this.audioBtns.push(homeAudioBtn);
+    utilRow.appendChild(homeAudioBtn);
+
+    brandRow.appendChild(title);
+    brandRow.appendChild(utilRow);
+    brand.appendChild(brandRow);
 
     const menuStack = document.createElement('div');
     menuStack.className = 'comic-menu-stack';
@@ -317,8 +344,7 @@ export class MenuOverlay {
       variant: 'is-crimson',
       tilt: 'tilt-a',
       iconSvg: ICONS.play,
-      title: 'MULAI AKSI!',
-      caption: 'Tancap gas, tabrak gerombolan sampai fajar!',
+      title: 'MAIN SOLO',
       withArrows: true,
       stagger: 0,
       onClick: () => {
@@ -337,7 +363,7 @@ export class MenuOverlay {
     diffPanel.style.setProperty('--stagger', '1');
     const diffHead = document.createElement('div');
     diffHead.className = 'comic-panel-head';
-    diffHead.innerHTML = `<span class="comic-btn-icon">${ICONS.bolt}</span><span class="comic-panel-title">KESULITAN!</span>`;
+    diffHead.innerHTML = `<span class="comic-btn-icon">${ICONS.bolt}</span><span class="comic-panel-title">KESULITAN</span>`;
     const diffRow = document.createElement('div');
     diffRow.className = 'comic-chip-grid';
     for (const diffId of DIFFICULTY_ORDER) {
@@ -366,7 +392,7 @@ export class MenuOverlay {
     durPanel.style.setProperty('--stagger', '2');
     const durHead = document.createElement('div');
     durHead.className = 'comic-panel-head';
-    durHead.innerHTML = `<span class="comic-btn-icon">${ICONS.clock}</span><span class="comic-panel-title">DURASI!</span>`;
+    durHead.innerHTML = `<span class="comic-btn-icon">${ICONS.clock}</span><span class="comic-panel-title">DURASI</span>`;
     const durRow = document.createElement('div');
     durRow.className = 'comic-chip-grid is-duration-grid';
     for (const opt of DURATION_OPTIONS) {
@@ -391,39 +417,21 @@ export class MenuOverlay {
     durPanel.appendChild(durRow);
     durPanel.appendChild(this.durationHintEl);
 
-    // 4. Compact Keycap Strip
-    const keysPanel = document.createElement('div');
-    keysPanel.className = 'comic-box-panel is-cream tilt-d comic-keys-strip comic-slam-item';
-    keysPanel.style.setProperty('--stagger', '3');
-    keysPanel.innerHTML =
-      `<span class="comic-mini-key"><kbd>WASD</kbd> Setir</span>` +
-      `<span class="comic-mini-key"><kbd>KLIK</kbd> Tembak</span>` +
-      `<span class="comic-mini-key"><kbd>SPASI</kbd> Boost</span>` +
-      `<span class="comic-mini-key"><kbd>T</kbd> Auto</span>` +
-      `<span class="comic-mini-key"><kbd>ESC</kbd> Jeda</span>`;
-
     menuStack.appendChild(startBtn);
 
-    if (callbacks.onStartCoopSpike) {
+    if (callbacks.onOpenLobby) {
       const coopBtn = this.createComicButton({
         variant: 'is-teal',
         tilt: 'tilt-b',
         iconSvg: ICONS.bolt,
-        title: 'UJI MABAR (2 TAB)',
-        caption: 'Spike Colyseus · 2+ Van gerak bareng (butuh npm run server)',
+        title: 'MABAR ONLINE',
         stagger: 1,
         onClick: () => {
-          callbacks.onStartCoopSpike?.();
+          callbacks.onOpenLobby?.();
         },
       });
-      this.coopBtn = coopBtn;
-      this.coopTitleEl = coopBtn.querySelector('.comic-btn-title');
       menuStack.appendChild(coopBtn);
     }
-
-    this.coopStatusEl = document.createElement('div');
-    this.coopStatusEl.className = 'comic-coop-status';
-    menuStack.appendChild(this.coopStatusEl);
 
     // 2. Vehicle Selection Box Panel (Van / Pikap / Truk)
     const vehPanel = document.createElement('div');
@@ -431,7 +439,7 @@ export class MenuOverlay {
     vehPanel.style.setProperty('--stagger', '1');
     const vehHead = document.createElement('div');
     vehHead.className = 'comic-panel-head';
-    vehHead.innerHTML = `<span class="comic-btn-icon">${ICONS.gear}</span><span class="comic-panel-title">KENDARAAN!</span>`;
+    vehHead.innerHTML = `<span class="comic-btn-icon">${ICONS.gear}</span><span class="comic-panel-title">KENDARAAN</span>`;
     const vehRow = document.createElement('div');
     vehRow.className = 'comic-chip-grid';
     for (const vId of VEHICLE_ORDER) {
@@ -463,7 +471,7 @@ export class MenuOverlay {
     wepPanel.style.setProperty('--stagger', '1');
     const wepHead = document.createElement('div');
     wepHead.className = 'comic-panel-head';
-    wepHead.innerHTML = `<span class="comic-btn-icon">${ICONS.bolt}</span><span class="comic-panel-title">SENJATA UTAMA!</span>`;
+    wepHead.innerHTML = `<span class="comic-btn-icon">${ICONS.bolt}</span><span class="comic-panel-title">SENJATA</span>`;
     const wepRow = document.createElement('div');
     wepRow.className = 'comic-chip-grid is-weapon-grid';
     for (const wId of PRIMARY_WEAPON_ORDER) {
@@ -472,7 +480,7 @@ export class MenuOverlay {
       btn.type = 'button';
       btn.className = 'comic-stamp-chip is-weapon';
       btn.textContent = wCfg.shortLabel.toUpperCase();
-      btn.title = `${wCfg.name}: ${wCfg.tagline}`;
+      btn.title = wCfg.name;
       btn.addEventListener('click', () => {
         this.selectedWeapon = wId;
         this.syncSelectors();
@@ -488,16 +496,53 @@ export class MenuOverlay {
     wepPanel.appendChild(wepRow);
     wepPanel.appendChild(this.weaponHintEl);
 
+    // 4. Graphics Preset Box Panel (synced with Pause & localStorage)
+    const homeGfxPanel = document.createElement('div');
+    homeGfxPanel.className = 'comic-box-panel is-gold tilt-d is-home-graphics comic-slam-item';
+    homeGfxPanel.style.setProperty('--stagger', '3');
+    const homeGfxHead = document.createElement('div');
+    homeGfxHead.className = 'comic-panel-head';
+    homeGfxHead.innerHTML = `<span class="comic-btn-icon">${ICONS.gear}</span><span class="comic-panel-title">GRAFIK</span>`;
+    const homeAutoBtn = document.createElement('button');
+    homeAutoBtn.type = 'button';
+    homeAutoBtn.className = 'comic-mini-toggle is-auto-fps';
+    homeAutoBtn.addEventListener('click', () => {
+      const enabled = callbacks.onToggleAutoQuality();
+      this.setAutoQuality(enabled);
+      callbacks.onUiClick?.();
+      homeAutoBtn.blur();
+    });
+    this.autoQualityBtns.push(homeAutoBtn);
+    homeGfxHead.appendChild(homeAutoBtn);
+
+    const homeGfxRow = document.createElement('div');
+    homeGfxRow.className = 'comic-chip-grid';
+    for (const preset of QUALITY_ORDER) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'comic-stamp-chip is-quality';
+      btn.textContent = QUALITY_META[preset].label;
+      btn.addEventListener('click', () => {
+        callbacks.onSelectQuality(preset);
+        this.setQualityPreset(preset);
+        btn.blur();
+      });
+      this.registerQualityButton(preset, btn);
+      homeGfxRow.appendChild(btn);
+    }
+    homeGfxPanel.appendChild(homeGfxHead);
+    homeGfxPanel.appendChild(homeGfxRow);
+
     menuStack.appendChild(wepPanel);
     menuStack.appendChild(diffPanel);
     menuStack.appendChild(durPanel);
-    menuStack.appendChild(keysPanel);
+    menuStack.appendChild(homeGfxPanel);
     leftSlab.appendChild(topHazard);
     leftSlab.appendChild(brand);
     leftSlab.appendChild(menuStack);
     leftSlab.appendChild(bottomHazard);
 
-    // Right Column: Live Sunburst + Parallax Framed Action-Movie Comic Poster
+    // Right Column: Live Sunburst + Framed Action Poster + 3D Preview
     const heroStage = document.createElement('div');
     heroStage.className = 'comic-hero-stage';
 
@@ -508,19 +553,6 @@ export class MenuOverlay {
     const posterFrame = document.createElement('div');
     posterFrame.className = 'comic-poster-frame';
 
-    const issueStamp = document.createElement('div');
-    issueStamp.className = 'comic-issue-stamp';
-    issueStamp.textContent = 'EDISI MALAM #01 · VAN SURVIVOR';
-    this.issueStampEl = issueStamp;
-
-    const sfxBadge = document.createElement('div');
-    sfxBadge.className = 'comic-sfx-burst';
-    sfxBadge.textContent = 'BRAKK!!';
-
-    const sfxGun = document.createElement('div');
-    sfxGun.className = 'comic-sfx-burst is-gun';
-    sfxGun.textContent = 'DOR! DOR!';
-
     const muzzleFlare = document.createElement('div');
     muzzleFlare.className = 'comic-muzzle-flare';
     muzzleFlare.setAttribute('aria-hidden', 'true');
@@ -528,24 +560,11 @@ export class MenuOverlay {
     const heroImg = document.createElement('img');
     heroImg.className = 'comic-poster-img';
     heroImg.src = '/images/menu_hero.jpg';
-    heroImg.alt = 'Survivor Van menabrak monster sambil menembak di hutan berkabut';
+    heroImg.alt = 'Survive The-mid';
     heroImg.draggable = false;
 
-    const narratorStrip = document.createElement('div');
-    narratorStrip.className = 'comic-narrator-strip';
-    const tickerTrack = document.createElement('div');
-    tickerTrack.className = 'comic-ticker-track';
-    const tickerCopy =
-      '★ 14 MONSTER NUSANTARA ★ 5 BOSS HINGGA BUTO IJO ★ 10 / 15 / 20 MENIT & TANPA BATAS ∞ ★ GAS POL SAMPAI FAJAR ';
-    tickerTrack.innerHTML = `<span>${tickerCopy}</span><span aria-hidden="true">${tickerCopy}</span>`;
-    narratorStrip.appendChild(tickerTrack);
-
-    posterFrame.appendChild(issueStamp);
-    posterFrame.appendChild(sfxBadge);
-    posterFrame.appendChild(sfxGun);
     posterFrame.appendChild(muzzleFlare);
     posterFrame.appendChild(heroImg);
-    posterFrame.appendChild(narratorStrip);
     this.heroAnimator = new HeroPosterAnimator(posterFrame);
 
     // Slow-rotating 3D Vehicle Garage Preview Card (drag to spin + expand toggle)
@@ -556,7 +575,7 @@ export class MenuOverlay {
     prevHead.className = 'comic-veh-preview-head';
     this.previewTitleEl = document.createElement('span');
     this.previewTitleEl.className = 'comic-veh-preview-title';
-    this.previewTitleEl.textContent = 'GARASI 3D · VAN';
+    this.previewTitleEl.textContent = 'VAN';
     const expandBtn = document.createElement('button');
     expandBtn.type = 'button';
     expandBtn.className = 'comic-veh-preview-expand-btn';
@@ -628,18 +647,30 @@ export class MenuOverlay {
     pauseMetaRow.className = 'comic-pause-meta-row';
     this.pauseStatusEl = document.createElement('div');
     this.pauseStatusEl.className = 'comic-status-tape';
-    this.pauseStatusEl.textContent = 'MODE NORMAL · SISA 10:00';
-    this.pauseAudioBtn = document.createElement('button');
-    this.pauseAudioBtn.type = 'button';
-    this.pauseAudioBtn.className = 'comic-mini-toggle';
-    this.pauseAudioBtn.addEventListener('click', () => {
+    this.pauseStatusEl.textContent = 'NORMAL · 10:00';
+    const pauseAudioBtn = document.createElement('button');
+    pauseAudioBtn.type = 'button';
+    pauseAudioBtn.className = 'comic-mini-toggle';
+    pauseAudioBtn.addEventListener('click', () => {
       const enabled = callbacks.onToggleAudio();
       this.setAudioEnabled(enabled);
       callbacks.onUiClick?.();
-      this.pauseAudioBtn.blur();
+      pauseAudioBtn.blur();
     });
+    this.audioBtns.push(pauseAudioBtn);
     pauseMetaRow.appendChild(this.pauseStatusEl);
-    pauseMetaRow.appendChild(this.pauseAudioBtn);
+    pauseMetaRow.appendChild(pauseAudioBtn);
+    if (isFullscreenSupported()) {
+      const pauseFsBtn = document.createElement('button');
+      pauseFsBtn.type = 'button';
+      pauseFsBtn.className = 'comic-mini-toggle is-fs-toggle';
+      pauseFsBtn.addEventListener('click', () => {
+        void toggleFullscreen();
+        pauseFsBtn.blur();
+      });
+      this.fsBtns.push(pauseFsBtn);
+      pauseMetaRow.appendChild(pauseFsBtn);
+    }
     pauseBrand.appendChild(pauseTitle);
     pauseBrand.appendChild(pauseMetaRow);
 
@@ -650,8 +681,7 @@ export class MenuOverlay {
       variant: 'is-gold',
       tilt: 'tilt-a',
       iconSvg: ICONS.play,
-      title: 'LANJUTKAN!',
-      caption: 'Ayo tancap gas lagi, malam masih panjang!',
+      title: 'LANJUTKAN',
       withArrows: true,
       stagger: 0,
       onClick: () => callbacks.onResume(),
@@ -664,16 +694,17 @@ export class MenuOverlay {
     const settingsHead = document.createElement('div');
     settingsHead.className = 'comic-panel-head';
     settingsHead.innerHTML = `<span class="comic-btn-icon">${ICONS.gear}</span><span class="comic-panel-title">PENGATURAN</span>`;
-    this.pauseAutoQualityBtn = document.createElement('button');
-    this.pauseAutoQualityBtn.type = 'button';
-    this.pauseAutoQualityBtn.className = 'comic-mini-toggle is-auto-fps';
-    this.pauseAutoQualityBtn.addEventListener('click', () => {
+    const pauseAutoQualityBtn = document.createElement('button');
+    pauseAutoQualityBtn.type = 'button';
+    pauseAutoQualityBtn.className = 'comic-mini-toggle is-auto-fps';
+    pauseAutoQualityBtn.addEventListener('click', () => {
       const enabled = callbacks.onToggleAutoQuality();
       this.setAutoQuality(enabled);
       callbacks.onUiClick?.();
-      this.pauseAutoQualityBtn.blur();
+      pauseAutoQualityBtn.blur();
     });
-    settingsHead.appendChild(this.pauseAutoQualityBtn);
+    this.autoQualityBtns.push(pauseAutoQualityBtn);
+    settingsHead.appendChild(pauseAutoQualityBtn);
 
     const gfxRow = document.createElement('div');
     gfxRow.className = 'comic-setting-row';
@@ -692,7 +723,7 @@ export class MenuOverlay {
         this.setQualityPreset(preset);
         btn.blur();
       });
-      this.pauseQualityBtns.set(preset, btn);
+      this.registerQualityButton(preset, btn);
       gfxPills.appendChild(btn);
     }
     gfxRow.appendChild(gfxLabel);
@@ -734,8 +765,7 @@ export class MenuOverlay {
       variant: 'is-gold',
       tilt: 'tilt-c',
       iconSvg: ICONS.restart,
-      title: 'ULANGI!',
-      caption: 'Mulai dari nol dengan tantangan yang sama...',
+      title: 'ULANGI',
       stagger: 2,
       onClick: () => callbacks.onRestart(),
     });
@@ -744,8 +774,7 @@ export class MenuOverlay {
       variant: 'is-crimson',
       tilt: 'tilt-d',
       iconSvg: ICONS.exit,
-      title: 'MENU UTAMA!',
-      caption: '...serius? Sudah mau kabur duluan?',
+      title: 'MENU UTAMA',
       stagger: 3,
       onClick: () => callbacks.onReturnToMenu(),
     });
@@ -829,8 +858,7 @@ export class MenuOverlay {
       variant: 'is-crimson',
       tilt: 'tilt-a',
       iconSvg: ICONS.restart,
-      title: 'MAIN LAGI!',
-      caption: 'Gas lagi dan pecahkan rekor terbaikmu! (Enter)',
+      title: 'MAIN LAGI',
       onClick: () => callbacks.onRestart(),
     });
     const resultMenuBtn = this.createComicButton({
@@ -838,7 +866,6 @@ export class MenuOverlay {
       tilt: 'tilt-b',
       iconSvg: ICONS.exit,
       title: 'MENU UTAMA',
-      caption: 'Ganti kesulitan atau durasi bertahan',
       onClick: () => callbacks.onReturnToMenu(),
     });
     resultActions.appendChild(playAgainBtn);
@@ -855,50 +882,58 @@ export class MenuOverlay {
     this.setAutoQuality(initialSettings.autoQuality);
     this.setJoystickScale(initialSettings.joystickScale);
     this.setAudioEnabled(initialSettings.audioEnabled);
+    this.syncFullscreenButtons(isFullscreenActive());
+    this.unsubscribeFs = onFullscreenChange((active) =>
+      this.syncFullscreenButtons(active),
+    );
     this.syncSelectors();
   }
 
+  private registerQualityButton(
+    preset: QualityPreset,
+    btn: HTMLButtonElement,
+  ): void {
+    let list = this.qualityBtnsByPreset.get(preset);
+    if (!list) {
+      list = [];
+      this.qualityBtnsByPreset.set(preset, list);
+    }
+    list.push(btn);
+  }
+
+  private syncFullscreenButtons(active: boolean): void {
+    for (let i = 0; i < this.fsBtns.length; i += 1) {
+      const btn = this.fsBtns[i];
+      btn.textContent = active ? 'KELUAR FS' : 'FULLSCREEN';
+      btn.classList.toggle('is-active', active);
+    }
+  }
+
   public setAudioEnabled(enabled: boolean): void {
-    this.pauseAudioBtn.textContent = enabled ? 'AUDIO: ON' : 'AUDIO: OFF';
-    this.pauseAudioBtn.classList.toggle('is-muted', !enabled);
-  }
-
-  public setCoopStatus(text: string | null, isError = false): void {
-    if (!text) {
-      this.coopStatusEl.textContent = '';
-      this.coopStatusEl.classList.remove('is-visible', 'is-error');
-      return;
-    }
-    this.coopStatusEl.textContent = text;
-    this.coopStatusEl.classList.add('is-visible');
-    this.coopStatusEl.classList.toggle('is-error', isError);
-  }
-
-  public setCoopBusy(busy: boolean): void {
-    if (this.coopBtn) {
-      this.coopBtn.disabled = busy;
-      this.coopBtn.classList.toggle('is-busy', busy);
-    }
-    if (this.coopTitleEl) {
-      this.coopTitleEl.textContent = busy
-        ? 'MENGHUBUNGKAN...'
-        : 'UJI MABAR (2 TAB)';
+    for (let i = 0; i < this.audioBtns.length; i += 1) {
+      const btn = this.audioBtns[i];
+      btn.textContent = enabled ? 'AUDIO: ON' : 'AUDIO: OFF';
+      btn.classList.toggle('is-muted', !enabled);
     }
   }
 
   public setQualityPreset(preset: QualityPreset): void {
-    for (const [id, btn] of this.pauseQualityBtns) {
-      btn.classList.toggle('is-active', id === preset);
+    for (const [id, btns] of this.qualityBtnsByPreset) {
+      for (let i = 0; i < btns.length; i += 1) {
+        const isAct = id === preset;
+        btns[i].classList.toggle('is-active', isAct);
+        btns[i].classList.toggle('is-selected', isAct);
+      }
     }
     this.pauseQualityHintEl.textContent = QUALITY_META[preset].description;
   }
 
   public setAutoQuality(enabled: boolean): void {
-    this.pauseAutoQualityBtn.textContent = enabled ? 'AUTO: ON' : 'AUTO: OFF';
-    this.pauseAutoQualityBtn.classList.toggle('is-muted', !enabled);
-    this.pauseAutoQualityBtn.title = enabled
-      ? 'Otomatis turunkan kualitas grafik jika FPS < 28'
-      : 'Kualitas grafik dikunci manual';
+    for (let i = 0; i < this.autoQualityBtns.length; i += 1) {
+      const btn = this.autoQualityBtns[i];
+      btn.textContent = enabled ? 'AUTO: ON' : 'AUTO: OFF';
+      btn.classList.toggle('is-muted', !enabled);
+    }
   }
 
   public setJoystickScale(scale: JoystickScale): void {
@@ -990,23 +1025,21 @@ export class MenuOverlay {
           const vName = VEHICLES[state.selectedVehicleType].name;
           this.resultCardEl.classList.toggle('is-victory', isNewBest);
           this.resultCardEl.classList.toggle('is-defeat', !isNewBest);
-          this.resultStampEl.textContent = isNewBest ? 'REKOR BARU!' : 'SURVIVAL SELESAI';
-          this.resultTitleEl.textContent = `BERTAHAN ${formatTimeMMSS(shownElapsed, 'floor')}!`;
-          this.resultSubtitleEl.textContent = `${vName} tumbang di Gelombang ${state.endlessWave}. ${
-            isNewBest
-              ? 'Rekor bertahan hidup terbaik berhasil dipecahkan!'
-              : `Rekor terbaik: ${formatTimeMMSS(prevBest, 'floor')}.`
+          this.resultStampEl.textContent = isNewBest ? 'REKOR BARU' : 'SELESAI';
+          this.resultTitleEl.textContent = formatTimeMMSS(shownElapsed, 'floor');
+          this.resultSubtitleEl.textContent = `${vName} · Gelombang ${state.endlessWave}${
+            isNewBest ? '' : ` · Rekor: ${formatTimeMMSS(prevBest, 'floor')}`
           }`;
           this.resultDiffEl.textContent = `${diff.label.toUpperCase()} ∞`;
           this.resultTimeEl.textContent = `${formatTimeMMSS(shownElapsed, 'floor')} (G${state.endlessWave})`;
         } else {
           this.resultCardEl.classList.toggle('is-victory', isWin);
           this.resultCardEl.classList.toggle('is-defeat', !isWin);
-          this.resultStampEl.textContent = isWin ? 'MENANG!' : 'KALAH!';
-          this.resultTitleEl.textContent = isWin ? 'FAJAR TIBA!' : 'VAN HANCUR!';
+          this.resultStampEl.textContent = isWin ? 'MENANG' : 'KALAH';
+          this.resultTitleEl.textContent = isWin ? 'SELESAI' : 'HANCUR';
           this.resultSubtitleEl.textContent = isWin
-            ? 'Kamu berhasil menembus malam Hutan Mistis hingga pagi menyingsing!'
-            : 'Gerombolan malam menelan kendaraanmu sebelum fajar sempat tiba...';
+            ? 'Bertahan sampai waktu habis.'
+            : 'Kendaraan hancur.';
           this.resultDiffEl.textContent = diff.label.toUpperCase();
           this.resultTimeEl.textContent = `${formatTimeMMSS(shownElapsed, 'floor')} / ${formatTimeMMSS(state.targetDurationSec, 'floor')}`;
         }
@@ -1029,6 +1062,7 @@ export class MenuOverlay {
   }
 
   public dispose(): void {
+    this.unsubscribeFs();
     this.heroAnimator.dispose();
     this.vehiclePreview.dispose();
     this.menuEl.removeEventListener('pointermove', this.onMenuPointerMoveBound);
@@ -1043,7 +1077,7 @@ export class MenuOverlay {
     tilt: 'tilt-a' | 'tilt-b' | 'tilt-c' | 'tilt-d';
     iconSvg: string;
     title: string;
-    caption: string;
+    caption?: string;
     withArrows?: boolean;
     stagger?: number;
     onClick: () => void;
@@ -1054,17 +1088,20 @@ export class MenuOverlay {
     if (opts.stagger !== undefined) {
       btn.style.setProperty('--stagger', String(opts.stagger));
     }
+    const captionHtml = opts.caption ? `<span class="comic-btn-caption"></span>` : '';
     btn.innerHTML =
       `<span class="comic-btn-icon">${opts.iconSvg}</span>` +
       `<span class="comic-btn-body">` +
       `<span class="comic-btn-title"></span>` +
-      `<span class="comic-btn-caption"></span>` +
+      captionHtml +
       `</span>` +
       (opts.withArrows
         ? `<span class="comic-go-arrows" aria-hidden="true">▶▶</span>`
         : '');
     btn.querySelector('.comic-btn-title')!.textContent = opts.title;
-    btn.querySelector('.comic-btn-caption')!.textContent = opts.caption;
+    if (opts.caption) {
+      btn.querySelector('.comic-btn-caption')!.textContent = opts.caption;
+    }
     btn.addEventListener('click', () => {
       opts.onClick();
       btn.blur();
@@ -1086,47 +1123,30 @@ export class MenuOverlay {
       btn.classList.toggle('is-selected', wId === this.selectedWeapon);
     }
     const wCfg = PRIMARY_WEAPONS[this.selectedWeapon];
-    this.weaponHintEl.textContent = `${wCfg.name} — ${wCfg.tagline}`;
+    this.weaponHintEl.textContent = `${wCfg.name} · DMG ${wCfg.damage} · Mag ${wCfg.magazineSize}`;
     this.vehiclePreview.setWeapon(this.selectedWeapon);
     const vCfg = VEHICLES[this.selectedVehicle];
-    this.vehicleHintEl.textContent = `HP ${vCfg.maxHp} · Speed ${vCfg.maxSpeed.toFixed(1)} · ${vCfg.perkLabel}`;
-    this.previewTitleEl.textContent = `GARASI 3D · ${vCfg.name.toUpperCase()}`;
-    this.previewPerkEl.textContent = `${vCfg.tagline} · ${vCfg.perkLabel} (geser putar)`;
+    this.vehicleHintEl.textContent = `HP ${vCfg.maxHp} · Laju ${Math.round(vCfg.maxSpeed)} · ${vCfg.maxAutoWeapons} Slot`;
+    this.previewTitleEl.textContent = vCfg.name.toUpperCase();
+    this.previewPerkEl.textContent = vCfg.perkLabel;
     this.vehiclePreview.setVehicle(this.selectedVehicle);
 
     if (this.selectedDuration <= 0) {
       this.endlessRecord = loadEndlessRecord();
-      const recText = this.endlessRecord
-        ? ` · Rekor: ${formatTimeMMSS(this.endlessRecord.bestSec, 'floor')} (G${this.endlessRecord.bestWave})`
-        : '';
-      this.durationHintEl.textContent = `Bertahan sampai mobil hancur! 5 boss bergantian tiap 2 mnt${recText}.`;
+      this.durationHintEl.textContent = this.endlessRecord
+        ? `Rekor: ${formatTimeMMSS(this.endlessRecord.bestSec, 'floor')} (G${this.endlessRecord.bestWave})`
+        : 'Tanpa batas waktu';
     } else if (this.selectedDuration === 10) {
-      this.durationHintEl.textContent =
-        'Mode 10 Menit · XP 1.6× · Gelombang cepat & 5 boss hingga Buto Ijo!';
+      this.durationHintEl.textContent = 'XP 1.6×';
     } else if (this.selectedDuration === 15) {
-      this.durationHintEl.textContent =
-        'Mode 15 Menit · XP 1.25× · Tempo seimbang, 14 monster & 5 boss.';
+      this.durationHintEl.textContent = 'XP 1.25×';
     } else {
-      this.durationHintEl.textContent =
-        'Mode 20 Menit · XP 1.0× · Jadwal penuh Nusantara hingga Buto Ijo!';
+      this.durationHintEl.textContent = 'XP 1.0×';
     }
 
-    this.issueStampEl.textContent =
-      this.selectedVehicle === 'truk'
-        ? 'EDISI MALAM #01 · TRUK BAJA'
-        : this.selectedVehicle === 'pikap'
-          ? 'EDISI MALAM #01 · PIKAP TURBO'
-          : 'EDISI MALAM #01 · VAN SURVIVOR';
     this.homeLayoutEl.dataset.difficulty = this.selectedDifficulty;
-    this.dangerBadgeEl.className = `comic-danger-badge is-${this.selectedDifficulty}`;
-    this.dangerBadgeEl.textContent =
-      this.selectedDifficulty === 'mudah'
-        ? 'BAHAYA: AMAN SENTOSA ★'
-        : this.selectedDifficulty === 'normal'
-          ? 'BAHAYA: SIAGA MALAM ★★'
-          : 'BAHAYA: NERAKA HUTAN!! ★★★';
     const cfg = DIFFICULTIES[this.selectedDifficulty];
-    this.difficultyHintEl.textContent = `${cfg.tagline} (HP ${Math.round(cfg.enemyHpMul * 100)}% · DMG ${Math.round(cfg.enemyDamageMul * 100)}% · Boss ${Math.round(cfg.bossHpMul * 100)}% · XP ${Math.round(cfg.xpMul * 100)}%)`;
+    this.difficultyHintEl.textContent = `HP ${Math.round(cfg.enemyHpMul * 100)}% · DMG ${Math.round(cfg.enemyDamageMul * 100)}% · XP ${Math.round(cfg.xpMul * 100)}%`;
   }
 
   private createStatBox(parent: HTMLElement, label: string): HTMLSpanElement {

@@ -1,4 +1,5 @@
 import type { VehicleTypeId } from '../data/vehicles';
+import type { PrimaryWeaponId } from '../data/weapons';
 
 export const SPIKE_ROOM_NAME = 'convoy_spike';
 export const SPIKE_DEFAULT_PORT = 2567;
@@ -17,7 +18,9 @@ export interface SpikeInputPayload {
 
 export interface SpikeVehicleSnapshot {
   id: string;
+  name?: string;
   typeId: VehicleTypeId;
+  weaponId?: PrimaryWeaponId;
   slot: number;
   x: number;
   z: number;
