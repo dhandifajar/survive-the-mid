@@ -7,18 +7,25 @@ import {
   DEFAULT_DIFFICULTY,
   DEFAULT_DURATION_MINUTES,
   DIFFICULTIES,
+  getDurationXpMul,
   type DifficultyId,
   type GamePhase,
 } from '../data/gameConfig';
 import { HEALTH_PICKUP_CONFIG, MAP_CONFIG } from '../data/map';
 import {
+  BOSS_PROGRESSION_ORDER,
+  BOSS_SCHEDULE_FRACTIONS,
+  ELITE_CONFIG,
+  ELITE_TRAIT_ORDER,
   ENEMY_POOL_SIZE,
   ENEMY_PROJECTILE_POOL_SIZE,
   MONSTERS,
+  REGULAR_MONSTER_IDS,
   SPAWN_CONFIG,
   TELEGRAPH_POOL_SIZE,
   VFX_EVENT_POOL_SIZE,
   WAVE1_CONFIG,
+  type EliteTraitId,
   type MonsterTypeId,
 } from '../data/monsters';
 import {
@@ -71,7 +78,12 @@ import {
   syncActiveChunks,
   type MapPropInstance,
 } from './chunkMap';
-import { clearAllEnemies, createEnemyPool, spawnEnemy } from './enemyPool';
+import {
+  applyDamageToEnemy,
+  clearAllEnemies,
+  createEnemyPool,
+  spawnEnemy,
+} from './enemyPool';
 import { SpatialGrid } from './spatialGrid';
 import { sampleTerrain, type TerrainSample } from './terrain';
 import type {
@@ -113,6 +125,8 @@ function createTelegraphPool(capacity: number): GroundTelegraph[] {
       elapsed: 0,
       duration: 1,
       burstTimer: 0,
+      isMeteor: false,
+      damage: 0,
     };
   }
   return pool;
@@ -151,6 +165,8 @@ function allocateTelegraph(
   z: number,
   radius: number,
   duration: number,
+  isMeteor = false,
+  damage = 0,
 ): number {
   const pool = state.telegraphs;
   for (let i = 0; i < pool.length; i += 1) {
@@ -164,6 +180,8 @@ function allocateTelegraph(
       t.duration = duration;
       t.progress = 0;
       t.burstTimer = 0;
+      t.isMeteor = isMeteor;
+      t.damage = damage;
       return i;
     }
   }
@@ -275,21 +293,41 @@ function spawnEnemyProjectile(
   return false;
 }
 
-function pickWave1MonsterType(state: SimulationState): MonsterTypeId {
-  const elapsed = state.elapsedTime;
-  const r = nextRandom(state);
-  const phases = WAVE1_CONFIG.phases;
-  let phase = phases[phases.length - 1];
-  for (let i = 0; i < phases.length; i += 1) {
-    if (elapsed < phases[i].until) {
-      phase = phases[i];
-      break;
+function pickScheduledMonsterType(state: SimulationState): MonsterTypeId {
+  const refMin = state.isEndless
+    ? (state.elapsedTime / 60) * 1.6
+    : (state.elapsedTime / Math.max(60, state.targetDurationSec)) * 20;
+
+  let totalWeight = 0;
+  for (let i = 0; i < REGULAR_MONSTER_IDS.length; i += 1) {
+    const id = REGULAR_MONSTER_IDS[i];
+    const cfg = MONSTERS[id];
+    if (cfg.unlockMinute <= refMin) {
+      // Gently boost newly unlocked monsters so later waves feel distinct
+      const recency = refMin - cfg.unlockMinute <= 4 ? 1.35 : 1.0;
+      totalWeight += cfg.spawnWeight * recency;
     }
   }
-  if (r < phase.tuyul) return 'tuyul';
-  if (r < phase.tuyul + phase.pocong) return 'pocong';
-  if (r < phase.tuyul + phase.pocong + phase.kuntilanak) return 'kuntilanak';
-  return 'genderuwo';
+  if (totalWeight <= 0) return 'tuyul';
+
+  let roll = nextRandom(state) * totalWeight;
+  for (let i = 0; i < REGULAR_MONSTER_IDS.length; i += 1) {
+    const id = REGULAR_MONSTER_IDS[i];
+    const cfg = MONSTERS[id];
+    if (cfg.unlockMinute <= refMin) {
+      const recency = refMin - cfg.unlockMinute <= 4 ? 1.35 : 1.0;
+      roll -= cfg.spawnWeight * recency;
+      if (roll <= 0) {
+        return id;
+      }
+    }
+  }
+  return 'tuyul';
+}
+
+function pickRandomEliteTrait(state: SimulationState): Exclude<EliteTraitId, 'none'> {
+  const idx = Math.floor(nextRandom(state) * ELITE_TRAIT_ORDER.length);
+  return ELITE_TRAIT_ORDER[clamp(idx, 0, ELITE_TRAIT_ORDER.length - 1)];
 }
 
 function findNearestLivingVehicle(
@@ -802,7 +840,28 @@ function killEnemy(state: SimulationState, enemy: EnemyState): void {
     return;
   }
   const cfg = MONSTERS[enemy.typeId];
+
+  // Jerangkong revives once at 60% HP!
+  if (cfg.behavior === 'revive_once' && !enemy.revivedOnce) {
+    enemy.revivedOnce = true;
+    enemy.hp = Math.max(1, Math.round(enemy.maxHp * 0.6));
+    enemy.hitFlashTimer = 0.22;
+    spawnShockwave(state, 'horn', enemy.position.x, enemy.position.z, 2.8, 0.34, 0xfde68a);
+    emitVfx(state, 'hit', enemy.position.x, 0.9, enemy.position.z, 1.1);
+    return;
+  }
+
+  const wasElite = enemy.eliteTrait !== 'none';
+  const eliteTrait = enemy.eliteTrait;
+  const stolenXp = enemy.stolenXp;
+  const wasClone = enemy.isShadowClone;
+
   enemy.active = false;
+  enemy.eliteTrait = 'none';
+  enemy.eliteShield = 0;
+  enemy.stolenXp = 0;
+  enemy.isShadowClone = false;
+
   if (enemy.telegraphIndex !== -1) {
     const tel = state.telegraphs[enemy.telegraphIndex];
     if (tel) {
@@ -813,12 +872,17 @@ function killEnemy(state: SimulationState, enemy: EnemyState): void {
   state.killCount += 1;
 
   const diff = DIFFICULTIES[state.difficulty];
-  if (cfg.isBoss) {
+  const xpMulTotal =
+    diff.xpMul * getDurationXpMul(state.targetDurationSec, state.isEndless);
+
+  if (cfg.isBoss && !wasClone) {
     state.activeBossIndex = -1;
+    state.postBossCalmTimer = 8.0;
     state.hitstopTimer = Math.max(state.hitstopTimer, 0.05);
-    state.screenShake = Math.max(state.screenShake, 0.52);
-    emitVfx(state, 'slam', enemy.position.x, 0.8, enemy.position.z, 2.4);
-    const orbXp = Math.max(1, Math.round(WAVE1_CONFIG.bossDropOrbValue * diff.xpMul));
+    state.screenShake = Math.max(state.screenShake, 0.56);
+    emitVfx(state, 'slam', enemy.position.x, 0.8, enemy.position.z, 2.5);
+    spawnShockwave(state, 'revive', enemy.position.x, enemy.position.z, 9.5, 0.6, 0xfbbf24);
+    const orbXp = Math.max(1, Math.round(WAVE1_CONFIG.bossDropOrbValue * xpMulTotal));
     for (let i = 0; i < WAVE1_CONFIG.bossDropOrbCount; i += 1) {
       const a = (i * Math.PI * 2) / WAVE1_CONFIG.bossDropOrbCount;
       spawnOrMergeXpOrb(
@@ -828,6 +892,18 @@ function killEnemy(state: SimulationState, enemy: EnemyState): void {
         orbXp,
       );
     }
+    // Boss Chest bonus: +15 HP heal & +1 free upgrade pick!
+    for (let vIdx = 0; vIdx < state.vehicles.length; vIdx += 1) {
+      const veh = state.vehicles[vIdx];
+      if (!veh.destroyed) {
+        veh.hp = Math.min(veh.maxHp, veh.hp + 15);
+        veh.healFlashTimer = 0.5;
+      }
+    }
+    state.pendingLevelUps += 1;
+    if (!state.isPausedForLevelUp && state.phase === 'playing') {
+      openNextLevelUp(state);
+    }
   } else {
     emitVfx(
       state,
@@ -835,14 +911,46 @@ function killEnemy(state: SimulationState, enemy: EnemyState): void {
       enemy.position.x,
       0.65,
       enemy.position.z,
-      cfg.mass >= 4 ? 1.6 : 1.0,
+      wasElite ? 1.85 : cfg.mass >= 4 ? 1.6 : 1.0,
     );
-    const orbXp = Math.max(1, Math.round(cfg.xpValue * diff.xpMul));
+    const baseXp = wasElite ? ELITE_CONFIG.xpValue : cfg.xpValue;
+    const orbXp = Math.max(1, Math.round(baseXp * xpMulTotal)) + stolenXp;
     spawnOrMergeXpOrb(state, enemy.position.x, enemy.position.z, orbXp);
+
+    if (wasElite) {
+      if (eliteTrait === 'volatile') {
+        const volR = ELITE_CONFIG.volatileRadius;
+        const volDmg = Math.round(ELITE_CONFIG.volatileDamage * diff.enemyDamageMul);
+        spawnShockwave(state, 'explosion', enemy.position.x, enemy.position.z, volR, 0.4, 0xf97316);
+        emitVfx(state, 'explosion', enemy.position.x, 0.7, enemy.position.z, 1.5);
+        state.screenShake = Math.max(state.screenShake, 0.28);
+        for (let vIdx = 0; vIdx < state.vehicles.length; vIdx += 1) {
+          const v = state.vehicles[vIdx];
+          if (v.destroyed) continue;
+          const dx = v.position.x - enemy.position.x;
+          const dz = v.position.z - enemy.position.z;
+          const rSum = volR + v.collisionRadius;
+          if (dx * dx + dz * dz <= rSum * rSum) {
+            applyVehicleDamage(state, v, volDmg, false);
+          }
+        }
+      } else if (eliteTrait === 'splitter') {
+        spawnShockwave(state, 'horn', enemy.position.x, enemy.position.z, 3.2, 0.32, 0xc084fc);
+        spawnEnemy(state, enemy.typeId, enemy.position.x - 1.2, enemy.position.z, 0.4, 'none', {
+          scaleHpMul: 0.5,
+        });
+        spawnEnemy(state, enemy.typeId, enemy.position.x + 1.2, enemy.position.z, 2.2, 'none', {
+          scaleHpMul: 0.5,
+        });
+      }
+    }
   }
 }
 
-export function spawnMiniBossNow(state: SimulationState): boolean {
+export function spawnMiniBossNow(
+  state: SimulationState,
+  forcedBossId?: MonsterTypeId,
+): boolean {
   if (state.activeBossIndex !== -1 && state.enemies[state.activeBossIndex]?.active) {
     return false;
   }
@@ -875,15 +983,19 @@ export function spawnMiniBossNow(state: SimulationState): boolean {
       state.activeEnemyCount = Math.max(0, state.activeEnemyCount - 1);
     }
   }
+  const bossId =
+    forcedBossId ??
+    BOSS_PROGRESSION_ORDER[state.bossesSpawnedCount % BOSS_PROGRESSION_ORDER.length];
   const angle = anchor.heading;
   const dist = 16;
   const sx = anchor.position.x - Math.sin(angle) * dist;
   const sz = anchor.position.z - Math.cos(angle) * dist;
-  const ok = spawnEnemy(state, 'raja_genderuwo', sx, sz, 0);
+  const ok = spawnEnemy(state, bossId, sx, sz, 0);
   if (ok) {
     state.bossSpawnedOnce = true;
-    emitVfx(state, 'slam', sx, 0.5, sz, 1.8);
-    state.screenShake = Math.max(state.screenShake, 0.25);
+    state.bossesSpawnedCount += 1;
+    emitVfx(state, 'slam', sx, 0.5, sz, 2.0);
+    state.screenShake = Math.max(state.screenShake, 0.28);
   }
   return ok;
 }
@@ -1016,6 +1128,9 @@ export function createSimulationState(): SimulationState {
     hitstopTimer: 0,
     screenShake: 0,
     bossSpawnedOnce: false,
+    bossesSpawnedCount: 0,
+    eliteSpawnTimer: ELITE_CONFIG.spawnStartSec,
+    postBossCalmTimer: 0,
     activeBossIndex: -1,
     level: 1,
     xp: 0,
@@ -1157,6 +1272,9 @@ export function resetPrototypeRun(state: SimulationState): void {
   state.hitstopTimer = 0;
   state.screenShake = 0;
   state.bossSpawnedOnce = false;
+  state.bossesSpawnedCount = 0;
+  state.eliteSpawnTimer = ELITE_CONFIG.spawnStartSec;
+  state.postBossCalmTimer = 0;
   state.activeBossIndex = -1;
   state.endlessWave = 1;
   state.nextBossTime = WAVE1_CONFIG.bossSpawnTime;
@@ -1270,14 +1388,18 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
     return;
   }
 
-  // Endless escalation: tougher waves every 60s & recurring mini-bosses every 120s
+  if (state.postBossCalmTimer > 0) {
+    state.postBossCalmTimer = Math.max(0, state.postBossCalmTimer - dt);
+  }
+
+  const diff = DIFFICULTIES[state.difficulty];
+
+  // Endless escalation: tougher waves every 60s & cycling 5 bosses every 120s
   if (state.isEndless) {
     const wave = Math.floor(state.elapsedTime / 60) + 1;
     if (wave > state.endlessWave) {
       state.endlessWave = wave;
-      const baseTarget = Math.round(
-        SPAWN_CONFIG.defaultTargetCount * DIFFICULTIES[state.difficulty].targetCountMul,
-      );
+      const baseTarget = Math.round(SPAWN_CONFIG.defaultTargetCount * diff.targetCountMul);
       const nextTarget = Math.min(ENEMY_POOL_SIZE, baseTarget + (wave - 1) * 14);
       if (nextTarget > state.targetEnemyCount) {
         state.targetEnemyCount = nextTarget;
@@ -1287,12 +1409,43 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
       spawnMiniBossNow(state);
       state.nextBossTime = state.elapsedTime + 120;
     }
-  } else if (
-    !state.bossSpawnedOnce &&
-    state.elapsedTime >= WAVE1_CONFIG.bossSpawnTime
-  ) {
-    // Automatic mini-boss spawn at 90s (only once per timed run unless triggered manually)
-    spawnMiniBossNow(state);
+  } else {
+    // Timed 10/15/20m progressive density ramp (skip if user activated 200/400 stress preset)
+    if (state.targetEnemyCount < 190) {
+      const refMin = (state.elapsedTime / Math.max(60, state.targetDurationSec)) * 20;
+      const rampedTarget = clamp(
+        Math.round((SPAWN_CONFIG.defaultTargetCount + Math.floor(refMin * 5.2)) * diff.targetCountMul),
+        SPAWN_CONFIG.defaultTargetCount,
+        180,
+      );
+      if (rampedTarget > state.targetEnemyCount) {
+        state.targetEnemyCount = rampedTarget;
+      }
+    }
+    // 5-Boss progression ending in Buto Ijo at 86% of run duration!
+    if (
+      state.bossesSpawnedCount < BOSS_SCHEDULE_FRACTIONS.length &&
+      state.activeBossIndex === -1 &&
+      state.elapsedTime >=
+        state.targetDurationSec * BOSS_SCHEDULE_FRACTIONS[state.bossesSpawnedCount]
+    ) {
+      spawnMiniBossNow(state);
+    }
+  }
+
+  // Periodic Elite monster spawner with random trait
+  state.eliteSpawnTimer -= dt;
+  if (state.eliteSpawnTimer <= 0 && state.activeEnemyCount < ENEMY_POOL_SIZE - 4) {
+    state.eliteSpawnTimer = ELITE_CONFIG.spawnIntervalSec;
+    const angle = nextRandom(state) * Math.PI * 2;
+    const dist = SPAWN_CONFIG.spawnMinDistance + nextRandom(state) * 6;
+    const ex = anchor.position.x + Math.cos(angle) * dist;
+    const ez = anchor.position.z + Math.sin(angle) * dist;
+    const eType = pickScheduledMonsterType(state);
+    const trait = pickRandomEliteTrait(state);
+    if (spawnEnemy(state, eType, ex, ez, nextRandom(state) * Math.PI * 2, trait)) {
+      spawnShockwave(state, 'horn', ex, ez, 4.2, 0.45, ELITE_CONFIG.traitColors[trait]);
+    }
   }
 
   const minR = SPAWN_CONFIG.spawnMinDistance;
@@ -1329,7 +1482,7 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
     return;
   }
 
-  if (state.targetEnemyCount >= 50) {
+  if (state.targetEnemyCount >= 190) {
     const needed = state.targetEnemyCount - state.activeEnemyCount;
     const toSpawn =
       needed < SPAWN_CONFIG.stressBatchPerTick
@@ -1341,22 +1494,22 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
       const sx = anchor.position.x + Math.cos(angle) * dist;
       const sz = anchor.position.z + Math.sin(angle) * dist;
       const phase = nextRandom(state) * Math.PI * 2;
-      const typeId = pickWave1MonsterType(state);
+      const typeId = pickScheduledMonsterType(state);
       if (!spawnEnemy(state, typeId, sx, sz, phase)) {
         break;
       }
     }
   } else {
-    const diff = DIFFICULTIES[state.difficulty];
+    const calmMul = state.postBossCalmTimer > 0 ? 0.55 : 1.0;
     state.spawnTimer -= dt;
     if (state.spawnTimer <= 0) {
-      state.spawnTimer = SPAWN_CONFIG.normalSpawnInterval / diff.spawnRateMul;
+      state.spawnTimer = SPAWN_CONFIG.normalSpawnInterval / (diff.spawnRateMul * calmMul);
       const angle = nextRandom(state) * Math.PI * 2;
       const dist = minR + nextRandom(state) * (maxR - minR);
       const sx = anchor.position.x + Math.cos(angle) * dist;
       const sz = anchor.position.z + Math.sin(angle) * dist;
       const phase = nextRandom(state) * Math.PI * 2;
-      spawnEnemy(state, pickWave1MonsterType(state), sx, sz, phase);
+      spawnEnemy(state, pickScheduledMonsterType(state), sx, sz, phase);
     }
   }
 }
@@ -1425,10 +1578,32 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
   const vehicles = state.vehicles;
   const grid = state.spatialGrid;
 
-  // Fade burst ring timers on telegraphs
+  // Fade burst ring timers & detonate Banaspati Agung meteor telegraphs
   for (let t = 0; t < state.telegraphs.length; t += 1) {
     const tel = state.telegraphs[t];
-    if (tel.burstTimer > 0) {
+    if (tel.active && tel.isMeteor) {
+      tel.elapsed += dt;
+      tel.progress = clamp(tel.elapsed / Math.max(0.01, tel.duration), 0, 1);
+      if (tel.elapsed >= tel.duration) {
+        tel.active = false;
+        tel.isMeteor = false;
+        tel.progress = 1;
+        tel.burstTimer = 0.35;
+        spawnShockwave(state, 'explosion', tel.x, tel.z, tel.radius, 0.42, 0xf97316);
+        emitVfx(state, 'explosion', tel.x, 0.55, tel.z, 1.45);
+        state.screenShake = Math.max(state.screenShake, 0.26);
+        for (let vIdx = 0; vIdx < vehicles.length; vIdx += 1) {
+          const v = vehicles[vIdx];
+          if (v.destroyed) continue;
+          const dx = v.position.x - tel.x;
+          const dz = v.position.z - tel.z;
+          const rSum = tel.radius + v.collisionRadius;
+          if (dx * dx + dz * dz <= rSum * rSum) {
+            applyVehicleDamage(state, v, tel.damage, true);
+          }
+        }
+      }
+    } else if (tel.burstTimer > 0) {
       tel.burstTimer = Math.max(0, tel.burstTimer - dt);
     }
   }
@@ -1464,6 +1639,9 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
     );
 
     let speedMul = 1;
+    let overrideMoveX: number | null = null;
+    let overrideMoveZ: number | null = null;
+    let ignoresProps = false;
     enemy.hopProgress = 0;
 
     if (eCfg.behavior === 'hop') {
@@ -1475,6 +1653,163 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
       } else {
         enemy.hopProgress = 0;
         speedMul = 0.12;
+      }
+    } else if (eCfg.behavior === 'crawl') {
+      const pulse = Math.sin(state.elapsedTime * 5.2 + enemy.animPhase);
+      speedMul = pulse > 0 ? 1.55 : 0.65;
+    } else if (eCfg.behavior === 'fly') {
+      ignoresProps = true;
+    } else if (eCfg.behavior === 'charge') {
+      enemy.specialTimer = Math.max(0, enemy.specialTimer - dt);
+      if (enemy.chargeWindup > 0) {
+        enemy.chargeWindup -= dt;
+        speedMul = 0;
+        if (enemy.chargeWindup <= 0) {
+          enemy.chargeWindup = 0;
+          enemy.chargeActiveTimer = 0.95;
+        }
+      } else if (enemy.chargeActiveTimer > 0) {
+        enemy.chargeActiveTimer = Math.max(0, enemy.chargeActiveTimer - dt);
+        overrideMoveX = enemy.chargeDirX;
+        overrideMoveZ = enemy.chargeDirZ;
+        speedMul = 2.65;
+        if (enemy.chargeActiveTimer <= 0) {
+          enemy.specialTimer = 4.2;
+        }
+      } else if (target && enemy.specialTimer <= 0) {
+        const dx = target.position.x - enemy.position.x;
+        const dz = target.position.z - enemy.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 14 && dist > 1.5) {
+          enemy.chargeDirX = dx / dist;
+          enemy.chargeDirZ = dz / dist;
+          enemy.chargeWindup = 0.65;
+          enemy.heading = Math.atan2(-enemy.chargeDirX, -enemy.chargeDirZ);
+          speedMul = 0;
+        }
+      }
+    } else if (eCfg.behavior === 'exploder') {
+      if (target) {
+        const dx = target.position.x - enemy.position.x;
+        const dz = target.position.z - enemy.position.z;
+        const detR = target.collisionRadius + enemy.radius + 1.15;
+        if (dx * dx + dz * dz <= detR * detR) {
+          const blastR = 3.4;
+          const blastDmg = Math.round(22 * diff.enemyDamageMul);
+          spawnShockwave(state, 'explosion', enemy.position.x, enemy.position.z, blastR, 0.36, 0xf97316);
+          emitVfx(state, 'explosion', enemy.position.x, 0.65, enemy.position.z, 1.35);
+          state.screenShake = Math.max(state.screenShake, 0.24);
+          for (let vIdx = 0; vIdx < vehicles.length; vIdx += 1) {
+            const v = vehicles[vIdx];
+            if (v.destroyed) continue;
+            const vdx = v.position.x - enemy.position.x;
+            const vdz = v.position.z - enemy.position.z;
+            const rSum = blastR + v.collisionRadius;
+            if (vdx * vdx + vdz * vdz <= rSum * rSum) {
+              applyVehicleDamage(state, v, blastDmg, false);
+            }
+          }
+          enemy.active = false;
+          continue;
+        }
+      }
+    } else if (eCfg.behavior === 'orb_thief') {
+      ignoresProps = true;
+      if (enemy.stolenXp === 0) {
+        let bestOrbIdx = -1;
+        let bestOrbDistSq = 14 * 14;
+        const orbs = state.xpOrbs;
+        for (let oi = 0; oi < orbs.length; oi += 1) {
+          const o = orbs[oi];
+          if (!o.active) continue;
+          const dx = o.position.x - enemy.position.x;
+          const dz = o.position.z - enemy.position.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestOrbDistSq) {
+            bestOrbDistSq = dSq;
+            bestOrbIdx = oi;
+          }
+        }
+        if (bestOrbIdx !== -1) {
+          const orb = orbs[bestOrbIdx];
+          const dx = orb.position.x - enemy.position.x;
+          const dz = orb.position.z - enemy.position.z;
+          const d = Math.hypot(dx, dz) || 0.01;
+          overrideMoveX = dx / d;
+          overrideMoveZ = dz / d;
+          speedMul = 1.25;
+          if (d <= enemy.radius + 0.9) {
+            enemy.stolenXp += orb.value;
+            orb.active = false;
+            emitVfx(state, 'xp', orb.position.x, 0.7, orb.position.z, 0.8);
+          }
+        }
+      } else if (target) {
+        const dx = enemy.position.x - target.position.x;
+        const dz = enemy.position.z - target.position.z;
+        const d = Math.hypot(dx, dz) || 0.01;
+        overrideMoveX = dx / d;
+        overrideMoveZ = dz / d;
+        speedMul = 1.28;
+      }
+    } else if (eCfg.behavior === 'teleport_ambush') {
+      enemy.specialTimer = Math.max(0, enemy.specialTimer - dt);
+      if (target && enemy.specialTimer <= 0) {
+        const dx = target.position.x - enemy.position.x;
+        const dz = target.position.z - enemy.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 6 && dist < 24) {
+          enemy.specialTimer = 6.5;
+          spawnShockwave(state, 'horn', enemy.position.x, enemy.position.z, 2.2, 0.3, 0xc084fc);
+          const fwdX = -Math.sin(target.heading);
+          const fwdZ = -Math.cos(target.heading);
+          enemy.position.x = target.position.x - fwdX * 7.5;
+          enemy.position.z = target.position.z - fwdZ * 7.5;
+          spawnShockwave(state, 'horn', enemy.position.x, enemy.position.z, 2.4, 0.34, 0xc084fc);
+        }
+      }
+    } else if (eCfg.behavior === 'mud_ambush') {
+      sampleTerrain(enemy.position.x, enemy.position.z, state.chunkMap.seed, terrainTmp);
+      if (terrainTmp.mudFactor > 0.2 || terrainTmp.riverFactor > 0.2) {
+        speedMul = 1.48;
+      }
+    } else if (eCfg.behavior === 'summoner') {
+      enemy.specialTimer = Math.max(0, enemy.specialTimer - dt);
+      if (target) {
+        const dist = Math.hypot(target.position.x - enemy.position.x, target.position.z - enemy.position.z);
+        if (dist < (eCfg.preferredRange ?? 12) * 0.78) speedMul = 0.2;
+      }
+      if (enemy.specialTimer <= 0 && state.activeEnemyCount < ENEMY_POOL_SIZE - 6) {
+        enemy.specialTimer = 7.5;
+        spawnShockwave(state, 'horn', enemy.position.x, enemy.position.z, 3.6, 0.38, 0xfbbf24);
+        for (let s = 0; s < 3; s += 1) {
+          const a = (s / 3) * Math.PI * 2 + enemy.animPhase;
+          spawnEnemy(state, 'tuyul', enemy.position.x + Math.cos(a) * 1.6, enemy.position.z + Math.sin(a) * 1.6, a);
+        }
+      }
+    } else if (eCfg.behavior === 'healer') {
+      enemy.specialTimer = Math.max(0, enemy.specialTimer - dt);
+      if (target) {
+        const dist = Math.hypot(target.position.x - enemy.position.x, target.position.z - enemy.position.z);
+        if (dist < (eCfg.preferredRange ?? 10.5) * 0.8) speedMul = 0.2;
+      }
+      if (enemy.specialTimer <= 0) {
+        enemy.specialTimer = 3.6;
+        let healedAny = false;
+        let healedCount = 0;
+        const qCount = grid.query(enemy.position.x, enemy.position.z, 6.5);
+        for (let q = 0; q < qCount && healedCount < 10; q += 1) {
+          const ally = enemies[grid.queryResult[q]];
+          if (!ally.active || ally.uid === enemy.uid || MONSTERS[ally.typeId].isBoss) continue;
+          if (ally.hp < ally.maxHp) {
+            ally.hp = Math.min(ally.maxHp, ally.hp + Math.round(ally.maxHp * 0.18));
+            healedAny = true;
+            healedCount += 1;
+          }
+        }
+        if (healedAny) {
+          spawnShockwave(state, 'horn', enemy.position.x, enemy.position.z, 6.5, 0.45, 0x34d399);
+        }
       }
     } else if (eCfg.behavior === 'ranged') {
       enemy.rangedTimer = Math.max(0, enemy.rangedTimer - dt);
@@ -1508,99 +1843,260 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
           emitVfx(state, 'hit', enemy.position.x, 1.35, enemy.position.z, 0.7);
         }
       }
-    } else if (eCfg.behavior === 'boss_slam') {
-      // Phase 2 Enrage below 50% HP: faster movement & shorter cooldowns
+    } else if (eCfg.isBoss) {
+      // Phase 2 Enrage below 50% HP for all 5 bosses!
       const enrageRatio = eCfg.enrageHpRatio ?? 0.5;
       if (!enemy.enraged && enemy.hp <= enemy.maxHp * enrageRatio) {
         enemy.enraged = true;
         emitVfx(state, 'slam', enemy.position.x, 1.0, enemy.position.z, 2.0);
-        state.screenShake = Math.max(state.screenShake, 0.35);
+        state.screenShake = Math.max(state.screenShake, 0.36);
       }
       const cdMul = enemy.enraged ? 0.75 : 1.0;
       const moveMul = enemy.enraged ? 1.25 : 1.0;
       speedMul = moveMul;
 
-      if (enemy.slamWindup > 0) {
-        enemy.slamWindup -= dt;
-        speedMul = 0;
-        if (enemy.telegraphIndex !== -1) {
-          const tel = state.telegraphs[enemy.telegraphIndex];
-          if (tel) {
-            tel.elapsed += dt;
-            tel.progress = clamp(tel.elapsed / tel.duration, 0, 1);
-            tel.x = enemy.position.x;
-            tel.z = enemy.position.z;
+      if (eCfg.behavior === 'boss_slam' || eCfg.behavior === 'boss_buto_ijo') {
+        const isButo = eCfg.behavior === 'boss_buto_ijo';
+        if (enemy.slamWindup > 0) {
+          enemy.slamWindup -= dt;
+          speedMul = 0;
+          if (enemy.telegraphIndex !== -1) {
+            const tel = state.telegraphs[enemy.telegraphIndex];
+            if (tel) {
+              tel.elapsed += dt;
+              tel.progress = clamp(tel.elapsed / tel.duration, 0, 1);
+              tel.x = enemy.position.x;
+              tel.z = enemy.position.z;
+            }
+          }
+          if (enemy.slamWindup <= 0) {
+            enemy.slamWindup = 0;
+            enemy.slamTimer = (eCfg.slamCooldown ?? 4.8) * cdMul;
+            executeBossSlam(state, enemy);
+          }
+        } else {
+          enemy.slamTimer = Math.max(0, enemy.slamTimer - dt);
+          enemy.rangedTimer = Math.max(0, enemy.rangedTimer - dt);
+          if (target) {
+            const dx = target.position.x - enemy.position.x;
+            const dz = target.position.z - enemy.position.z;
+            const distSq = dx * dx + dz * dz;
+            const triggerR = isButo ? 12.0 : WAVE1_CONFIG.bossSlamTriggerRange;
+            if (enemy.slamTimer <= 0 && distSq <= triggerR * triggerR) {
+              const dur = (eCfg.slamTelegraphDuration ?? 1.1) * (enemy.enraged ? 0.85 : 1.0);
+              enemy.slamWindup = dur;
+              enemy.telegraphIndex = allocateTelegraph(
+                state,
+                enemy.position.x,
+                enemy.position.z,
+                eCfg.slamRadius ?? 7.0,
+                dur,
+              );
+              speedMul = 0;
+            } else if (enemy.rangedTimer <= 0 && distSq > 25 && distSq <= 960) {
+              enemy.rangedTimer = (eCfg.rangedCooldown ?? 3.8) * cdMul;
+              const baseAng = Math.atan2(dz, dx);
+              const fanCount = isButo
+                ? enemy.enraged ? 5 : 3
+                : enemy.enraged ? 8 : 5;
+              const spread = isButo ? 0.28 : 0.22;
+              const pSpeed = (eCfg.projectileSpeed ?? 13.5) * (enemy.enraged ? 1.12 : 1.0);
+              for (let f = 0; f < fanCount; f += 1) {
+                const offset = (f - (fanCount - 1) * 0.5) * spread;
+                const a = baseAng + offset;
+                spawnEnemyProjectile(
+                  state,
+                  enemy.position.x,
+                  enemy.position.z,
+                  Math.cos(a) * pSpeed,
+                  Math.sin(a) * pSpeed,
+                  eCfg.projectileRadius ?? 0.55,
+                  Math.round((eCfg.projectileDamage ?? 16) * diff.enemyDamageMul),
+                  2.9,
+                  true,
+                );
+              }
+              emitVfx(state, 'ram', enemy.position.x, 1.8, enemy.position.z, 1.4);
+            }
           }
         }
-        if (enemy.slamWindup <= 0) {
-          enemy.slamWindup = 0;
-          enemy.slamTimer = (eCfg.slamCooldown ?? 4.8) * cdMul;
-          executeBossSlam(state, enemy);
-        }
-      } else {
-        enemy.slamTimer = Math.max(0, enemy.slamTimer - dt);
+      } else if (eCfg.behavior === 'boss_shriek') {
         enemy.rangedTimer = Math.max(0, enemy.rangedTimer - dt);
-
+        enemy.specialTimer = Math.max(0, enemy.specialTimer - dt);
         if (target) {
           const dx = target.position.x - enemy.position.x;
           const dz = target.position.z - enemy.position.z;
-          const distSq = dx * dx + dz * dz;
-          const triggerR = WAVE1_CONFIG.bossSlamTriggerRange;
-          if (enemy.slamTimer <= 0 && distSq <= triggerR * triggerR) {
-            const dur = (eCfg.slamTelegraphDuration ?? 1.1) * (enemy.enraged ? 0.85 : 1.0);
-            enemy.slamWindup = dur;
-            enemy.telegraphIndex = allocateTelegraph(
-              state,
-              enemy.position.x,
-              enemy.position.z,
-              eCfg.slamRadius ?? 7.0,
-              dur,
-            );
-            speedMul = 0;
-          } else if (enemy.rangedTimer <= 0 && distSq > 25 && distSq <= 900) {
-            enemy.rangedTimer = (eCfg.rangedCooldown ?? 4.2) * cdMul;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 10) speedMul *= 0.35;
+          if (enemy.rangedTimer <= 0 && dist <= 26) {
+            enemy.rangedTimer = (eCfg.rangedCooldown ?? 3.2) * cdMul;
             const baseAng = Math.atan2(dz, dx);
-            const fanCount = enemy.enraged ? 8 : 5;
-            const spread = 0.22;
-            const pSpeed = (eCfg.projectileSpeed ?? 13.5) * (enemy.enraged ? 1.12 : 1.0);
-            for (let f = 0; f < fanCount; f += 1) {
-              const offset = (f - (fanCount - 1) * 0.5) * spread;
-              const a = baseAng + offset;
+            const count = enemy.enraged ? 9 : 7;
+            const pSpeed = eCfg.projectileSpeed ?? 14.5;
+            for (let f = 0; f < count; f += 1) {
+              const a = baseAng + (f - (count - 1) * 0.5) * 0.16;
               spawnEnemyProjectile(
                 state,
                 enemy.position.x,
                 enemy.position.z,
                 Math.cos(a) * pSpeed,
                 Math.sin(a) * pSpeed,
-                eCfg.projectileRadius ?? 0.55,
-                Math.round((eCfg.projectileDamage ?? 16) * diff.enemyDamageMul),
+                eCfg.projectileRadius ?? 0.54,
+                Math.round((eCfg.projectileDamage ?? 17) * diff.enemyDamageMul),
+                2.6,
+                true,
+              );
+            }
+            spawnShockwave(state, 'horn', enemy.position.x, enemy.position.z, 10.5, 0.45, 0xe879f9);
+          }
+          if (enemy.specialTimer <= 0 && state.activeEnemyCount < ENEMY_POOL_SIZE - 4) {
+            enemy.specialTimer = enemy.enraged ? 7.5 : 9.5;
+            const rx = Math.cos(target.heading);
+            const rz = -Math.sin(target.heading);
+            spawnEnemy(state, 'kuntilanak', target.position.x + rx * 9, target.position.z + rz * 9, 0.5, 'none', {
+              scaleHpMul: 0.65,
+              isShadowClone: true,
+            });
+            spawnEnemy(state, 'kuntilanak', target.position.x - rx * 9, target.position.z - rz * 9, 2.5, 'none', {
+              scaleHpMul: 0.65,
+              isShadowClone: true,
+            });
+            spawnShockwave(state, 'horn', enemy.position.x, enemy.position.z, 6.0, 0.45, 0xd946ef);
+          }
+        }
+      } else if (eCfg.behavior === 'boss_meteor') {
+        enemy.specialTimer = Math.max(0, enemy.specialTimer - dt);
+        enemy.rangedTimer = Math.max(0, enemy.rangedTimer - dt);
+        if (target) {
+          if (enemy.specialTimer <= 0) {
+            enemy.specialTimer = (eCfg.rangedCooldown ?? 3.6) * cdMul;
+            const count = enemy.enraged ? 5 : 3;
+            const metR = eCfg.slamRadius ?? 3.3;
+            const metDmg = Math.round((eCfg.slamDamage ?? 26) * diff.enemyDamageMul);
+            for (let m = 0; m < count; m += 1) {
+              const ang = (m / count) * Math.PI * 2 + state.elapsedTime * 0.7;
+              const spread = m === 0 ? 1.5 : 4.5 + nextRandom(state) * 5.0;
+              allocateTelegraph(
+                state,
+                target.position.x + Math.cos(ang) * spread + target.velocity.x * 0.45,
+                target.position.z + Math.sin(ang) * spread + target.velocity.z * 0.45,
+                metR,
+                eCfg.slamTelegraphDuration ?? 1.15,
+                true,
+                metDmg,
+              );
+            }
+          }
+          if (enemy.rangedTimer <= 0) {
+            enemy.rangedTimer = 4.6 * cdMul;
+            const ring = enemy.enraged ? 8 : 6;
+            const pSpeed = eCfg.projectileSpeed ?? 13.0;
+            for (let f = 0; f < ring; f += 1) {
+              const a = (f / ring) * Math.PI * 2 + state.elapsedTime;
+              spawnEnemyProjectile(
+                state,
+                enemy.position.x,
+                enemy.position.z,
+                Math.cos(a) * pSpeed,
+                Math.sin(a) * pSpeed,
+                eCfg.projectileRadius ?? 0.62,
+                Math.round((eCfg.projectileDamage ?? 19) * diff.enemyDamageMul),
                 2.8,
                 true,
               );
             }
-            emitVfx(state, 'ram', enemy.position.x, 1.8, enemy.position.z, 1.4);
+          }
+        }
+      } else if (eCfg.behavior === 'boss_coil') {
+        enemy.rangedTimer = Math.max(0, enemy.rangedTimer - dt);
+        enemy.specialTimer = Math.max(0, enemy.specialTimer - dt);
+        if (target) {
+          const dx = target.position.x - enemy.position.x;
+          const dz = target.position.z - enemy.position.z;
+          const dist = Math.hypot(dx, dz) || 0.01;
+          const inv = 1 / dist;
+          if (enemy.chargeWindup > 0) {
+            enemy.chargeWindup -= dt;
+            speedMul = 0;
+            if (enemy.chargeWindup <= 0) enemy.chargeActiveTimer = 0.85;
+          } else if (enemy.chargeActiveTimer > 0) {
+            enemy.chargeActiveTimer -= dt;
+            overrideMoveX = enemy.chargeDirX;
+            overrideMoveZ = enemy.chargeDirZ;
+            speedMul = 2.15 * moveMul;
+          } else {
+            // Tangential coil encircling + gradual constriction toward vehicle
+            const tx = -dz * inv;
+            const tz = dx * inv;
+            const pull = dist > 7.5 ? 0.55 : dist < 4.5 ? -0.2 : 0.15;
+            const mx = tx + dx * inv * pull;
+            const mz = tz + dz * inv * pull;
+            const mLen = Math.hypot(mx, mz) || 1;
+            overrideMoveX = mx / mLen;
+            overrideMoveZ = mz / mLen;
+            if (enemy.specialTimer <= 0 && dist < 14) {
+              enemy.specialTimer = 5.5 * cdMul;
+              enemy.chargeDirX = dx * inv;
+              enemy.chargeDirZ = dz * inv;
+              enemy.chargeWindup = 0.6;
+            }
+          }
+          if (enemy.rangedTimer <= 0) {
+            enemy.rangedTimer = (eCfg.rangedCooldown ?? 3.0) * cdMul;
+            const baseAng = Math.atan2(dz, dx);
+            const cnt = enemy.enraged ? 7 : 5;
+            const pSpeed = eCfg.projectileSpeed ?? 14.0;
+            for (let f = 0; f < cnt; f += 1) {
+              const a = baseAng + (f - (cnt - 1) * 0.5) * 0.2;
+              spawnEnemyProjectile(
+                state,
+                enemy.position.x,
+                enemy.position.z,
+                Math.cos(a) * pSpeed,
+                Math.sin(a) * pSpeed,
+                eCfg.projectileRadius ?? 0.56,
+                Math.round((eCfg.projectileDamage ?? 18) * diff.enemyDamageMul),
+                2.5,
+                true,
+              );
+            }
           }
         }
       }
     }
 
     if (target && speedMul > 0) {
-      const dx = target.position.x - enemy.position.x;
-      const dz = target.position.z - enemy.position.z;
-      const distSq = dx * dx + dz * dz;
-      if (distSq > 0.0001) {
-        const invDist = 1 / Math.sqrt(distSq);
-        const dirX = dx * invDist;
-        const dirZ = dz * invDist;
+      let dirX = overrideMoveX ?? 0;
+      let dirZ = overrideMoveZ ?? 0;
+      let hasDir = overrideMoveX !== null && overrideMoveZ !== null;
+      if (!hasDir) {
+        const dx = target.position.x - enemy.position.x;
+        const dz = target.position.z - enemy.position.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq > 0.0001) {
+          const invDist = 1 / Math.sqrt(distSq);
+          dirX = dx * invDist;
+          dirZ = dz * invDist;
+          hasDir = true;
+        }
+      }
+      if (hasDir) {
         const endlessSpeedMul = state.isEndless
           ? 1 + Math.min(0.45, Math.max(0, state.endlessWave - 1) * 0.03)
           : 1;
+        const swiftMul =
+          enemy.eliteTrait === 'swift' ? ELITE_CONFIG.swiftSpeedMul : 1;
         if (enemy.slowTimer > 0) {
           enemy.slowTimer = Math.max(0, enemy.slowTimer - dt);
           if (enemy.slowTimer <= 0) enemy.slowFactor = 1;
         }
         const eSpeed =
-          eCfg.speed * diff.enemySpeedMul * endlessSpeedMul * speedMul * enemy.slowFactor;
+          eCfg.speed *
+          diff.enemySpeedMul *
+          endlessSpeedMul *
+          swiftMul *
+          speedMul *
+          enemy.slowFactor;
         enemy.position.x += dirX * eSpeed * dt;
         enemy.position.z += dirZ * eSpeed * dt;
         enemy.heading = Math.atan2(-dirX, -dirZ);
@@ -1647,27 +2143,29 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
       enemy.position.z += pushZ * sepStrength * dt;
     }
 
-    // Flow smoothly around solid forest obstacles (trees, boulders, grave fences)
-    forEachPropInArea(
-      state.chunkMap,
-      enemy.position.x,
-      enemy.position.z,
-      enemy.radius,
-      (prop) => {
-        if (!prop.isSolid) return;
-        const dx = enemy.position.x - prop.x;
-        const dz = enemy.position.z - prop.z;
-        const minDist = enemy.radius + prop.radius;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < minDist * minDist) {
-          const d = dSq > 0.0001 ? Math.sqrt(dSq) : 0;
-          const nx = d > 0 ? dx / d : 1;
-          const nz = d > 0 ? dz / d : 0;
-          enemy.position.x = prop.x + nx * minDist;
-          enemy.position.z = prop.z + nz * minDist;
-        }
-      },
-    );
+    // Flow smoothly around solid forest obstacles (Leak & Kuyang fly right over!)
+    if (!ignoresProps) {
+      forEachPropInArea(
+        state.chunkMap,
+        enemy.position.x,
+        enemy.position.z,
+        enemy.radius,
+        (prop) => {
+          if (!prop.isSolid) return;
+          const dx = enemy.position.x - prop.x;
+          const dz = enemy.position.z - prop.z;
+          const minDist = enemy.radius + prop.radius;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < minDist * minDist) {
+            const d = dSq > 0.0001 ? Math.sqrt(dSq) : 0;
+            const nx = d > 0 ? dx / d : 1;
+            const nz = d > 0 ? dz / d : 0;
+            enemy.position.x = prop.x + nx * minDist;
+            enemy.position.z = prop.z + nz * minDist;
+          }
+        },
+      );
+    }
   }
 
   rebuildEnemyGrid(state);
@@ -1722,7 +2220,7 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
       const radSum = bullet.radius + enemy.radius;
       if (dx * dx + dz * dz <= radSum * radSum) {
         const eCfg = MONSTERS[enemy.typeId];
-        enemy.hp -= bullet.damage;
+        applyDamageToEnemy(enemy, bullet.damage);
         enemy.hitFlashTimer = 0.1;
         emitVfx(state, 'hit', bullet.position.x, 1.15, bullet.position.z, 0.8);
 
@@ -1869,7 +2367,7 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
       // Pagar Listrik contact shock
       if (fenceLvl > 0 && v.electricFenceCooldown <= 0) {
         v.electricFenceCooldown = 0.35;
-        enemy.hp -= PASSIVE_STATS.electric_fence.shockDamage[fenceLvl - 1];
+        applyDamageToEnemy(enemy, PASSIVE_STATS.electric_fence.shockDamage[fenceLvl - 1]);
         enemy.hitFlashTimer = 0.14;
         enemy.knockbackVx += nx * 10;
         enemy.knockbackVz += nz * 10;
@@ -1888,7 +2386,7 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
           bumperMul *
           (0.75 + speedRatio * 0.45) *
           (v.isBoosting ? vCfg.boostRamDamageMultiplier * nitroRamMul : 1);
-        enemy.hp -= dmg;
+        applyDamageToEnemy(enemy, dmg);
         enemy.ramCooldown = SPAWN_CONFIG.ramCooldown;
         enemy.hitFlashTimer = 0.12;
         const kbForce =
@@ -1970,7 +2468,13 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
 
       if (v.damageCooldown <= 0) {
         const diff = DIFFICULTIES[state.difficulty];
-        applyVehicleDamage(state, v, eCfg.contactDamage * diff.enemyDamageMul, false);
+        const eliteDmgMul = enemy.eliteTrait !== 'none' ? ELITE_CONFIG.damageMul : 1;
+        applyVehicleDamage(
+          state,
+          v,
+          eCfg.contactDamage * diff.enemyDamageMul * eliteDmgMul,
+          false,
+        );
         v.damageCooldown = vCfg.damageCooldown;
         state.screenShake = Math.max(state.screenShake, 0.18);
         if (v.destroyed) {
@@ -2035,7 +2539,7 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
   for (let i = 0; i < enemies.length; i += 1) {
     if (enemies[i].active) {
       activeEnemies += 1;
-      if (MONSTERS[enemies[i].typeId].isBoss) {
+      if (MONSTERS[enemies[i].typeId].isBoss && !enemies[i].isShadowClone) {
         bossIdx = i;
       }
     }

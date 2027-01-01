@@ -525,7 +525,7 @@ export class MenuOverlay {
     const tickerTrack = document.createElement('div');
     tickerTrack.className = 'comic-ticker-track';
     const tickerCopy =
-      '★ SATU VAN ★ RIBUAN HANTU ★ BERTAHAN 10 MENIT ★ GERGAJI · OBOR · PETIR ★ GAS POL SAMPAI FAJAR ';
+      '★ 14 MONSTER NUSANTARA ★ 5 BOSS HINGGA BUTO IJO ★ 10 / 15 / 20 MENIT & TANPA BATAS ∞ ★ GAS POL SAMPAI FAJAR ';
     tickerTrack.innerHTML = `<span>${tickerCopy}</span><span aria-hidden="true">${tickerCopy}</span>`;
     narratorStrip.appendChild(tickerTrack);
 
@@ -1015,9 +1015,16 @@ export class MenuOverlay {
       const recText = this.endlessRecord
         ? ` · Rekor: ${formatTimeMMSS(this.endlessRecord.bestSec, 'floor')} (G${this.endlessRecord.bestWave})`
         : '';
-      this.durationHintEl.textContent = `Bertahan sampai mobil hancur! Gelombang makin ganas tiap menit${recText}.`;
+      this.durationHintEl.textContent = `Bertahan sampai mobil hancur! 5 boss bergantian tiap 2 mnt${recText}.`;
+    } else if (this.selectedDuration === 10) {
+      this.durationHintEl.textContent =
+        'Mode 10 Menit · XP 1.6× · Gelombang cepat & 5 boss hingga Buto Ijo!';
+    } else if (this.selectedDuration === 15) {
+      this.durationHintEl.textContent =
+        'Mode 15 Menit · XP 1.25× · Tempo seimbang, 14 monster & 5 boss.';
     } else {
-      this.durationHintEl.textContent = 'Bertahan hidup sampai matahari menyingsing...';
+      this.durationHintEl.textContent =
+        'Mode 20 Menit · XP 1.0× · Jadwal penuh Nusantara hingga Buto Ijo!';
     }
 
     this.issueStampEl.textContent =

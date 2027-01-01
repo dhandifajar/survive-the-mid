@@ -80,15 +80,27 @@ export interface DurationOption {
   minutes: number;
   label: string;
   unlocked: boolean;
+  xpMul: number;
   isEndless?: boolean;
 }
 
 export const DURATION_OPTIONS: readonly DurationOption[] = [
-  { minutes: 10, label: '10 Menit', unlocked: true },
-  { minutes: 0, label: 'Tanpa Batas ∞', unlocked: true, isEndless: true },
-  { minutes: 15, label: '15 Menit', unlocked: false },
-  { minutes: 20, label: '20 Menit', unlocked: false },
+  { minutes: 10, label: '10 Menit', unlocked: true, xpMul: 1.6 },
+  { minutes: 15, label: '15 Menit', unlocked: true, xpMul: 1.25 },
+  { minutes: 20, label: '20 Menit', unlocked: true, xpMul: 1.0 },
+  { minutes: 0, label: 'Tanpa Batas ∞', unlocked: true, xpMul: 1.35, isEndless: true },
 ];
+
+export function getDurationXpMul(
+  targetDurationSec: number,
+  isEndless: boolean,
+): number {
+  if (isEndless) return 1.35;
+  const minutes = Math.round(targetDurationSec / 60);
+  if (minutes <= 10) return 1.6;
+  if (minutes <= 15) return 1.25;
+  return 1.0;
+}
 
 export const DEFAULT_DIFFICULTY: DifficultyId = 'normal';
 export const DEFAULT_DURATION_MINUTES = 10;

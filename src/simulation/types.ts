@@ -1,6 +1,6 @@
 import type { EvolutionId } from '../data/evolutions';
 import type { DifficultyId, GamePhase } from '../data/gameConfig';
-import type { MonsterTypeId } from '../data/monsters';
+import type { EliteTraitId, MonsterTypeId } from '../data/monsters';
 import type {
   AutoWeaponId,
   ItemRarity,
@@ -98,6 +98,8 @@ export interface GroundTelegraph {
   elapsed: number;
   duration: number;
   burstTimer: number;
+  isMeteor: boolean;
+  damage: number;
 }
 
 export interface OrbitTorchPos {
@@ -300,6 +302,16 @@ export interface EnemyState {
   telegraphIndex: number;
   rangedTimer: number;
   enraged: boolean;
+  eliteTrait: EliteTraitId;
+  eliteShield: number;
+  revivedOnce: boolean;
+  specialTimer: number;
+  chargeWindup: number;
+  chargeActiveTimer: number;
+  chargeDirX: number;
+  chargeDirZ: number;
+  stolenXp: number;
+  isShadowClone: boolean;
 }
 
 export interface SimulationState {
@@ -337,6 +349,9 @@ export interface SimulationState {
   hitstopTimer: number;
   screenShake: number;
   bossSpawnedOnce: boolean;
+  bossesSpawnedCount: number;
+  eliteSpawnTimer: number;
+  postBossCalmTimer: number;
   activeBossIndex: number;
   level: number;
   xp: number;

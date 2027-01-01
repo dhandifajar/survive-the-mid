@@ -22,6 +22,7 @@ import {
   type MapPropTypeId,
 } from '../data/map';
 import {
+  ELITE_CONFIG,
   ENEMY_POOL_SIZE,
   ENEMY_PROJECTILE_POOL_SIZE,
   MONSTERS,
@@ -142,11 +143,25 @@ interface PropInstanceGroup {
 }
 
 const MONSTER_SSS_COLORS: Partial<Record<MonsterTypeId, number>> = {
-  pocong: 0x7dd3fc,
-  kuntilanak: 0xc4b5fd,
   tuyul: 0x84cc16,
+  pocong: 0x7dd3fc,
+  suster_ngesot: 0x94a3b8,
+  jerangkong: 0xfde68a,
+  leak: 0xf97316,
+  babi_ngepet: 0xf87171,
+  banaspati: 0xff6b00,
+  kuntilanak: 0xc4b5fd,
+  kuyang: 0xfb7185,
+  sundel_bolong: 0xc084fc,
   genderuwo: 0xef4444,
+  siluman_ular: 0x4ade80,
+  wewe_gombel: 0xfacc15,
+  jelangkung: 0x34d399,
   raja_genderuwo: 0xf97316,
+  ratu_kuntilanak: 0xe879f9,
+  banaspati_agung: 0xff5500,
+  ular_raksasa: 0x34d399,
+  buto_ijo: 0x84cc16,
 };
 
 function createHeadlightConeTexture(): THREE.CanvasTexture {
@@ -242,41 +257,25 @@ const MONSTER_GLB_SPECS: ReadonlyArray<{
   glowName: string;
   capacity: number;
 }> = [
-  {
-    typeId: 'tuyul',
-    url: MONSTER_MODELS.tuyul,
-    bodyName: 'TuyulBody',
-    glowName: 'TuyulEyes',
-    capacity: ENEMY_POOL_SIZE,
-  },
-  {
-    typeId: 'pocong',
-    url: MONSTER_MODELS.pocong,
-    bodyName: 'PocongBody',
-    glowName: 'PocongGlow',
-    capacity: ENEMY_POOL_SIZE,
-  },
-  {
-    typeId: 'kuntilanak',
-    url: MONSTER_MODELS.kuntilanak,
-    bodyName: 'KuntilanakBody',
-    glowName: 'KuntilanakGlow',
-    capacity: 120,
-  },
-  {
-    typeId: 'genderuwo',
-    url: MONSTER_MODELS.genderuwo,
-    bodyName: 'GenderuwoBody',
-    glowName: 'GenderuwoGlow',
-    capacity: 120,
-  },
-  {
-    typeId: 'raja_genderuwo',
-    url: BOSS_MODELS.raja_genderuwo,
-    bodyName: 'RajaGenderuwoBody',
-    glowName: 'RajaGenderuwoGlow',
-    capacity: 8,
-  },
+  { typeId: 'tuyul', url: MONSTER_MODELS.tuyul, bodyName: 'TuyulBody', glowName: 'TuyulEyes', capacity: ENEMY_POOL_SIZE },
+  { typeId: 'pocong', url: MONSTER_MODELS.pocong, bodyName: 'PocongBody', glowName: 'PocongGlow', capacity: 200 },
+  { typeId: 'suster_ngesot', url: MONSTER_MODELS.suster_ngesot, bodyName: 'SusterNgesotBody', glowName: 'SusterNgesotGlow', capacity: 140 },
+  { typeId: 'jerangkong', url: MONSTER_MODELS.jerangkong, bodyName: 'JerangkongBody', glowName: 'JerangkongGlow', capacity: 140 },
+  { typeId: 'leak', url: MONSTER_MODELS.leak, bodyName: 'LeakBody', glowName: 'LeakGlow', capacity: 120 },
+  { typeId: 'babi_ngepet', url: MONSTER_MODELS.babi_ngepet, bodyName: 'BabiNgepetBody', glowName: 'BabiNgepetGlow', capacity: 120 },
+  { typeId: 'banaspati', url: MONSTER_MODELS.banaspati, bodyName: 'BanaspatiBody', glowName: 'BanaspatiGlow', capacity: 120 },
+  { typeId: 'kuntilanak', url: MONSTER_MODELS.kuntilanak, bodyName: 'KuntilanakBody', glowName: 'KuntilanakGlow', capacity: 120 },
+  { typeId: 'kuyang', url: MONSTER_MODELS.kuyang, bodyName: 'KuyangBody', glowName: 'KuyangGlow', capacity: 100 },
+  { typeId: 'sundel_bolong', url: MONSTER_MODELS.sundel_bolong, bodyName: 'SundelBolongBody', glowName: 'SundelBolongGlow', capacity: 100 },
+  { typeId: 'genderuwo', url: MONSTER_MODELS.genderuwo, bodyName: 'GenderuwoBody', glowName: 'GenderuwoGlow', capacity: 120 },
+  { typeId: 'siluman_ular', url: MONSTER_MODELS.siluman_ular, bodyName: 'SilumanUlarBody', glowName: 'SilumanUlarGlow', capacity: 120 },
+  { typeId: 'wewe_gombel', url: MONSTER_MODELS.wewe_gombel, bodyName: 'WeweGombelBody', glowName: 'WeweGombelGlow', capacity: 80 },
+  { typeId: 'jelangkung', url: MONSTER_MODELS.jelangkung, bodyName: 'JelangkungBody', glowName: 'JelangkungGlow', capacity: 80 },
+  { typeId: 'raja_genderuwo', url: BOSS_MODELS.raja_genderuwo, bodyName: 'RajaGenderuwoBody', glowName: 'RajaGenderuwoGlow', capacity: 4 },
+  { typeId: 'ratu_kuntilanak', url: BOSS_MODELS.ratu_kuntilanak, bodyName: 'RatuKuntilanakBody', glowName: 'RatuKuntilanakGlow', capacity: 6 },
+  { typeId: 'banaspati_agung', url: BOSS_MODELS.banaspati_agung, bodyName: 'BanaspatiAgungBody', glowName: 'BanaspatiAgungGlow', capacity: 4 },
+  { typeId: 'ular_raksasa', url: BOSS_MODELS.ular_raksasa, bodyName: 'UlarRaksasaBody', glowName: 'UlarRaksasaGlow', capacity: 4 },
+  { typeId: 'buto_ijo', url: BOSS_MODELS.buto_ijo, bodyName: 'ButoIjoBody', glowName: 'ButoIjoGlow', capacity: 4 },
 ];
 
 export class GameRenderer {
@@ -323,6 +322,8 @@ export class GameRenderer {
   private readonly propDummy = new THREE.Object3D();
   private readonly enemyNormalColor = new THREE.Color(1, 1, 1);
   private readonly enemyHitColor = new THREE.Color(2.8, 2.8, 2.8);
+  private readonly enemyTintTmp = new THREE.Color(1, 1, 1);
+  private readonly cloneTintColor = new THREE.Color(0.85, 0.52, 1.35);
 
   private readonly vehicleTemplates = new Map<VehicleTypeId, THREE.Group>();
   private teslaTemplate: THREE.Object3D | null = null;
@@ -358,6 +359,7 @@ export class GameRenderer {
   };
   private enemyProjectileInstances!: THREE.InstancedMesh;
   private enemyShadowInstances!: THREE.InstancedMesh;
+  private eliteRingInstances!: THREE.InstancedMesh;
   private enemyFallbackInstances!: THREE.InstancedMesh;
   private fallbackWriteCount = 0;
   private xpSmallFallbackInstances!: THREE.InstancedMesh;
@@ -1024,6 +1026,31 @@ export class GameRenderer {
     this.enemyShadowInstances.frustumCulled = false;
     this.enemyShadowInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(this.enemyShadowInstances);
+
+    const eliteRingGeo = new THREE.RingGeometry(0.82, 1.05, 24);
+    eliteRingGeo.rotateX(-Math.PI / 2);
+    const eliteRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    this.eliteRingInstances = new THREE.InstancedMesh(eliteRingGeo, eliteRingMat, 48);
+    this.eliteRingInstances.count = 0;
+    this.eliteRingInstances.frustumCulled = false;
+    this.eliteRingInstances.renderOrder = 2;
+    this.eliteRingInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < 48; i += 1) {
+      this.eliteRingInstances.setColorAt(i, this.enemyNormalColor);
+    }
+    if (this.eliteRingInstances.instanceColor) {
+      this.eliteRingInstances.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    }
+    this.scene.add(this.eliteRingInstances);
+    this.disposables.push(eliteRingGeo, eliteRingMat);
 
     // Fallback mesh for any monster whose GLB hasn't finished loading yet
     const fallbackGeo = new THREE.ConeGeometry(0.45, 1.25, 8);
@@ -2674,6 +2701,7 @@ export class GameRenderer {
     }
     this.fallbackWriteCount = 0;
     let shadowWriteIdx = 0;
+    let eliteWriteIdx = 0;
 
     const enemies = state.enemies;
     for (let i = 0; i < enemies.length; i += 1) {
@@ -2681,14 +2709,15 @@ export class GameRenderer {
       if (!enemy.active) continue;
 
       const cfg = MONSTERS[enemy.typeId];
+      const isElite = enemy.eliteTrait !== 'none';
+      const eliteMul = isElite ? ELITE_CONFIG.visualScaleMul : 1;
       let yOffset = 0;
-      let sx = cfg.visualScale;
-      let sy = cfg.visualScale;
-      let sz = cfg.visualScale;
+      let sx = cfg.visualScale * eliteMul;
+      let sy = cfg.visualScale * eliteMul;
+      let sz = cfg.visualScale * eliteMul;
       let wobble = 0;
 
       if (cfg.behavior === 'hop') {
-        // Pocong jump + squash & stretch!
         const hp = enemy.hopProgress;
         yOffset = hp * 1.45;
         if (hp > 0.02) {
@@ -2701,27 +2730,60 @@ export class GameRenderer {
           sx *= 1.1;
           sz *= 1.1;
         }
-      } else if (cfg.behavior === 'boss_slam') {
+      } else if (cfg.behavior === 'crawl') {
+        yOffset = 0.02;
+        wobble = Math.sin(elapsed * 9.5 + enemy.animPhase) * 0.14;
+      } else if (cfg.behavior === 'charge') {
+        if (enemy.chargeWindup > 0) {
+          sy *= 0.82;
+          sx *= 1.14;
+          sz *= 1.14;
+          wobble = Math.sin(elapsed * 42 + i) * 0.08;
+        } else if (enemy.chargeActiveTimer > 0) {
+          yOffset = Math.abs(Math.sin(elapsed * 20 + i)) * 0.16;
+          sx *= 0.94;
+          sz *= 1.12;
+        } else {
+          wobble = Math.sin(elapsed * 9 + enemy.animPhase) * 0.06;
+        }
+      } else if (cfg.behavior === 'exploder') {
+        const pulse = 1 + Math.sin(elapsed * 12 + enemy.animPhase) * 0.12;
+        yOffset = 0.65 + Math.sin(elapsed * 5 + enemy.animPhase) * 0.2;
+        sx *= pulse;
+        sy *= pulse;
+        sz *= pulse;
+      } else if (
+        cfg.behavior === 'fly' ||
+        cfg.behavior === 'orb_thief' ||
+        cfg.behavior === 'summoner' ||
+        cfg.behavior === 'healer' ||
+        cfg.behavior === 'ranged' ||
+        cfg.behavior === 'boss_shriek' ||
+        cfg.behavior === 'boss_meteor'
+      ) {
+        const baseFloat = cfg.behavior === 'fly' || cfg.behavior === 'orb_thief' ? 1.05 : cfg.isBoss ? 0.55 : 0.3;
+        yOffset = baseFloat + Math.sin(elapsed * 3.6 + enemy.animPhase) * 0.2;
+        wobble = Math.sin(elapsed * 2.4 + enemy.animPhase) * 0.07;
+      } else if (cfg.behavior === 'mud_ambush' || cfg.behavior === 'boss_coil') {
+        wobble = Math.sin(elapsed * (cfg.isBoss ? 6.5 : 10.5) + enemy.animPhase) * 0.11;
+        yOffset = cfg.isBoss ? 0.08 : 0.04;
+      } else if (cfg.behavior === 'boss_slam' || cfg.behavior === 'boss_buto_ijo') {
         if (enemy.slamWindup > 0) {
           const t = 1 - enemy.slamWindup / (cfg.slamTelegraphDuration ?? 1.1);
-          sy *= 1 - t * 0.18;
-          sx *= 1 + t * 0.12;
-          sz *= 1 + t * 0.12;
+          sy *= 1 - t * 0.2;
+          sx *= 1 + t * 0.14;
+          sz *= 1 + t * 0.14;
         } else {
-          const stride = elapsed * (enemy.enraged ? 8.5 : 6) + enemy.animPhase;
-          yOffset = Math.abs(Math.sin(stride)) * 0.14;
-          wobble = Math.sin(stride) * 0.05;
+          const stride = elapsed * (enemy.enraged ? 8.5 : 5.8) + enemy.animPhase;
+          yOffset = Math.abs(Math.sin(stride)) * (cfg.behavior === 'boss_buto_ijo' ? 0.22 : 0.14);
+          wobble = Math.sin(stride) * 0.06;
         }
-      } else if (cfg.behavior === 'ranged') {
-        yOffset = 0.25 + Math.sin(elapsed * 3.4 + enemy.animPhase) * 0.16;
-        wobble = Math.sin(elapsed * 2.2 + enemy.animPhase) * 0.06;
       } else {
         const wave = elapsed * (cfg.mass >= 4 ? 7.5 : 11) + enemy.animPhase;
         yOffset = Math.abs(Math.sin(wave)) * (cfg.mass >= 4 ? 0.08 : 0.12);
         wobble = Math.sin(wave) * (cfg.mass >= 4 ? 0.05 : 0.08);
       }
 
-      // Impact squash on hit flash
       if (enemy.hitFlashTimer > 0) {
         sy *= 0.88;
         sx *= 1.12;
@@ -2734,14 +2796,24 @@ export class GameRenderer {
       this.enemyDummy.scale.set(sx, sy, sz);
       this.enemyDummy.updateMatrix();
 
+      let tint = this.enemyNormalColor;
+      if (enemy.hitFlashTimer > 0) {
+        tint = this.enemyHitColor;
+      } else if (enemy.isShadowClone) {
+        tint = this.cloneTintColor;
+      } else if (isElite) {
+        this.enemyTintTmp
+          .setHex(ELITE_CONFIG.traitColors[enemy.eliteTrait])
+          .lerp(this.enemyNormalColor, 0.35)
+          .multiplyScalar(1.22);
+        tint = this.enemyTintTmp;
+      }
+
       const group = this.monsterGroups.get(enemy.typeId);
       if (group && group.writeCount < group.capacity) {
         const idx = group.writeCount;
         group.body.setMatrixAt(idx, this.enemyDummy.matrix);
-        group.body.setColorAt(
-          idx,
-          enemy.hitFlashTimer > 0 ? this.enemyHitColor : this.enemyNormalColor,
-        );
+        group.body.setColorAt(idx, tint);
         if (group.glow) {
           group.glow.setMatrixAt(idx, this.enemyDummy.matrix);
         }
@@ -2751,14 +2823,33 @@ export class GameRenderer {
           this.fallbackWriteCount,
           this.enemyDummy.matrix,
         );
-        this.enemyFallbackInstances.setColorAt(
-          this.fallbackWriteCount,
-          enemy.hitFlashTimer > 0 ? this.enemyHitColor : this.enemyNormalColor,
-        );
+        this.enemyFallbackInstances.setColorAt(this.fallbackWriteCount, tint);
         this.fallbackWriteCount += 1;
       }
 
-      const shadowScale = cfg.shadowRadius * (1 - Math.min(yOffset * 0.28, 0.45));
+      if (isElite && eliteWriteIdx < 48) {
+        const ringPulse =
+          enemy.eliteShield > 0
+            ? 1.15 + Math.sin(elapsed * 10 + i) * 0.12
+            : 1.0 + Math.sin(elapsed * 6 + i) * 0.08;
+        const rr = enemy.radius * 1.32 * ringPulse;
+        this.shadowDummy.position.set(
+          enemy.position.x,
+          Math.max(egy, TERRAIN_WATER_LEVEL) + 0.07,
+          enemy.position.z,
+        );
+        this.shadowDummy.rotation.set(0, elapsed * 1.8 + i, 0);
+        this.shadowDummy.scale.set(rr, 1, rr);
+        this.shadowDummy.updateMatrix();
+        this.eliteRingInstances.setMatrixAt(eliteWriteIdx, this.shadowDummy.matrix);
+        this.enemyTintTmp
+          .setHex(ELITE_CONFIG.traitColors[enemy.eliteTrait])
+          .multiplyScalar(enemy.eliteShield > 0 ? 1.85 : 1.35);
+        this.eliteRingInstances.setColorAt(eliteWriteIdx, this.enemyTintTmp);
+        eliteWriteIdx += 1;
+      }
+
+      const shadowScale = cfg.shadowRadius * eliteMul * (1 - Math.min(yOffset * 0.28, 0.45));
       this.shadowDummy.position.set(
         enemy.position.x,
         Math.max(egy, TERRAIN_WATER_LEVEL) + 0.03,
@@ -2787,6 +2878,11 @@ export class GameRenderer {
     }
     this.enemyShadowInstances.count = shadowWriteIdx;
     this.enemyShadowInstances.instanceMatrix.needsUpdate = true;
+    this.eliteRingInstances.count = eliteWriteIdx;
+    this.eliteRingInstances.instanceMatrix.needsUpdate = true;
+    if (this.eliteRingInstances.instanceColor) {
+      this.eliteRingInstances.instanceColor.needsUpdate = true;
+    }
 
     // Update boss ground telegraph warning rings
     for (let i = 0; i < this.telegraphs.length; i += 1) {

@@ -329,9 +329,14 @@ export class DriveHud {
       if (bKey !== this.lastBossKey) {
         this.lastBossKey = bKey;
         this.bossHud.classList.add('is-visible');
-        this.bossNameText.textContent = boss.enraged
-          ? `◆ ${bCfg.name.toUpperCase()} (MENGAMUK!) ◆`
-          : `◆ ${bCfg.name.toUpperCase()} ◆`;
+        this.bossNameText.textContent =
+          boss.typeId === 'buto_ijo'
+            ? boss.enraged
+              ? '★ BOSS AKHIR: BUTO IJO (MENGAMUK!) ★'
+              : '★ BOSS AKHIR: BUTO IJO ★'
+            : boss.enraged
+              ? `◆ ${bCfg.name.toUpperCase()} (MENGAMUK!) ◆`
+              : `◆ ${bCfg.name.toUpperCase()} ◆`;
         this.bossHpText.textContent = `${hpCeil}/${boss.maxHp}`;
         this.bossHpFill.style.width = `${bPct}%`;
       }

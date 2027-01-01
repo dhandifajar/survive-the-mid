@@ -11,6 +11,7 @@ import {
 } from '../data/upgrades';
 import { spawnBullet } from './bulletPool';
 import { forEachPropInArea, type MapPropInstance } from './chunkMap';
+import { applyDamageToEnemy } from './enemyPool';
 import type {
   EnemyState,
   HazardKind,
@@ -321,7 +322,7 @@ export function triggerLightningStormBurst(
       hits,
     );
     onLightningStrike?.(state, enemy.position.x, enemy.position.z, level, hits);
-    enemy.hp -= damage;
+    applyDamageToEnemy(enemy, damage);
     enemy.hitFlashTimer = 0.16;
     if (enemy.hp <= 0) {
       onEnemyKilled(state, enemy);
@@ -380,7 +381,7 @@ export function applyAoEExplosion(
     const distSq = dx * dx + dz * dz;
     if (distSq <= radSum * radSum) {
       const eCfg = MONSTERS[enemy.typeId];
-      enemy.hp -= damage;
+      applyDamageToEnemy(enemy, damage);
       enemy.hitFlashTimer = 0.14;
       const dist = distSq > 0.0001 ? Math.sqrt(distSq) : 0.01;
       const kb = (knockback * (1 - eCfg.knockbackResist)) / dist;
@@ -476,7 +477,7 @@ export function stepAutoWeapons(
       const dz = enemy.position.z - hz.z;
       const rSum = hz.radius + enemy.radius;
       if (dx * dx + dz * dz <= rSum * rSum) {
-        enemy.hp -= tickDmg;
+        applyDamageToEnemy(enemy, tickDmg);
         enemy.hitFlashTimer = 0.08;
         if (hz.slowFactor < 1) {
           enemy.slowFactor = Math.min(enemy.slowFactor, hz.slowFactor);
@@ -598,7 +599,7 @@ export function stepAutoWeapons(
           const distSq = dx * dx + dz * dz;
           if (distSq <= radSum * radSum) {
             const eCfg = MONSTERS[enemy.typeId];
-            enemy.hp -= damage;
+            applyDamageToEnemy(enemy, damage);
             enemy.hitFlashTimer = 0.1;
             const dist = distSq > 0.0001 ? Math.sqrt(distSq) : 0.01;
             const kbScale = (kb * (1 - eCfg.knockbackResist)) / dist;
@@ -726,7 +727,7 @@ export function stepAutoWeapons(
           const radSum = hitR + enemy.radius;
           if (dx * dx + dz * dz <= radSum * radSum) {
             const eCfg = MONSTERS[enemy.typeId];
-            enemy.hp -= damage;
+            applyDamageToEnemy(enemy, damage);
             enemy.hitFlashTimer = 0.1;
             enemy.torchHitCooldown = tCfg.hitCooldown * (ringEvolved ? 0.75 : 1);
             const vx = enemy.position.x - v.position.x;
@@ -813,7 +814,7 @@ export function stepAutoWeapons(
           );
           onLightningStrike?.(state, target.position.x, target.position.z, teslaLvl, step);
 
-          target.hp -= damage;
+          applyDamageToEnemy(target, damage);
           target.hitFlashTimer = 0.14;
           if (target.hp <= 0) onEnemyKilled(state, target);
 
@@ -855,7 +856,7 @@ export function stepAutoWeapons(
           const dx = enemy.position.x - v.lampDronePos.x;
           const dz = enemy.position.z - v.lampDronePos.z;
           if (dx * dx + dz * dz <= (r + enemy.radius) * (r + enemy.radius)) {
-            enemy.hp -= dCfg.damage[idx];
+            applyDamageToEnemy(enemy, dCfg.damage[idx]);
             enemy.slowFactor = Math.min(enemy.slowFactor, dCfg.slowFactor[idx]);
             enemy.slowTimer = Math.max(enemy.slowTimer, 0.7);
             enemy.hitFlashTimer = 0.08;
@@ -923,7 +924,7 @@ export function stepAutoWeapons(
           const dx = enemy.position.x - v.position.x;
           const dz = enemy.position.z - v.position.z;
           if (dx * dx + dz * dz <= radius * radius) {
-            enemy.hp -= dmg;
+            applyDamageToEnemy(enemy, dmg);
             enemy.hitFlashTimer = 0.14;
             if (enemy.slamWindup > 0) {
               enemy.slamWindup = 0;
@@ -1016,7 +1017,7 @@ export function stepAutoWeapons(
           const distSq = dx * dx + dz * dz;
           if (distSq <= radius * radius) {
             const eCfg = MONSTERS[enemy.typeId];
-            enemy.hp -= hCfg.damage[idx];
+            applyDamageToEnemy(enemy, hCfg.damage[idx]);
             enemy.hitFlashTimer = 0.12;
             const dist = distSq > 0.0001 ? Math.sqrt(distSq) : 0.01;
             const kb = (hCfg.knockback[idx] * (1 - eCfg.knockbackResist)) / dist;
@@ -1060,7 +1061,7 @@ export function stepAutoWeapons(
           const rSum = reach * 0.58 + enemy.radius;
           if (dx * dx + dz * dz <= rSum * rSum) {
             const eCfg = MONSTERS[enemy.typeId];
-            enemy.hp -= wCfg.damage[idx];
+            applyDamageToEnemy(enemy, wCfg.damage[idx]);
             enemy.hitFlashTimer = 0.12;
             const kb = wCfg.knockback[idx] * (1 - eCfg.knockbackResist);
             enemy.knockbackVx += rightX * side * kb;
