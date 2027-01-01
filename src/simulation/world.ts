@@ -50,6 +50,7 @@ import {
   forEachPropInArea,
   resetChunkMap,
   syncActiveChunks,
+  type MapPropInstance,
 } from './chunkMap';
 import { clearAllEnemies, createEnemyPool, spawnEnemy } from './enemyPool';
 import { SpatialGrid } from './spatialGrid';
@@ -519,6 +520,29 @@ export function getUpgradeDisplaySummary(
     }
   }
   return badges;
+}
+
+export function damageTreeProp(
+  state: SimulationState,
+  prop: MapPropInstance,
+  damage: number,
+): boolean {
+  if (!prop.isTree || prop.destroyed || damage <= 0) {
+    return false;
+  }
+  prop.hp -= damage;
+  if (prop.hp > 0) {
+    return false;
+  }
+  prop.hp = 0;
+  prop.destroyed = true;
+  prop.isSolid = false;
+  prop.blocksBullets = false;
+  state.chunkMap.destroyedPropIds.add(prop.id);
+  state.chunkMap.version += 1;
+  emitVfx(state, 'tree_break', prop.x, 1.6, prop.z, prop.scale);
+  state.screenShake = Math.max(state.screenShake, 0.14);
+  return true;
 }
 
 function killEnemy(state: SimulationState, enemy: EnemyState): void {
@@ -1298,6 +1322,9 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
         if (dx * dx + dz * dz <= radSum * radSum) {
           hitProp = true;
           emitVfx(state, 'hit', bullet.position.x, 1.1, bullet.position.z, 0.55);
+          if (bullet.canDestroyTrees && prop.isTree && !prop.destroyed) {
+            damageTreeProp(state, prop, bullet.damage);
+          }
           bullet.active = false;
         }
       },
@@ -1351,7 +1378,7 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
   state.activeBulletCount = activeBulletCount;
 
   // Auto Weapons (Side Saw, Orbit Torch, Tesla Coil)
-  stepAutoWeapons(state, dt, killEnemy);
+  stepAutoWeapons(state, dt, killEnemy, damageTreeProp);
 
   // Vehicle <-> Enemy collisions (ramming & contact damage)
   for (let vIdx = 0; vIdx < vehicles.length; vIdx += 1) {
@@ -1874,6 +1901,7 @@ export function stepSimulation(
         weapon.bulletRadius,
         damage,
         weapon.range,
+        vehicle.weaponLevel >= MAX_ITEM_LEVEL,
       );
 
       vehicle.ammo -= 1;

@@ -324,7 +324,6 @@ export class GameRenderer {
   private waterMesh!: THREE.Mesh;
   private waterGeo!: THREE.PlaneGeometry;
   private waterColorAttr!: THREE.BufferAttribute;
-  private waterMapTex!: THREE.CanvasTexture;
   private waterNormalTex!: THREE.CanvasTexture;
   private healthCrossInstances!: THREE.InstancedMesh;
   private healthHaloInstances!: THREE.InstancedMesh;
@@ -523,9 +522,8 @@ export class GameRenderer {
     this.floorMesh = new THREE.Mesh(this.floorGeo, floorAssets.material);
     this.scene.add(this.floorMesh);
 
-    // Translucent depth-faded forest river water plane (RGBA vertex colors fade shorelines & hide under land)
+    // Translucent dark mirror-gloss puddle water plane (matches Mud_PuddleWet)
     const waterAssets = createRiverWaterAssets();
-    this.waterMapTex = waterAssets.mapTex;
     this.waterNormalTex = waterAssets.normalTex;
     this.waterGeo = new THREE.PlaneGeometry(FLOOR_SIZE, FLOOR_SIZE, 64, 64);
     this.waterGeo.rotateX(-Math.PI / 2);
@@ -535,6 +533,7 @@ export class GameRenderer {
     this.waterGeo.setAttribute('color', this.waterColorAttr);
     this.waterMesh = new THREE.Mesh(this.waterGeo, waterAssets.material);
     this.waterMesh.position.y = TERRAIN_WATER_LEVEL;
+    this.waterMesh.renderOrder = 2;
     this.scene.add(this.waterMesh);
 
     this.disposables.push(
@@ -651,12 +650,12 @@ export class GameRenderer {
         b = b * (1 - mf) + 0.28 * mf;
       }
 
-      // Riverbank gravel & dark riverbed underwater
+      // Riverbank dark muddy rim matching Mud_PuddleBank
       if (t.riverFactor > 0.05) {
         const rv = Math.min(1, t.riverFactor);
-        r = r * (1 - rv) + 0.36 * rv;
-        g = g * (1 - rv) + 0.52 * rv;
-        b = b * (1 - rv) + 0.58 * rv;
+        r = r * (1 - rv) + 0.28 * rv;
+        g = g * (1 - rv) + 0.23 * rv;
+        b = b * (1 - rv) + 0.19 * rv;
       }
 
       col.setXYZ(i, r, g, b);
@@ -666,7 +665,7 @@ export class GameRenderer {
     col.needsUpdate = true;
     this.floorGeo.computeVertexNormals();
 
-    // Update RGBA depth & shoreline foam on water mesh so water disappears cleanly under land
+    // Update RGBA depth on water mesh to match Mud_PuddleWet dark mirror water
     const wPos = this.waterGeo.attributes.position as THREE.BufferAttribute;
     const wCol = this.waterColorAttr;
     for (let i = 0; i < wPos.count; i += 1) {
@@ -674,17 +673,12 @@ export class GameRenderer {
       const wz = snapZ + wPos.getZ(i);
       const depth = TERRAIN_WATER_LEVEL - getTerrainHeight(wx, wz, seed);
       if (depth <= -0.02) {
-        wCol.setXYZW(i, 0.1, 0.25, 0.32, 0);
-      } else if (depth < 0.18) {
-        const s = Math.max(0, Math.min(1, (depth + 0.02) / 0.2));
-        const foam = 1 - Math.abs(s - 0.38) * 1.4;
-        const f = Math.max(0, Math.min(1, foam));
-        const r = 0.22 + f * 0.4;
-        const g = 0.44 + f * 0.36;
-        const b = 0.52 + f * 0.34;
-        wCol.setXYZW(i, r, g, b, s * 0.84);
+        wCol.setXYZW(i, 0.05, 0.06, 0.08, 0);
+      } else if (depth < 0.12) {
+        const s = Math.max(0, Math.min(1, (depth + 0.02) / 0.14));
+        wCol.setXYZW(i, 0.08, 0.08, 0.09, s * 0.96);
       } else {
-        wCol.setXYZW(i, 0.16, 0.36, 0.44, 0.9);
+        wCol.setXYZW(i, 0.03, 0.05, 0.08, 0.99);
       }
     }
     wCol.needsUpdate = true;
@@ -863,6 +857,7 @@ export class GameRenderer {
     const seed = state.chunkMap.seed;
     for (let i = 0; i < props.length; i += 1) {
       const p = props[i];
+      if (p.destroyed) continue;
       const cfg = MAP_PROPS[p.typeId];
       const group = this.propGroups.get(p.typeId);
       if (!group) continue;
@@ -1483,7 +1478,7 @@ export class GameRenderer {
     const shadowMaterial = new THREE.MeshBasicMaterial({
       color: 0x020617,
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.42,
       depthWrite: false,
     });
     const shadow = new THREE.Mesh(shadowGeometry, shadowMaterial);
@@ -1688,6 +1683,13 @@ export class GameRenderer {
           ev.y + getTerrainHeight(ev.x, ev.z, this.lastHealSeed),
           ev.z,
         );
+      } else if (ev.kind === 'tree_break') {
+        this.particles.emitTreeBreak(
+          ev.x,
+          ev.y + getTerrainHeight(ev.x, ev.z, this.lastHealSeed),
+          ev.z,
+          ev.scale,
+        );
       }
     }
     this.lastVfxSeq = latestSeq;
@@ -1746,12 +1748,10 @@ export class GameRenderer {
     this.moonLight.intensity = 1.3 - fogProgress * (isHard ? 0.45 : 0.22);
     this.hemiLight.intensity = 0.92 - fogProgress * (isHard ? 0.3 : 0.14);
 
-    // Animate flowing forest river ripples & albedo streaks
+    // Animate flowing forest puddle-mirror river ripples
     if (dt > 0) {
-      this.waterNormalTex.offset.y -= dt * 0.22;
-      this.waterNormalTex.offset.x += dt * 0.05;
-      this.waterMapTex.offset.y -= dt * 0.12;
-      this.waterMapTex.offset.x += dt * 0.02;
+      this.waterNormalTex.offset.y -= dt * 0.18;
+      this.waterNormalTex.offset.x += dt * 0.04;
     }
 
     for (let i = 0; i < state.vehicles.length; i += 1) {
@@ -1768,9 +1768,11 @@ export class GameRenderer {
 
       sampleTerrain(vehicle.position.x, vehicle.position.z, seed, this.terrainTmp);
       const vehGroundY = this.terrainTmp.height;
-      const vehRideY = Math.max(vehGroundY, TERRAIN_WATER_LEVEL - 0.18);
+      const inWater = vehicle.inRiver || (TERRAIN_WATER_LEVEL - vehGroundY) > 0.14;
+      const vehRideY = Math.max(vehGroundY, TERRAIN_WATER_LEVEL - 0.34);
       visual.root.position.set(vehicle.position.x, vehRideY, vehicle.position.z);
       visual.root.rotation.y = vehicle.heading;
+      visual.shadow.visible = !inWater;
       visual.shadow.position.y = Math.max(vehGroundY, TERRAIN_WATER_LEVEL) - vehRideY + 0.03;
 
       const fwdX = -Math.sin(vehicle.heading);
@@ -1798,6 +1800,7 @@ export class GameRenderer {
       const fwdSpeed = vehicle.velocity.x * fwdX + vehicle.velocity.z * fwdZ;
       visual.wheelSpin -= (fwdSpeed / VAN_WHEEL_RADIUS) * dt;
       for (let w = 0; w < visual.wheelMeshes.length; w += 1) {
+        visual.wheelMeshes[w].visible = !inWater;
         visual.wheelMeshes[w].rotation.x = visual.wheelSpin;
       }
 

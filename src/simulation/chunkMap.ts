@@ -27,6 +27,9 @@ export interface MapPropInstance {
   isTree: boolean;
   isMud: boolean;
   blocksBullets: boolean;
+  hp: number;
+  maxHp: number;
+  destroyed: boolean;
 }
 
 export interface MapChunk {
@@ -44,6 +47,7 @@ export interface ChunkMapState {
   activeProps: MapPropInstance[];
   activeHealthPickups: HealthPickupInstance[];
   collectedPickupIds: Set<number>;
+  destroyedPropIds: Set<number>;
 }
 
 const TOTAL_PROP_WEIGHT = MAP_PROP_IDS.reduce(
@@ -152,6 +156,9 @@ function generateChunk(seed: number, cx: number, cz: number): MapChunk {
       isTree: cfg.isTree,
       isMud: cfg.isMud,
       blocksBullets: cfg.blocksBullets,
+      hp: cfg.treeHp ?? 0,
+      maxHp: cfg.treeHp ?? 0,
+      destroyed: false,
     });
   }
 
@@ -202,6 +209,7 @@ export function createChunkMap(seed = MAP_CONFIG.defaultSeed): ChunkMapState {
     activeProps: [],
     activeHealthPickups: [],
     collectedPickupIds: new Set(),
+    destroyedPropIds: new Set(),
   };
 }
 
@@ -211,6 +219,7 @@ export function resetChunkMap(
 ): void {
   map.chunks.clear();
   map.collectedPickupIds.clear();
+  map.destroyedPropIds.clear();
   map.activeProps = [];
   map.activeHealthPickups = [];
   map.version += 1;
@@ -260,7 +269,14 @@ export function syncActiveChunks(
     const pickups: HealthPickupInstance[] = [];
     for (const chunk of map.chunks.values()) {
       for (let i = 0; i < chunk.props.length; i += 1) {
-        flat.push(chunk.props[i]);
+        const prop = chunk.props[i];
+        if (map.destroyedPropIds.has(prop.id)) {
+          prop.destroyed = true;
+          prop.isSolid = false;
+          prop.blocksBullets = false;
+          continue;
+        }
+        flat.push(prop);
       }
       if (chunk.healthPickup) {
         const hp = chunk.healthPickup;

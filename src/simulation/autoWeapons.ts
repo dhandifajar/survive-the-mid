@@ -2,8 +2,10 @@ import { MONSTERS } from '../data/monsters';
 import {
   AUTO_WEAPON_STATS,
   LIGHTNING_POOL_SIZE,
+  MAX_ITEM_LEVEL,
   MAX_ORBIT_TORCHES,
 } from '../data/upgrades';
+import { forEachPropInArea, type MapPropInstance } from './chunkMap';
 import type {
   EnemyState,
   LightningBoltFx,
@@ -87,6 +89,11 @@ export function stepAutoWeapons(
   state: SimulationState,
   dt: number,
   onEnemyKilled: (state: SimulationState, enemy: EnemyState) => void,
+  onTreeDamaged?: (
+    state: SimulationState,
+    prop: MapPropInstance,
+    damage: number,
+  ) => void,
 ): void {
   const bolts = state.lightningBolts;
   for (let i = 0; i < bolts.length; i += 1) {
@@ -150,6 +157,25 @@ export function stepAutoWeapons(
             }
           }
         }
+
+        // MAX-level Side Saw cuts through trees!
+        if (onTreeDamaged && sawLvl >= MAX_ITEM_LEVEL) {
+          forEachPropInArea(
+            state.chunkMap,
+            v.position.x,
+            v.position.z,
+            radius + 1.0,
+            (prop) => {
+              if (!prop.isTree || prop.destroyed) return;
+              const dx = prop.x - v.position.x;
+              const dz = prop.z - v.position.z;
+              const radSum = radius + prop.radius + 0.6;
+              if (dx * dx + dz * dz <= radSum * radSum) {
+                onTreeDamaged(state, prop, damage);
+              }
+            },
+          );
+        }
       }
     }
 
@@ -207,6 +233,19 @@ export function stepAutoWeapons(
               onEnemyKilled(state, enemy);
             }
           }
+        }
+
+        // MAX-level Orbit Torch burns down touching trees!
+        if (onTreeDamaged && torchLvl >= MAX_ITEM_LEVEL) {
+          forEachPropInArea(state.chunkMap, tx, tz, hitR + 0.8, (prop) => {
+            if (!prop.isTree || prop.destroyed) return;
+            const dx = prop.x - tx;
+            const dz = prop.z - tz;
+            const radSum = hitR + prop.radius + 0.45;
+            if (dx * dx + dz * dz <= radSum * radSum) {
+              onTreeDamaged(state, prop, damage * dt * 4.5);
+            }
+          });
         }
       }
     } else {
@@ -278,6 +317,25 @@ export function stepAutoWeapons(
           target.hitFlashTimer = 0.14;
           if (target.hp <= 0) {
             onEnemyKilled(state, target);
+          }
+
+          // MAX-level Tesla Coil shatters nearby trees!
+          if (onTreeDamaged && teslaLvl >= MAX_ITEM_LEVEL) {
+            forEachPropInArea(
+              state.chunkMap,
+              target.position.x,
+              target.position.z,
+              2.2,
+              (prop) => {
+                if (!prop.isTree || prop.destroyed) return;
+                const pdx = prop.x - target.position.x;
+                const pdz = prop.z - target.position.z;
+                const rSum = 2.2 + prop.radius;
+                if (pdx * pdx + pdz * pdz <= rSum * rSum) {
+                  onTreeDamaged(state, prop, damage);
+                }
+              },
+            );
           }
 
           originX = target.position.x;

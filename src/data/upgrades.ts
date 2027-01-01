@@ -125,7 +125,7 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Damage +22%, tembak lebih cepat & +6 peluru.',
       'Damage +46%, tembak lebih cepat & +12 peluru.',
       'Damage +74%, tembak lebih cepat & +18 peluru.',
-      'MAX: Damage +110%, laju tinggi & +30 peluru.',
+      'MAX: Damage +110%, laju tinggi & +30 peluru. Bisa hancurkan pohon!',
     ],
   },
   {
@@ -138,7 +138,7 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Damage naik (14), jangkauan lebih luas & putaran lebih cepat.',
       'Damage naik (19), area lebih besar & dorongan lebih kuat.',
       'Damage naik (25), interval tebasan makin rapat.',
-      'MAX: Damage 34, radius 3.4m & hempasan keras.',
+      'MAX: Damage 34, radius 3.4m & hempasan keras. Bisa hancurkan pohon!',
     ],
   },
   {
@@ -151,7 +151,7 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Damage obor naik (18) & putaran lebih cepat.',
       'Tambah menjadi 3 obor keliling dengan damage 22.',
       'Tambah menjadi 4 obor keliling dengan damage 28.',
-      'MAX: 5 obor penuh mengitari kendaraan (damage 36).',
+      'MAX: 5 obor penuh mengitari kendaraan (damage 36). Bisa hancurkan pohon!',
     ],
   },
   {
@@ -164,7 +164,7 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Rantai 3 target, damage 22 & jeda lebih singkat.',
       'Rantai 4 target, damage 28 & jangkauan 14m.',
       'Rantai 5 target, damage 36 & jeda 1.1s.',
-      'MAX: Rantai 7 target, damage 48 & jeda 0.85s.',
+      'MAX: Rantai 7 target, damage 48 & jeda 0.85s. Bisa hancurkan pohon!',
     ],
   },
   {

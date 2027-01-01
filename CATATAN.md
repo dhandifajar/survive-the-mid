@@ -5,8 +5,8 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 ## Status Saat Ini
 
 * **Tahap aktif:** Tahap 1 — Versi Mini Solo
-* **Tugas terakhir selesai:** Tahap 1, Tugas 1.5 (Menu Utama, pilih durasi 10 menit, tingkat kesulitan `Mudah / Normal / Sulit`, timer hitung mundur, layar Jeda `Esc`/`II`, dan layar Hasil Menang/Kalah bergaya kertas cetak/perkamen)
-* **Tugas berikutnya:** Tahap 1, Tugas 1.6 (Rasa bermain & VFX dasar: audio sintesis Web Audio & polesan *hit feedback*)
+* **Tugas terakhir selesai:** Tahap 1, Tugas 1.6 (Audio sintesis Web Audio + revisi air cermin kubangan, jejak ban *ribbon* menyambung, roda tersembunyi di air, & senjata Lv MAX menghancurkan pohon)
+* **Tugas berikutnya:** Tahap 1, Tugas 1.7 (Uji teknis mabar / Spike Colyseus)
 
 ---
 
@@ -167,3 +167,9 @@ Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/bl
   * **Buff Health langka di terrain:** menambahkan `HEALTH_PICKUP_CONFIG` (`src/data/map.ts`: peluang `0.24`/chunk, jarak aman `18 m`), generasi deterministik di `chunkMap.ts` (persisten tidak respawn saat chunk di-*reload*, respawn saat `resetChunkMap`), pickup **`+25 HP` & `+6 Max HP` permanen** (`bonusMaxHp` aman saat upgrade `armor_plate`), visual **palang hijau zamrud 3D + halo berdenyut**, partikel `emitHeal()`, dan flash **`+HP BUFF!`** di `DriveHud`.
   * **Kabut menebal seiring waktu (ekstrem di mode Sulit):** menambahkan parameter kabut per kesulitan di `src/data/gameConfig.ts` (`fogMaxDensity`: Mudah `0.021`, Normal `0.0295`, **Sulit `0.044`** mulai 60 dtk), peredupan halus cahaya bulan/hemi sehingga lampu depan & obor makin krusial, serta badge **`KABUT TEBAL`** di `DriveHud`.
   * Verifikasi: `npm run build` exit 0 (`298ms`), `SIM_ISOLATION_CLEAN`, dan seluruh uji headless lulus (`riverCoveragePct: 3.65%`, `pickupCount: 32/121` = `26.4%`, persistensi & stacking `armor_plate` OK, kabut monoton).
+* Menyelesaikan 4 revisi screenshot uji main + **Tahap 1, Tugas 1.6 (Web Audio & *game feel*)**:
+  * **Air sungai mirip kubangan `Mud_PuddleWet` & roda tenggelam:** mengganti material air (`forestFloor.ts`, `gameRenderer.ts`) menjadi `MeshPhysicalMaterial` gelap mengilap dengan *clearcoat* (`0.78`, `roughness: 0.11`, riak *normal map* halus `0.28`), tepian lumpur gelap (`Mud_PuddleBank`), `renderOrder: 2`, serta menyembunyikan 4 roda & bayangan mobil saat masuk air (`vehRideY = Math.max(vehGroundY, TERRAIN_WATER_LEVEL - 0.34)`).
+  * **Trail jejak roda terhubung (*continuous ribbon*):** menulis ulang `src/render/tireTrackSystem.ts` menjadi *ribbon* 3D dinamis menyambung (1 draw call, pool `480` segmen tanpa GC), mengikuti lereng bukit, berbagi alpha simpul sehingga bebas celah/putus saat belok tajam, dan berwarna gelap natural sesuai permukaan (kering/lumpur/basah/drift).
+  * **Senjata Lv MAX (`5`) menghancurkan pohon:** menambahkan `treeHp` (`beringin: 95`, `pine: 60`, `dead: 50`) di `src/data/map.ts`, `destroyedPropIds` di `chunkMap.ts`, `canDestroyTrees` di `bulletPool.ts`, `damageTreeProp()` di `world.ts`, penghancuran pohon oleh **Senapan Mesin, Gergaji Samping, Obor Keliling, & Kumparan Petir Lv 5** (`autoWeapons.ts`), pembaruan deskripsi Lv 5 (`upgrades.ts`), serta partikel serpihan kayu & daun (`emitTreeBreak()`).
+  * **Audio sintesis dasar Web Audio (Tugas `1.6`):** membuat `src/render/soundSystem.ts` (nol file audio eksternal, *compressor* + *rate limit* anti-kliping) untuk tembakan, hit, kill, tabrakan, *slam* boss, XP (*streak pitch*), *heal*, pohon tumbang, petir, *boost*, naik level pentatonik Nusantara, menang/kalah, & klik UI, lengkap dengan tombol **`AUDIO: ON/OFF`** di menu Jeda & **`SFX ON/OFF`** di `StressControls` yang sinkron.
+  * Verifikasi: `npm run build` exit 0 (`484ms`), `SIM_ISOLATION_CLEAN`, dan seluruh uji headless lulus (`ALL_TREE_AND_TASK16_TESTS_PASSED`: Lv 1 tidak merusak pohon, Lv 5 MG/Gergaji/Obor menghancurkan pohon + VFX `tree_break`, persisten saat reload chunk, respawn saat reset).

@@ -1,171 +1,221 @@
 import * as THREE from 'three';
-import { sampleTerrain, type TerrainSample } from '../simulation/terrain';
+import { getTerrainHeight } from '../simulation/terrain';
 import type { VehicleState } from '../simulation/types';
 
-const TRACK_CAPACITY = 360; // 180 pairs of rear wheel marks
+const MAX_SEGMENTS = 480; // continuous quad segments (2880 verts max, 1 draw call)
+const VERTS_PER_SEG = 6;
 const TRACK_LIFE = 11.0;
-const TRACK_FADE_TAIL = 2.5;
-const TRACK_SPACING = 0.62;
+const TRACK_FADE_TAIL = 2.8;
+const TRACK_SPACING = 0.32;
 const REAR_OFFSET = -1.15;
 const HALF_TRACK_WIDTH = 0.78;
+const RIBBON_HALF_WIDTH = 0.17;
+const TELEPORT_BREAK_DIST = 6.0;
 
-interface TrackSlot {
+interface RibbonSegment {
   active: boolean;
-  x: number;
-  y: number;
-  z: number;
-  heading: number;
-  pitch: number;
-  roll: number;
-  age: number;
-  width: number;
-  length: number;
+  // Previous (start) edge left/right
+  x0L: number;
+  y0L: number;
+  z0L: number;
+  x0R: number;
+  y0R: number;
+  z0R: number;
+  // Current (end) edge left/right
+  x1L: number;
+  y1L: number;
+  z1L: number;
+  x1R: number;
+  y1R: number;
+  z1R: number;
+  // Ages tracked per node so adjacent segments match alpha with zero seams
+  age0: number;
+  age1: number;
+  r0: number;
+  g0: number;
+  b0: number;
+  a0: number;
+  r1: number;
+  g1: number;
+  b1: number;
+  a1: number;
+}
+
+interface WheelEdgeState {
+  hasPrev: boolean;
+  xL: number;
+  yL: number;
+  zL: number;
+  xR: number;
+  yR: number;
+  zR: number;
   r: number;
   g: number;
   b: number;
+  a: number;
 }
 
-interface VehicleTrackCursor {
-  initialized: boolean;
+interface VehicleRibbonCursor {
   lastX: number;
   lastZ: number;
   wetTimer: number;
+  left: WheelEdgeState;
+  right: WheelEdgeState;
 }
 
-function createTreadTexture(): THREE.CanvasTexture {
-  const size = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, size, size);
+function emptyEdge(): WheelEdgeState {
+  return {
+    hasPrev: false,
+    xL: 0,
+    yL: 0,
+    zL: 0,
+    xR: 0,
+    yR: 0,
+    zR: 0,
+    r: 0.09,
+    g: 0.08,
+    b: 0.06,
+    a: 0.42,
+  };
+}
 
-  // Soft outer fade along length (y) so stamped segments join seamlessly
-  const grad = ctx.createLinearGradient(0, 0, 0, size);
-  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0)');
-  grad.addColorStop(0.18, 'rgba(255, 255, 255, 0.92)');
-  grad.addColorStop(0.82, 'rgba(255, 255, 255, 0.92)');
-  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
-
-  ctx.fillStyle = grad;
-  // Twin tire tread bars
-  ctx.fillRect(10, 0, 17, size);
-  ctx.fillRect(37, 0, 17, size);
-
-  // Subtle chevron notches
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-  for (let y = 6; y < size; y += 14) {
-    ctx.fillRect(8, y, 21, 3);
-    ctx.fillRect(35, y + 4, 21, 3);
+function fadeAlpha(age: number, baseAlpha: number): number {
+  const remaining = TRACK_LIFE - age;
+  if (remaining <= 0) return 0;
+  if (remaining < TRACK_FADE_TAIL) {
+    return baseAlpha * (remaining / TRACK_FADE_TAIL);
   }
-  ctx.globalCompositeOperation = 'source-over';
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.needsUpdate = true;
-  return tex;
+  return baseAlpha;
 }
 
 export class TireTrackSystem {
-  private readonly slots: TrackSlot[];
-  private readonly mesh: THREE.InstancedMesh;
-  private readonly dummy = new THREE.Object3D();
-  private readonly colorTmp = new THREE.Color();
-  private readonly cursors = new Map<string, VehicleTrackCursor>();
-  private readonly terrainTmp: TerrainSample = {
-    height: 0,
-    riverFactor: 0,
-    roadFactor: 0,
-    mudFactor: 0,
-    slopeX: 0,
-    slopeZ: 0,
-  };
-  private readonly disposables: Array<{ dispose: () => void }> = [];
-  private cursorIdx = 0;
+  private readonly segments: RibbonSegment[];
+  private readonly positions: Float32Array;
+  private readonly colors: Float32Array;
+  private readonly geometry: THREE.BufferGeometry;
+  private readonly material: THREE.MeshBasicMaterial;
+  private readonly mesh: THREE.Mesh;
+  private readonly cursors = new Map<string, VehicleRibbonCursor>();
+  private nextSlot = 0;
 
   constructor(scene: THREE.Scene) {
-    this.slots = new Array(TRACK_CAPACITY);
-    for (let i = 0; i < TRACK_CAPACITY; i += 1) {
-      this.slots[i] = {
+    this.segments = new Array(MAX_SEGMENTS);
+    for (let i = 0; i < MAX_SEGMENTS; i += 1) {
+      this.segments[i] = {
         active: false,
-        x: 0,
-        y: 0,
-        z: 0,
-        heading: 0,
-        pitch: 0,
-        roll: 0,
-        age: 0,
-        width: 0.42,
-        length: 0.88,
-        r: 0.14,
-        g: 0.11,
-        b: 0.08,
+        x0L: 0,
+        y0L: 0,
+        z0L: 0,
+        x0R: 0,
+        y0R: 0,
+        z0R: 0,
+        x1L: 0,
+        y1L: 0,
+        z1L: 0,
+        x1R: 0,
+        y1R: 0,
+        z1R: 0,
+        age0: 0,
+        age1: 0,
+        r0: 0.09,
+        g0: 0.08,
+        b0: 0.06,
+        a0: 0.42,
+        r1: 0.09,
+        g1: 0.08,
+        b1: 0.06,
+        a1: 0.42,
       };
     }
 
-    const geo = new THREE.PlaneGeometry(1, 1);
-    geo.rotateX(-Math.PI / 2);
-    const treadTex = createTreadTexture();
-    const mat = new THREE.MeshBasicMaterial({
-      map: treadTex,
+    const totalVerts = MAX_SEGMENTS * VERTS_PER_SEG;
+    this.positions = new Float32Array(totalVerts * 3);
+    this.colors = new Float32Array(totalVerts * 4);
+
+    this.geometry = new THREE.BufferGeometry();
+    const posAttr = new THREE.BufferAttribute(this.positions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    const colAttr = new THREE.BufferAttribute(this.colors, 4);
+    colAttr.setUsage(THREE.DynamicDrawUsage);
+    this.geometry.setAttribute('position', posAttr);
+    this.geometry.setAttribute('color', colAttr);
+    this.geometry.setDrawRange(0, 0);
+
+    this.material = new THREE.MeshBasicMaterial({
+      vertexColors: true,
       transparent: true,
-      opacity: 0.58,
       depthWrite: false,
+      side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
 
-    this.mesh = new THREE.InstancedMesh(geo, mat, TRACK_CAPACITY);
-    this.mesh.count = 0;
+    this.mesh = new THREE.Mesh(this.geometry, this.material);
     this.mesh.frustumCulled = false;
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    for (let i = 0; i < TRACK_CAPACITY; i += 1) {
-      this.mesh.setColorAt(i, this.colorTmp.setRGB(0.14, 0.11, 0.08));
-    }
-    if (this.mesh.instanceColor) {
-      this.mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
-    }
-
+    this.mesh.renderOrder = 1;
     scene.add(this.mesh);
-    this.disposables.push(geo, treadTex, mat);
   }
 
-  private stampMark(
-    x: number,
-    z: number,
-    heading: number,
+  private pushWheelPoint(
+    edge: WheelEdgeState,
+    cx: number,
+    cz: number,
+    rightX: number,
+    rightZ: number,
+    halfWidth: number,
     seed: number,
     r: number,
     g: number,
     b: number,
-    width: number,
-    length: number,
+    a: number,
   ): void {
-    const t = sampleTerrain(x, z, seed, this.terrainTmp);
-    const fwdX = -Math.sin(heading);
-    const fwdZ = -Math.cos(heading);
-    const rightX = Math.cos(heading);
-    const rightZ = -Math.sin(heading);
+    const xL = cx - rightX * halfWidth;
+    const zL = cz - rightZ * halfWidth;
+    const xR = cx + rightX * halfWidth;
+    const zR = cz + rightZ * halfWidth;
+    const yL = getTerrainHeight(xL, zL, seed) + 0.04;
+    const yR = getTerrainHeight(xR, zR, seed) + 0.04;
 
-    const slopeFwd = t.slopeX * fwdX + t.slopeZ * fwdZ;
-    const slopeRight = t.slopeX * rightX + t.slopeZ * rightZ;
+    if (edge.hasPrev) {
+      const seg = this.segments[this.nextSlot];
+      this.nextSlot = (this.nextSlot + 1) % MAX_SEGMENTS;
+      seg.active = true;
+      seg.x0L = edge.xL;
+      seg.y0L = edge.yL;
+      seg.z0L = edge.zL;
+      seg.x0R = edge.xR;
+      seg.y0R = edge.yR;
+      seg.z0R = edge.zR;
+      seg.x1L = xL;
+      seg.y1L = yL;
+      seg.z1L = zL;
+      seg.x1R = xR;
+      seg.y1R = yR;
+      seg.z1R = zR;
+      seg.age0 = 0;
+      seg.age1 = 0;
+      seg.r0 = edge.r;
+      seg.g0 = edge.g;
+      seg.b0 = edge.b;
+      seg.a0 = edge.a;
+      seg.r1 = r;
+      seg.g1 = g;
+      seg.b1 = b;
+      seg.a1 = a;
+    }
 
-    const slot = this.slots[this.cursorIdx];
-    this.cursorIdx = (this.cursorIdx + 1) % TRACK_CAPACITY;
-    slot.active = true;
-    slot.x = x;
-    slot.y = t.height + 0.045;
-    slot.z = z;
-    slot.heading = heading;
-    slot.pitch = Math.atan(slopeFwd);
-    slot.roll = -Math.atan(slopeRight);
-    slot.age = 0;
-    slot.width = width;
-    slot.length = length;
-    slot.r = r;
-    slot.g = g;
-    slot.b = b;
+    edge.hasPrev = true;
+    edge.xL = xL;
+    edge.yL = yL;
+    edge.zL = zL;
+    edge.xR = xR;
+    edge.yR = yR;
+    edge.zR = zR;
+    edge.r = r;
+    edge.g = g;
+    edge.b = b;
+    edge.a = a;
   }
 
   public update(
@@ -179,10 +229,11 @@ export class TireTrackSystem {
         let cur = this.cursors.get(v.id);
         if (!cur) {
           cur = {
-            initialized: false,
             lastX: v.position.x,
             lastZ: v.position.z,
             wetTimer: 0,
+            left: emptyEdge(),
+            right: emptyEdge(),
           };
           this.cursors.set(v.id, cur);
         }
@@ -194,14 +245,8 @@ export class TireTrackSystem {
         }
 
         if (v.destroyed || v.inRiver) {
-          cur.lastX = v.position.x;
-          cur.lastZ = v.position.z;
-          cur.initialized = true;
-          continue;
-        }
-
-        if (!cur.initialized) {
-          cur.initialized = true;
+          cur.left.hasPrev = false;
+          cur.right.hasPrev = false;
           cur.lastX = v.position.x;
           cur.lastZ = v.position.z;
           continue;
@@ -210,7 +255,16 @@ export class TireTrackSystem {
         const dx = v.position.x - cur.lastX;
         const dz = v.position.z - cur.lastZ;
         const dist = Math.hypot(dx, dz);
-        if (dist >= TRACK_SPACING) {
+
+        if (dist > TELEPORT_BREAK_DIST) {
+          cur.left.hasPrev = false;
+          cur.right.hasPrev = false;
+          cur.lastX = v.position.x;
+          cur.lastZ = v.position.z;
+          continue;
+        }
+
+        if (!cur.left.hasPrev || dist >= TRACK_SPACING) {
           cur.lastX = v.position.x;
           cur.lastZ = v.position.z;
 
@@ -220,106 +274,142 @@ export class TireTrackSystem {
           const rightZ = -Math.sin(v.heading);
 
           const isDriftOrBoost = v.isBoosting || Math.abs(v.steerAngle) > 0.35;
-          let r = 0.24;
-          let g = 0.2;
-          let b = 0.14;
-          let width = 0.4;
+          let r = 0.09;
+          let g = 0.08;
+          let b = 0.06;
+          let a = 0.42;
+          let hw = RIBBON_HALF_WIDTH;
+
           if (v.inMud) {
-            r = 0.14;
-            g = 0.09;
-            b = 0.05;
-            width = 0.5;
+            r = 0.07;
+            g = 0.05;
+            b = 0.03;
+            a = 0.62;
+            hw = 0.21;
           } else if (cur.wetTimer > 0) {
-            r = 0.09;
-            g = 0.13;
-            b = 0.16;
-            width = 0.46;
-          } else if (isDriftOrBoost) {
-            r = 0.08;
+            r = 0.04;
             g = 0.07;
-            b = 0.06;
-            width = 0.48;
+            b = 0.09;
+            a = 0.58;
+            hw = 0.19;
+          } else if (isDriftOrBoost) {
+            r = 0.04;
+            g = 0.04;
+            b = 0.04;
+            a = 0.58;
+            hw = 0.2;
           }
 
           const rx = v.position.x + fwdX * REAR_OFFSET;
           const rz = v.position.z + fwdZ * REAR_OFFSET;
-          const len = Math.max(0.82, Math.min(1.35, dist * 1.18));
 
-          this.stampMark(
+          this.pushWheelPoint(
+            cur.left,
             rx - rightX * HALF_TRACK_WIDTH,
             rz - rightZ * HALF_TRACK_WIDTH,
-            v.heading,
+            rightX,
+            rightZ,
+            hw,
             terrainSeed,
             r,
             g,
             b,
-            width,
-            len,
+            a,
           );
-          this.stampMark(
+          this.pushWheelPoint(
+            cur.right,
             rx + rightX * HALF_TRACK_WIDTH,
             rz + rightZ * HALF_TRACK_WIDTH,
-            v.heading,
+            rightX,
+            rightZ,
+            hw,
             terrainSeed,
             r,
             g,
             b,
-            width,
-            len,
+            a,
           );
         }
       }
     }
 
-    let writeIdx = 0;
-    for (let i = 0; i < this.slots.length; i += 1) {
-      const s = this.slots[i];
+    const pos = this.positions;
+    const col = this.colors;
+    let pCur = 0;
+    let cCur = 0;
+    let vertCount = 0;
+
+    for (let i = 0; i < MAX_SEGMENTS; i += 1) {
+      const s = this.segments[i];
       if (!s.active) continue;
       if (dt > 0) {
-        s.age += dt;
-        if (s.age >= TRACK_LIFE) {
+        s.age0 += dt;
+        s.age1 += dt;
+        if (s.age1 >= TRACK_LIFE) {
           s.active = false;
           continue;
         }
       }
 
-      const remaining = TRACK_LIFE - s.age;
-      const fade =
-        remaining < TRACK_FADE_TAIL
-          ? Math.max(0, remaining / TRACK_FADE_TAIL)
-          : 1;
+      const al0 = fadeAlpha(s.age0, s.a0);
+      const al1 = fadeAlpha(s.age1, s.a1);
+      if (al0 <= 0.004 && al1 <= 0.004) {
+        continue;
+      }
 
-      this.dummy.position.set(s.x, s.y, s.z);
-      this.dummy.rotation.order = 'YXZ';
-      this.dummy.rotation.set(s.pitch, s.heading, s.roll);
-      this.dummy.scale.set(s.width * fade, 1, s.length);
-      this.dummy.updateMatrix();
-      this.mesh.setMatrixAt(writeIdx, this.dummy.matrix);
-      this.colorTmp.setRGB(s.r, s.g, s.b);
-      this.mesh.setColorAt(writeIdx, this.colorTmp);
-      writeIdx += 1;
+      // Triangle 1: (0L, 1L, 0R)
+      pos[pCur] = s.x0L;
+      pos[pCur + 1] = s.y0L;
+      pos[pCur + 2] = s.z0L;
+      pos[pCur + 3] = s.x1L;
+      pos[pCur + 4] = s.y1L;
+      pos[pCur + 5] = s.z1L;
+      pos[pCur + 6] = s.x0R;
+      pos[pCur + 7] = s.y0R;
+      pos[pCur + 8] = s.z0R;
+
+      // Triangle 2: (0R, 1L, 1R)
+      pos[pCur + 9] = s.x0R;
+      pos[pCur + 10] = s.y0R;
+      pos[pCur + 11] = s.z0R;
+      pos[pCur + 12] = s.x1L;
+      pos[pCur + 13] = s.y1L;
+      pos[pCur + 14] = s.z1L;
+      pos[pCur + 15] = s.x1R;
+      pos[pCur + 16] = s.y1R;
+      pos[pCur + 17] = s.z1R;
+      pCur += 18;
+
+      // RGBA colors for Triangle 1
+      col[cCur] = s.r0; col[cCur + 1] = s.g0; col[cCur + 2] = s.b0; col[cCur + 3] = al0;
+      col[cCur + 4] = s.r1; col[cCur + 5] = s.g1; col[cCur + 6] = s.b1; col[cCur + 7] = al1;
+      col[cCur + 8] = s.r0; col[cCur + 9] = s.g0; col[cCur + 10] = s.b0; col[cCur + 11] = al0;
+      // RGBA colors for Triangle 2
+      col[cCur + 12] = s.r0; col[cCur + 13] = s.g0; col[cCur + 14] = s.b0; col[cCur + 15] = al0;
+      col[cCur + 16] = s.r1; col[cCur + 17] = s.g1; col[cCur + 18] = s.b1; col[cCur + 19] = al1;
+      col[cCur + 20] = s.r1; col[cCur + 21] = s.g1; col[cCur + 22] = s.b1; col[cCur + 23] = al1;
+      cCur += 24;
+
+      vertCount += VERTS_PER_SEG;
     }
 
-    this.mesh.count = writeIdx;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) {
-      this.mesh.instanceColor.needsUpdate = true;
-    }
+    (this.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (this.geometry.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+    this.geometry.setDrawRange(0, vertCount);
   }
 
   public clear(): void {
-    for (let i = 0; i < this.slots.length; i += 1) {
-      this.slots[i].active = false;
+    for (let i = 0; i < MAX_SEGMENTS; i += 1) {
+      this.segments[i].active = false;
     }
     this.cursors.clear();
-    this.mesh.count = 0;
-    this.mesh.instanceMatrix.needsUpdate = true;
+    this.nextSlot = 0;
+    this.geometry.setDrawRange(0, 0);
   }
 
   public dispose(): void {
-    for (let i = 0; i < this.disposables.length; i += 1) {
-      this.disposables[i].dispose();
-    }
-    this.disposables.length = 0;
+    this.geometry.dispose();
+    this.material.dispose();
+    this.mesh.removeFromParent();
   }
 }

@@ -18,6 +18,7 @@ export interface MapPropConfig {
   collisionRadius: number;
   canopyRadius: number;
   canopyHeight: number;
+  treeHp?: number;
   minScale: number;
   maxScale: number;
   shadowRadius: number;
@@ -46,6 +47,7 @@ export const MAP_PROPS: Record<MapPropTypeId, MapPropConfig> = {
     collisionRadius: 0.95,
     canopyRadius: 3.8,
     canopyHeight: 4.5,
+    treeHp: 95,
     minScale: 0.85,
     maxScale: 1.15,
     shadowRadius: 2.6,
@@ -62,6 +64,7 @@ export const MAP_PROPS: Record<MapPropTypeId, MapPropConfig> = {
     collisionRadius: 0.7,
     canopyRadius: 2.3,
     canopyHeight: 3.8,
+    treeHp: 60,
     minScale: 0.85,
     maxScale: 1.2,
     shadowRadius: 1.65,
@@ -78,6 +81,7 @@ export const MAP_PROPS: Record<MapPropTypeId, MapPropConfig> = {
     collisionRadius: 0.65,
     canopyRadius: 2.0,
     canopyHeight: 3.2,
+    treeHp: 50,
     minScale: 0.85,
     maxScale: 1.15,
     shadowRadius: 1.3,

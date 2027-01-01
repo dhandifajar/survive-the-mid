@@ -9,6 +9,7 @@ import { GameRenderer } from './render/gameRenderer';
 import { GpuWarning } from './render/gpuWarning';
 import { LevelUpModal } from './render/levelUpModal';
 import { MenuOverlay } from './render/menuOverlay';
+import { SoundSystem } from './render/soundSystem';
 import { StressControls } from './render/stressControls';
 import type { Vec2 } from './simulation/types';
 import {
@@ -43,28 +44,46 @@ if (isSoftwareGpu) {
 }
 
 const fpsCounter = new FpsCounter(container);
+const soundSystem = new SoundSystem();
 let stressControls: StressControls | null = null;
 let menuOverlay: MenuOverlay | null = null;
 
+const handleToggleAudio = () => {
+  const enabled = soundSystem.toggleMuted();
+  stressControls?.setAudioEnabled(enabled);
+  menuOverlay?.setAudioEnabled(enabled);
+  if (enabled) {
+    soundSystem.unlock();
+    soundSystem.playUiClick();
+  }
+  return enabled;
+};
 const handleToggleVfx = () => {
   const next = !gameRenderer.isHighVfx();
   gameRenderer.setHighVfx(next);
   stressControls?.setVfxEnabled(next);
   menuOverlay?.setVfxEnabled(next);
+  soundSystem.playUiClick();
   return next;
 };
 const handleStart = (difficulty: DifficultyId, durationMinutes: number) => {
+  soundSystem.unlock();
+  soundSystem.playUiClick();
   startRun(state, difficulty, durationMinutes);
   stressControls?.setActiveCount(state.targetEnemyCount);
 };
 const handleRestart = () => {
+  soundSystem.unlock();
+  soundSystem.playUiClick();
   resetPrototypeRun(state);
   stressControls?.setActiveCount(state.targetEnemyCount);
 };
 const handleTogglePause = () => {
+  soundSystem.playUiClick();
   togglePauseRun(state);
 };
 const handleReturnToMenu = () => {
+  soundSystem.playUiClick();
   resetPrototypeRun(state);
   setGamePhase(state, 'menu');
   stressControls?.setActiveCount(state.targetEnemyCount);
@@ -77,14 +96,18 @@ menuOverlay = new MenuOverlay(
     onStart: handleStart,
     onResume: () => {
       if (state.phase === 'paused') {
+        soundSystem.playUiClick();
         setGamePhase(state, 'playing');
       }
     },
     onRestart: handleRestart,
     onReturnToMenu: handleReturnToMenu,
     onToggleVfx: handleToggleVfx,
+    onToggleAudio: handleToggleAudio,
+    onUiClick: () => soundSystem.playUiClick(),
   },
   gameRenderer.isHighVfx(),
+  !soundSystem.isMuted(),
 );
 menuOverlay.update(state);
 new GpuWarning(container, rendererInfo);
@@ -104,19 +127,23 @@ stressControls = new StressControls(
   container,
   state.targetEnemyCount,
   gameRenderer.isHighVfx(),
+  !soundSystem.isMuted(),
   (count) => setTargetEnemyCount(state, count),
   () => {
     spawnMiniBossNow(state);
   },
   handleToggleVfx,
+  handleToggleAudio,
   handleRestart,
 );
 const levelUpModal = new LevelUpModal(
   container,
   (idx) => {
+    soundSystem.playUiClick();
     chooseLevelUpUpgrade(state, idx);
   },
   () => {
+    soundSystem.playUiClick();
     rerollLevelUpChoices(state);
   },
 );
@@ -167,6 +194,7 @@ function loop(now: number): void {
   }
 
   stepSimulation(state, inputManager.getCommands(), dt);
+  soundSystem.updateFromState(state);
 
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;

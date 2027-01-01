@@ -376,6 +376,29 @@ export class ParticleSystem {
     }
   }
 
+  public emitTreeBreak(x: number, y: number, z: number, scale = 1): void {
+    const count = 14;
+    for (let i = 0; i < count; i += 1) {
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.4;
+      const spd = 2.8 + Math.random() * 5.2;
+      const isLeaf = i % 2 === 0;
+      this.spawn(
+        x + Math.cos(a) * 0.55,
+        y + (isLeaf ? 1.4 : 0.5) * Math.min(scale, 1.3),
+        z + Math.sin(a) * 0.55,
+        Math.cos(a) * spd,
+        (isLeaf ? 3.8 : 2.6) + Math.random() * 3.4,
+        Math.sin(a) * spd,
+        0.55 + Math.random() * 0.32,
+        (isLeaf ? 0.26 : 0.22) * Math.min(scale, 1.25),
+        isLeaf ? 6.5 : 15,
+        isLeaf ? 0.18 : 0.42,
+        isLeaf ? 0.48 : 0.27,
+        isLeaf ? 0.2 : 0.14,
+      );
+    }
+  }
+
   public update(dt: number, elapsed: number, focusX: number, focusZ: number): void {
     // Update action particles
     let writeIdx = 0;

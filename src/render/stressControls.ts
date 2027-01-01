@@ -5,6 +5,7 @@ export class StressControls {
   private readonly presetButtons = new Map<number, HTMLButtonElement>();
   private readonly bossButton: HTMLButtonElement;
   private readonly vfxButton: HTMLButtonElement;
+  private readonly audioButton: HTMLButtonElement;
   private readonly resetButton: HTMLButtonElement;
   private readonly cleanups: Array<() => void> = [];
 
@@ -12,9 +13,11 @@ export class StressControls {
     container: HTMLElement,
     initialTarget: number,
     initialVfx: boolean,
+    initialAudio: boolean,
     onSelectCount: (count: number) => void,
     onSpawnBoss: () => void,
     onToggleVfx: () => boolean,
+    onToggleAudio: () => boolean,
     onReset: () => void,
   ) {
     this.element = document.createElement('div');
@@ -55,6 +58,23 @@ export class StressControls {
       this.presetButtons.set(preset, btn);
       row1.appendChild(btn);
     }
+
+    this.audioButton = document.createElement('button');
+    this.audioButton.type = 'button';
+    this.audioButton.className = 'stress-btn is-audio';
+    this.setAudioEnabled(initialAudio);
+    const onAudioClick = () => {
+      const next = onToggleAudio();
+      this.setAudioEnabled(next);
+      this.audioButton.blur();
+    };
+    this.audioButton.addEventListener('pointerdown', preventMouseFire);
+    this.audioButton.addEventListener('click', onAudioClick);
+    this.cleanups.push(() => {
+      this.audioButton.removeEventListener('pointerdown', preventMouseFire);
+      this.audioButton.removeEventListener('click', onAudioClick);
+    });
+    row1.appendChild(this.audioButton);
 
     this.bossButton = document.createElement('button');
     this.bossButton.type = 'button';
@@ -121,6 +141,11 @@ export class StressControls {
   public setVfxEnabled(enabled: boolean): void {
     this.vfxButton.textContent = enabled ? 'VFX ON' : 'VFX OFF';
     this.vfxButton.classList.toggle('is-active', enabled);
+  }
+
+  public setAudioEnabled(enabled: boolean): void {
+    this.audioButton.textContent = enabled ? 'SFX ON' : 'SFX OFF';
+    this.audioButton.classList.toggle('is-active', enabled);
   }
 
   public dispose(): void {

@@ -12,6 +12,7 @@ export function createBulletPool(capacity: number): BulletState[] {
       radius: 0,
       damage: 0,
       remainingRange: 0,
+      canDestroyTrees: false,
     };
   }
   return pool;
@@ -29,6 +30,7 @@ export function spawnBullet(
   radius: number,
   damage: number,
   range: number,
+  canDestroyTrees = false,
 ): boolean {
   for (let i = 0; i < pool.length; i += 1) {
     const bullet = pool[i];
@@ -43,6 +45,7 @@ export function spawnBullet(
       bullet.radius = radius;
       bullet.damage = damage;
       bullet.remainingRange = range;
+      bullet.canDestroyTrees = canDestroyTrees;
       return true;
     }
   }

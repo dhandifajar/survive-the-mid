@@ -256,6 +256,17 @@ body {
   color: #fde68a;
 }
 
+.stress-btn.is-audio {
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+}
+
+.stress-btn.is-audio.is-active {
+  background: linear-gradient(180deg, rgba(6, 95, 70, 0.92), rgba(6, 78, 59, 0.94));
+  border-color: rgba(52, 211, 153, 0.9);
+  color: #ecfdf5;
+}
+
 /* ---------- TOP-CENTER XP & BOSS BAR ---------- */
 
 #top-center-dock {
@@ -1606,6 +1617,38 @@ body {
   border: 2px solid var(--comic-ink);
   box-shadow: 3px 3px 0 var(--comic-gold);
   transform: rotate(-1.2deg);
+}
+
+.comic-pause-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.comic-mini-toggle {
+  padding: 3px 9px;
+  background: var(--comic-emerald);
+  color: var(--comic-cream);
+  border: 2.5px solid var(--comic-ink);
+  box-shadow: 3px 3px 0 var(--comic-ink);
+  font-family: 'Courier New', monospace;
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  touch-action: manipulation;
+  transform: rotate(1deg) skewX(-5deg);
+  transition: transform 90ms ease, background 120ms ease;
+}
+
+.comic-mini-toggle:hover {
+  transform: translate(-1px, -1px) rotate(1deg) skewX(-5deg);
+}
+
+.comic-mini-toggle.is-muted {
+  background: #57534e;
+  color: #e7e5e4;
 }
 
 /* ---- Stacked Skewed Comic Boxes ---- */

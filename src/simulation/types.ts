@@ -16,7 +16,7 @@ export interface Vec2 {
   z: number;
 }
 
-export type VfxEventKind = 'hit' | 'kill' | 'ram' | 'slam' | 'xp' | 'heal';
+export type VfxEventKind = 'hit' | 'kill' | 'ram' | 'slam' | 'xp' | 'heal' | 'tree_break';
 
 export interface VfxEvent {
   seq: number;
@@ -147,6 +147,7 @@ export interface BulletState {
   radius: number;
   damage: number;
   remainingRange: number;
+  canDestroyTrees: boolean;
 }
 
 export interface EnemyState {

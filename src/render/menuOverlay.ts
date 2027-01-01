@@ -27,6 +27,8 @@ export interface MenuOverlayCallbacks {
   onRestart: () => void;
   onReturnToMenu: () => void;
   onToggleVfx: () => boolean;
+  onToggleAudio: () => boolean;
+  onUiClick?: () => void;
 }
 
 const ICONS = {
@@ -163,6 +165,7 @@ export class MenuOverlay {
   private readonly durationBtns = new Map<number, HTMLButtonElement>();
 
   private readonly pauseStatusEl: HTMLDivElement;
+  private readonly pauseAudioBtn: HTMLButtonElement;
   private readonly pauseVfxTitleEl: HTMLSpanElement;
   private readonly pauseVfxDescEl: HTMLSpanElement;
 
@@ -186,6 +189,7 @@ export class MenuOverlay {
     container: HTMLElement,
     callbacks: MenuOverlayCallbacks,
     initialHighVfx = true,
+    initialAudioEnabled = true,
   ) {
     // -------- HOME MENU (COMIC SPLIT: BOXY MENU + ACTION-MOVIE POSTER) --------
     this.menuEl = document.createElement('div');
@@ -408,11 +412,24 @@ export class MenuOverlay {
     const pauseTitle = document.createElement('h2');
     pauseTitle.className = 'comic-mega-title is-pause-title';
     pauseTitle.textContent = 'GAME PAUSED';
+    const pauseMetaRow = document.createElement('div');
+    pauseMetaRow.className = 'comic-pause-meta-row';
     this.pauseStatusEl = document.createElement('div');
     this.pauseStatusEl.className = 'comic-status-tape';
     this.pauseStatusEl.textContent = 'MODE NORMAL · SISA 10:00';
+    this.pauseAudioBtn = document.createElement('button');
+    this.pauseAudioBtn.type = 'button';
+    this.pauseAudioBtn.className = 'comic-mini-toggle';
+    this.pauseAudioBtn.addEventListener('click', () => {
+      const enabled = callbacks.onToggleAudio();
+      this.setAudioEnabled(enabled);
+      callbacks.onUiClick?.();
+      this.pauseAudioBtn.blur();
+    });
+    pauseMetaRow.appendChild(this.pauseStatusEl);
+    pauseMetaRow.appendChild(this.pauseAudioBtn);
     pauseBrand.appendChild(pauseTitle);
-    pauseBrand.appendChild(this.pauseStatusEl);
+    pauseBrand.appendChild(pauseMetaRow);
 
     const pauseStack = document.createElement('div');
     pauseStack.className = 'comic-menu-stack';
@@ -568,7 +585,13 @@ export class MenuOverlay {
     container.appendChild(this.resultEl);
 
     this.setVfxEnabled(initialHighVfx);
+    this.setAudioEnabled(initialAudioEnabled);
     this.syncSelectors();
+  }
+
+  public setAudioEnabled(enabled: boolean): void {
+    this.pauseAudioBtn.textContent = enabled ? 'AUDIO: ON' : 'AUDIO: OFF';
+    this.pauseAudioBtn.classList.toggle('is-muted', !enabled);
   }
 
   public setVfxEnabled(enabled: boolean): void {

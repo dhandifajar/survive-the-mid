@@ -170,8 +170,7 @@ export function createForestFloor(floorSize: number): ForestFloorAssets {
 }
 
 export interface RiverWaterAssets {
-  material: THREE.MeshStandardMaterial;
-  mapTex: THREE.CanvasTexture;
+  material: THREE.MeshPhysicalMaterial;
   normalTex: THREE.CanvasTexture;
   textures: THREE.CanvasTexture[];
 }
@@ -179,40 +178,24 @@ export interface RiverWaterAssets {
 export function createRiverWaterAssets(): RiverWaterAssets {
   const size = 128;
   const hField = new Float32Array(size * size);
-  const colorCanvas = document.createElement('canvas');
-  colorCanvas.width = size;
-  colorCanvas.height = size;
-  const cCtx = colorCanvas.getContext('2d')!;
-  const cImg = cCtx.createImageData(size, size);
 
   for (let y = 0; y < size; y += 1) {
     const v = y / size;
     for (let x = 0; x < size; x += 1) {
       const u = x / size;
-      const w1 = Math.sin(u * Math.PI * 6 + v * Math.PI * 4) * 0.42;
-      const w2 = Math.cos(u * Math.PI * 10 - v * Math.PI * 8) * 0.28;
-      const w3 = fbmTileable(u, v, 521) * 0.52;
-      const streak = Math.max(0, Math.sin(u * Math.PI * 14 + fbmTileable(u, v, 811) * 3.8));
-      const h = w1 + w2 + w3;
-      hField[y * size + x] = h;
-
-      // Dark teal-indigo forest water with subtle pale moonlit flow streaks
-      const sheen = Math.pow(streak, 3.2) * 0.5 + Math.max(0, h) * 0.16;
-      const p = (y * size + x) * 4;
-      cImg.data[p] = Math.min(255, Math.round(145 + sheen * 110));
-      cImg.data[p + 1] = Math.min(255, Math.round(175 + sheen * 80));
-      cImg.data[p + 2] = Math.min(255, Math.round(188 + sheen * 67));
-      cImg.data[p + 3] = 255;
+      const w1 = Math.sin(u * Math.PI * 6 + v * Math.PI * 4) * 0.35;
+      const w2 = Math.cos(u * Math.PI * 10 - v * Math.PI * 8) * 0.22;
+      const w3 = fbmTileable(u, v, 521) * 0.45;
+      hField[y * size + x] = w1 + w2 + w3;
     }
   }
-  cCtx.putImageData(cImg, 0, 0);
 
   const normCanvas = document.createElement('canvas');
   normCanvas.width = size;
   normCanvas.height = size;
   const nCtx = normCanvas.getContext('2d')!;
   const nImg = nCtx.createImageData(size, size);
-  const strength = 2.8;
+  const strength = 1.65;
 
   const sample = (x: number, y: number): number => {
     const xi = ((x % size) + size) % size;
@@ -234,32 +217,27 @@ export function createRiverWaterAssets(): RiverWaterAssets {
   }
   nCtx.putImageData(nImg, 0, 0);
 
-  const mapTex = new THREE.CanvasTexture(colorCanvas);
-  mapTex.colorSpace = THREE.SRGBColorSpace;
-  mapTex.wrapS = THREE.RepeatWrapping;
-  mapTex.wrapT = THREE.RepeatWrapping;
-  mapTex.repeat.set(14, 14);
-  mapTex.needsUpdate = true;
-
   const normalTex = new THREE.CanvasTexture(normCanvas);
   normalTex.wrapS = THREE.RepeatWrapping;
   normalTex.wrapT = THREE.RepeatWrapping;
   normalTex.repeat.set(18, 18);
   normalTex.needsUpdate = true;
 
-  const material = new THREE.MeshStandardMaterial({
-    map: mapTex,
-    normalMap: normalTex,
-    normalScale: new THREE.Vector2(0.75, 0.75),
+  // Matches Mud_PuddleWet (MudGlossMat): glossy dark obsidian mirror puddle with clearcoat
+  const material = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
-    emissive: 0x061b26,
-    emissiveIntensity: 0.25,
-    roughness: 0.1,
-    metalness: 0.35,
+    emissive: 0x020508,
+    emissiveIntensity: 0.14,
+    normalMap: normalTex,
+    normalScale: new THREE.Vector2(0.28, 0.28),
+    roughness: 0.11,
+    metalness: 0.02,
+    clearcoat: 0.78,
+    clearcoatRoughness: 0.08,
     transparent: true,
     depthWrite: false,
     vertexColors: true,
   });
 
-  return { material, mapTex, normalTex, textures: [mapTex, normalTex] };
+  return { material, normalTex, textures: [normalTex] };
 }
