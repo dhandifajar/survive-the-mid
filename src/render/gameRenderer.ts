@@ -13,7 +13,9 @@ import {
   WEAPON_PACKS,
 } from '../data/assets';
 import { CAMERA_CONFIG } from '../data/camera';
+import { DIFFICULTIES } from '../data/gameConfig';
 import {
+  HEALTH_PICKUP_CONFIG,
   MAP_CONFIG,
   MAP_PROPS,
   MAP_PROP_IDS,
@@ -42,6 +44,7 @@ import {
 import type { SimulationState, Vec2, VehicleState } from '../simulation/types';
 import { createForestFloor, createRiverWaterAssets } from './forestFloor';
 import { ParticleSystem } from './particleSystem';
+import { TireTrackSystem } from './tireTrackSystem';
 
 const CAMERA_PITCH_RAD = (CAMERA_CONFIG.pitchDeg * Math.PI) / 180;
 const CAMERA_SIN_PITCH = Math.sin(CAMERA_PITCH_RAD);
@@ -275,6 +278,15 @@ export class GameRenderer {
   private readonly pmremGenerator: THREE.PMREMGenerator;
   private readonly envRT: THREE.WebGLRenderTarget;
   private readonly particles: ParticleSystem;
+  private readonly tireTracks: TireTrackSystem;
+  private readonly sceneFog: THREE.FogExp2;
+  private readonly baseBgColor = new THREE.Color(0x0b1220);
+  private readonly mistBgColor = new THREE.Color(0x0e1824);
+  private readonly hardMistBgColor = new THREE.Color(0x11151d);
+  private readonly activeBgColor = new THREE.Color(0x0b1220);
+  private hemiLight!: THREE.HemisphereLight;
+  private moonLight!: THREE.DirectionalLight;
+  private rimLight!: THREE.DirectionalLight;
 
   private readonly vehicleVisuals = new Map<string, VehicleVisual>();
   private readonly activeVehicleIds = new Set<string>();
@@ -310,10 +322,17 @@ export class GameRenderer {
   private floorGeo!: THREE.PlaneGeometry;
   private floorColorAttr!: THREE.BufferAttribute;
   private waterMesh!: THREE.Mesh;
+  private waterGeo!: THREE.PlaneGeometry;
+  private waterColorAttr!: THREE.BufferAttribute;
+  private waterMapTex!: THREE.CanvasTexture;
   private waterNormalTex!: THREE.CanvasTexture;
+  private healthCrossInstances!: THREE.InstancedMesh;
+  private healthHaloInstances!: THREE.InstancedMesh;
+  private readonly pickupDummy = new THREE.Object3D();
   private floorTileStride = 8;
   private lastFloorSnapX = NaN;
   private lastFloorSnapZ = NaN;
+  private lastHealSeed: number = MAP_CONFIG.defaultSeed;
   private terrainSplashTimer = 0;
   private readonly terrainTmp: TerrainSample = {
     height: 0,
@@ -364,8 +383,9 @@ export class GameRenderer {
     const height = container.clientHeight || window.innerHeight;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0b1220);
-    this.scene.fog = new THREE.FogExp2(0x0b1220, 0.0175);
+    this.scene.background = this.activeBgColor;
+    this.sceneFog = new THREE.FogExp2(0x0b1220, 0.0165);
+    this.scene.fog = this.sceneFog;
 
     this.camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 200);
     this.camera.position.set(
@@ -409,9 +429,11 @@ export class GameRenderer {
     this.composer.addPass(outputPass);
 
     this.particles = new ParticleSystem(this.scene);
+    this.tireTracks = new TireTrackSystem(this.scene);
 
     this.setupLights();
     this.setupFloor();
+    this.setupHealthPickups();
     this.setupPropShadows();
     this.setupBullets();
     this.setupEnemies();
@@ -467,17 +489,17 @@ export class GameRenderer {
   }
 
   private setupLights(): void {
-    const hemiLight = new THREE.HemisphereLight(0x8fb4e8, 0x16221b, 0.92);
-    this.scene.add(hemiLight);
+    this.hemiLight = new THREE.HemisphereLight(0x8fb4e8, 0x16221b, 0.92);
+    this.scene.add(this.hemiLight);
 
-    const moonLight = new THREE.DirectionalLight(0xdbeafe, 1.3);
-    moonLight.position.set(14, 28, 12);
-    this.scene.add(moonLight);
+    this.moonLight = new THREE.DirectionalLight(0xdbeafe, 1.3);
+    this.moonLight.position.set(14, 28, 12);
+    this.scene.add(this.moonLight);
 
     // Cool rim directional light opposite the moon for dramatic contour separation
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.6);
-    rimLight.position.set(-16, 14, -14);
-    this.scene.add(rimLight);
+    this.rimLight = new THREE.DirectionalLight(0x38bdf8, 0.6);
+    this.rimLight.position.set(-16, 14, -14);
+    this.scene.add(this.rimLight);
   }
 
   private setupFloor(): void {
@@ -501,12 +523,17 @@ export class GameRenderer {
     this.floorMesh = new THREE.Mesh(this.floorGeo, floorAssets.material);
     this.scene.add(this.floorMesh);
 
-    // Translucent flowing forest river water plane
+    // Translucent depth-faded forest river water plane (RGBA vertex colors fade shorelines & hide under land)
     const waterAssets = createRiverWaterAssets();
+    this.waterMapTex = waterAssets.mapTex;
     this.waterNormalTex = waterAssets.normalTex;
-    const waterGeo = new THREE.PlaneGeometry(FLOOR_SIZE, FLOOR_SIZE, 1, 1);
-    waterGeo.rotateX(-Math.PI / 2);
-    this.waterMesh = new THREE.Mesh(waterGeo, waterAssets.material);
+    this.waterGeo = new THREE.PlaneGeometry(FLOOR_SIZE, FLOOR_SIZE, 64, 64);
+    this.waterGeo.rotateX(-Math.PI / 2);
+    const wCount = this.waterGeo.attributes.position.count;
+    const wColors = new Float32Array(wCount * 4);
+    this.waterColorAttr = new THREE.BufferAttribute(wColors, 4);
+    this.waterGeo.setAttribute('color', this.waterColorAttr);
+    this.waterMesh = new THREE.Mesh(this.waterGeo, waterAssets.material);
     this.waterMesh.position.y = TERRAIN_WATER_LEVEL;
     this.scene.add(this.waterMesh);
 
@@ -514,10 +541,78 @@ export class GameRenderer {
       this.floorGeo,
       floorAssets.material,
       ...floorAssets.textures,
-      waterGeo,
+      this.waterGeo,
       waterAssets.material,
       ...waterAssets.textures,
     );
+  }
+
+  private setupHealthPickups(): void {
+    const crossShape = new THREE.Shape();
+    const w = 0.19;
+    const arm = 0.56;
+    crossShape.moveTo(-w, arm);
+    crossShape.lineTo(w, arm);
+    crossShape.lineTo(w, w);
+    crossShape.lineTo(arm, w);
+    crossShape.lineTo(arm, -w);
+    crossShape.lineTo(w, -w);
+    crossShape.lineTo(w, -arm);
+    crossShape.lineTo(-w, -arm);
+    crossShape.lineTo(-w, -w);
+    crossShape.lineTo(-arm, -w);
+    crossShape.lineTo(-arm, w);
+    crossShape.lineTo(-w, w);
+    crossShape.closePath();
+
+    const crossGeo = new THREE.ExtrudeGeometry(crossShape, {
+      depth: 0.22,
+      bevelEnabled: true,
+      bevelThickness: 0.05,
+      bevelSize: 0.04,
+      bevelSegments: 2,
+    });
+    crossGeo.center();
+
+    const crossMat = new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0x34d399,
+      emissiveIntensity: 1.15,
+      roughness: 0.25,
+      metalness: 0.18,
+    });
+
+    this.healthCrossInstances = new THREE.InstancedMesh(
+      crossGeo,
+      crossMat,
+      HEALTH_PICKUP_CONFIG.instanceCapacity,
+    );
+    this.healthCrossInstances.count = 0;
+    this.healthCrossInstances.frustumCulled = false;
+    this.healthCrossInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.scene.add(this.healthCrossInstances);
+
+    const haloGeo = new THREE.RingGeometry(0.62, 0.88, 24);
+    haloGeo.rotateX(-Math.PI / 2);
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    this.healthHaloInstances = new THREE.InstancedMesh(
+      haloGeo,
+      haloMat,
+      HEALTH_PICKUP_CONFIG.instanceCapacity,
+    );
+    this.healthHaloInstances.count = 0;
+    this.healthHaloInstances.frustumCulled = false;
+    this.healthHaloInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.scene.add(this.healthHaloInstances);
+
+    this.disposables.push(crossGeo, crossMat, haloGeo, haloMat);
   }
 
   private updateTerrainGeometry(snapX: number, snapZ: number, seed: number): void {
@@ -570,6 +665,29 @@ export class GameRenderer {
     pos.needsUpdate = true;
     col.needsUpdate = true;
     this.floorGeo.computeVertexNormals();
+
+    // Update RGBA depth & shoreline foam on water mesh so water disappears cleanly under land
+    const wPos = this.waterGeo.attributes.position as THREE.BufferAttribute;
+    const wCol = this.waterColorAttr;
+    for (let i = 0; i < wPos.count; i += 1) {
+      const wx = snapX + wPos.getX(i);
+      const wz = snapZ + wPos.getZ(i);
+      const depth = TERRAIN_WATER_LEVEL - getTerrainHeight(wx, wz, seed);
+      if (depth <= -0.02) {
+        wCol.setXYZW(i, 0.1, 0.25, 0.32, 0);
+      } else if (depth < 0.18) {
+        const s = Math.max(0, Math.min(1, (depth + 0.02) / 0.2));
+        const foam = 1 - Math.abs(s - 0.38) * 1.4;
+        const f = Math.max(0, Math.min(1, foam));
+        const r = 0.22 + f * 0.4;
+        const g = 0.44 + f * 0.36;
+        const b = 0.52 + f * 0.34;
+        wCol.setXYZW(i, r, g, b, s * 0.84);
+      } else {
+        wCol.setXYZW(i, 0.16, 0.36, 0.44, 0.9);
+      }
+    }
+    wCol.needsUpdate = true;
   }
 
   private setupPropShadows(): void {
@@ -1564,6 +1682,12 @@ export class GameRenderer {
         this.particles.emitSlam(ev.x, ev.y, ev.z, ev.scale);
       } else if (ev.kind === 'xp') {
         this.particles.emitXpPickup(ev.x, ev.y, ev.z);
+      } else if (ev.kind === 'heal') {
+        this.particles.emitHeal(
+          ev.x,
+          ev.y + getTerrainHeight(ev.x, ev.z, this.lastHealSeed),
+          ev.z,
+        );
       }
     }
     this.lastVfxSeq = latestSeq;
@@ -1580,6 +1704,7 @@ export class GameRenderer {
     // Reset last VFX cursor & transient visuals when run resets (elapsedTime drops)
     if (state.elapsedTime < this.lastRenderedElapsed) {
       this.particles.clear();
+      this.tireTracks.clear();
       this.cameraInitialized = false;
       this.lastVfxSeq = state.vfxSeq;
       this.boostDustTimer = 0;
@@ -1592,13 +1717,41 @@ export class GameRenderer {
       this.lastVfxSeq = 0;
     }
     this.lastRenderedElapsed = state.elapsedTime;
+    this.lastHealSeed = state.chunkMap.seed;
     this.consumeVfxEvents(state);
     const seed = state.chunkMap.seed;
 
-    // Animate flowing forest river ripples
+    // Progressive thickening fog over time (dramatic in Sulit / Hard mode!)
+    let fogProgress = 0;
+    let targetFogDensity = 0.016;
+    if (state.phase !== 'menu') {
+      const diff = DIFFICULTIES[state.difficulty];
+      const span = Math.max(1, diff.fogRampEndSec - diff.fogRampStartSec);
+      const raw = Math.max(
+        0,
+        Math.min(1, (state.elapsedTime - diff.fogRampStartSec) / span),
+      );
+      fogProgress = raw * raw * (3 - 2 * raw);
+      targetFogDensity =
+        diff.fogBaseDensity +
+        (diff.fogMaxDensity - diff.fogBaseDensity) * fogProgress;
+    }
+    const fogBlend = dt > 0 ? Math.min(1, dt * 1.8) : 1;
+    this.sceneFog.density += (targetFogDensity - this.sceneFog.density) * fogBlend;
+    const targetMist =
+      state.difficulty === 'sulit' ? this.hardMistBgColor : this.mistBgColor;
+    this.activeBgColor.copy(this.baseBgColor).lerp(targetMist, fogProgress);
+    this.sceneFog.color.copy(this.activeBgColor);
+    const isHard = state.difficulty === 'sulit';
+    this.moonLight.intensity = 1.3 - fogProgress * (isHard ? 0.45 : 0.22);
+    this.hemiLight.intensity = 0.92 - fogProgress * (isHard ? 0.3 : 0.14);
+
+    // Animate flowing forest river ripples & albedo streaks
     if (dt > 0) {
       this.waterNormalTex.offset.y -= dt * 0.22;
       this.waterNormalTex.offset.x += dt * 0.05;
+      this.waterMapTex.offset.y -= dt * 0.12;
+      this.waterMapTex.offset.x += dt * 0.02;
     }
 
     for (let i = 0; i < state.vehicles.length; i += 1) {
@@ -2252,6 +2405,39 @@ export class GameRenderer {
       this.reticleMesh.visible = false;
     }
 
+    // Update rare scattered terrain Health Buff pickups
+    const pickups = state.chunkMap.activeHealthPickups;
+    let pWrite = 0;
+    for (let i = 0; i < pickups.length; i += 1) {
+      const p = pickups[i];
+      if (p.collected || pWrite >= HEALTH_PICKUP_CONFIG.instanceCapacity) {
+        continue;
+      }
+      const pgy = Math.max(
+        getTerrainHeight(p.x, p.z, seed),
+        TERRAIN_WATER_LEVEL,
+      );
+      const bob = Math.sin(this.flamePulseTime * 3.0 + i * 1.4) * 0.16;
+      this.pickupDummy.position.set(p.x, pgy + 0.95 + bob, p.z);
+      this.pickupDummy.rotation.set(0, this.flamePulseTime * 1.8 + i, 0);
+      this.pickupDummy.scale.setScalar(1.0);
+      this.pickupDummy.updateMatrix();
+      this.healthCrossInstances.setMatrixAt(pWrite, this.pickupDummy.matrix);
+
+      const haloPulse = 0.88 + Math.sin(this.flamePulseTime * 4.2 + i) * 0.16;
+      this.pickupDummy.position.set(p.x, pgy + 0.08, p.z);
+      this.pickupDummy.rotation.set(0, 0, 0);
+      this.pickupDummy.scale.setScalar(haloPulse);
+      this.pickupDummy.updateMatrix();
+      this.healthHaloInstances.setMatrixAt(pWrite, this.pickupDummy.matrix);
+      pWrite += 1;
+    }
+    this.healthCrossInstances.count = pWrite;
+    this.healthCrossInstances.instanceMatrix.needsUpdate = true;
+    this.healthHaloInstances.count = pWrite;
+    this.healthHaloInstances.instanceMatrix.needsUpdate = true;
+
+    this.tireTracks.update(state.vehicles, dt, seed);
     this.particles.update(dt, this.flamePulseTime, focusX, focusZ);
 
     if (this.highVfxEnabled) {
@@ -2295,6 +2481,7 @@ export class GameRenderer {
     this.disposed = true;
     window.removeEventListener('resize', this.onResizeBound);
     this.particles.dispose();
+    this.tireTracks.dispose();
     for (let i = 0; i < this.disposables.length; i += 1) {
       this.disposables[i].dispose();
     }

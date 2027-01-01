@@ -354,6 +354,28 @@ export class ParticleSystem {
     }
   }
 
+  public emitHeal(x: number, y: number, z: number): void {
+    for (let i = 0; i < 12; i += 1) {
+      const a = (i / 12) * Math.PI * 2 + Math.random() * 0.25;
+      const spd = 1.6 + Math.random() * 2.8;
+      const isGold = i % 3 === 0;
+      this.spawn(
+        x + Math.cos(a) * 0.35,
+        y + 0.15,
+        z + Math.sin(a) * 0.35,
+        Math.cos(a) * spd * 0.6,
+        2.6 + Math.random() * 2.6,
+        Math.sin(a) * spd * 0.6,
+        0.55 + Math.random() * 0.28,
+        isGold ? 0.22 : 0.2,
+        -2.2,
+        isGold ? 2.4 : 0.25,
+        isGold ? 2.0 : 2.35,
+        isGold ? 0.55 : 1.1,
+      );
+    }
+  }
+
   public update(dt: number, elapsed: number, focusX: number, focusZ: number): void {
     // Update action particles
     let writeIdx = 0;

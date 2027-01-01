@@ -10,6 +10,7 @@ export class DriveHud {
   private readonly element: HTMLDivElement;
   private readonly vehicleNameEl: HTMLSpanElement;
   private readonly mudBadgeEl: HTMLSpanElement;
+  private readonly fogBadgeEl: HTMLSpanElement;
   private readonly killBadgeEl: HTMLSpanElement;
   private readonly topCenterDock: HTMLDivElement;
   private readonly xpHud: HTMLDivElement;
@@ -36,6 +37,7 @@ export class DriveHud {
 
   private lastVehicleName = '';
   private lastSurfaceState = '';
+  private lastFogAlert = false;
   private lastHpText = '';
   private lastHpFillKey = '';
   private lastSpeedText = '';
@@ -66,11 +68,15 @@ export class DriveHud {
     this.timerText = document.createElement('span');
     this.timerText.className = 'hud-timer';
     this.timerText.textContent = '10:00';
+    this.fogBadgeEl = document.createElement('span');
+    this.fogBadgeEl.className = 'fog-badge';
+    this.fogBadgeEl.textContent = 'KABUT TEBAL';
     this.xpValueText = document.createElement('span');
     this.xpValueText.className = 'xp-value';
     this.xpValueText.textContent = '0 / 10 XP';
     xpRow.appendChild(this.xpLevelText);
     xpRow.appendChild(this.timerText);
+    xpRow.appendChild(this.fogBadgeEl);
     xpRow.appendChild(this.xpValueText);
 
     const xpTrack = document.createElement('div');
@@ -269,7 +275,8 @@ export class DriveHud {
       state.targetDurationSec,
       Math.ceil(Math.max(0, state.targetDurationSec - state.elapsedTime)),
     );
-    const diffLabel = DIFFICULTIES[state.difficulty].label.toUpperCase();
+    const diffCfg = DIFFICULTIES[state.difficulty];
+    const diffLabel = diffCfg.label.toUpperCase();
     const timerUrgency =
       remainingCeil <= 30 ? 'is-critical' : remainingCeil <= 60 ? 'is-warn' : '';
     const timerKey = `${remainingCeil}:${diffLabel}:${timerUrgency}`;
@@ -278,6 +285,17 @@ export class DriveHud {
       this.timerText.textContent = formatTimeMMSS(remainingCeil, 'floor');
       this.timerText.title = `Kesulitan: ${diffLabel}`;
       this.timerText.className = `hud-timer ${timerUrgency}`.trim();
+    }
+
+    const fogSpan = Math.max(1, diffCfg.fogRampEndSec - diffCfg.fogRampStartSec);
+    const fogRaw = (state.elapsedTime - diffCfg.fogRampStartSec) / fogSpan;
+    const fogAlert =
+      state.phase === 'playing' &&
+      diffCfg.fogMaxDensity >= 0.028 &&
+      fogRaw >= 0.45;
+    if (fogAlert !== this.lastFogAlert) {
+      this.lastFogAlert = fogAlert;
+      this.fogBadgeEl.classList.toggle('is-visible', fogAlert);
     }
 
     const xpPercent =
@@ -343,7 +361,10 @@ export class DriveHud {
     }
 
     const hpRounded = Math.ceil(vehicle.hp);
-    const hpText = `${hpRounded}/${vehicle.maxHp}`;
+    const hpText =
+      vehicle.healFlashTimer > 0
+        ? `+HP BUFF! ${hpRounded}/${vehicle.maxHp}`
+        : `${hpRounded}/${vehicle.maxHp}`;
     if (hpText !== this.lastHpText) {
       this.lastHpText = hpText;
       this.hpStatus.textContent = hpText;
@@ -353,13 +374,15 @@ export class DriveHud {
       vehicle.maxHp > 0 ? Math.max(0, Math.min(1, vehicle.hp / vehicle.maxHp)) : 0;
     const hpPercent = Math.round(hpRatio * 100);
     const hpClass =
-      vehicle.hitFlashTimer > 0
-        ? 'is-hit'
-        : hpRatio <= 0.3
-          ? 'is-low'
-          : hpRatio <= 0.6
-            ? 'is-mid'
-            : 'is-ok';
+      vehicle.healFlashTimer > 0
+        ? 'is-heal'
+        : vehicle.hitFlashTimer > 0
+          ? 'is-hit'
+          : hpRatio <= 0.3
+            ? 'is-low'
+            : hpRatio <= 0.6
+              ? 'is-mid'
+              : 'is-ok';
     const hpKey = `${hpClass}:${hpPercent}`;
     if (hpKey !== this.lastHpFillKey) {
       this.lastHpFillKey = hpKey;

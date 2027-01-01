@@ -5,7 +5,7 @@ import {
   type DifficultyId,
   type GamePhase,
 } from '../data/gameConfig';
-import { MAP_CONFIG } from '../data/map';
+import { HEALTH_PICKUP_CONFIG, MAP_CONFIG } from '../data/map';
 import {
   ENEMY_POOL_SIZE,
   ENEMY_PROJECTILE_POOL_SIZE,
@@ -45,7 +45,12 @@ import {
   stepAutoWeapons,
 } from './autoWeapons';
 import { createBulletPool, spawnBullet, stepBullets } from './bulletPool';
-import { createChunkMap, forEachPropInArea, syncActiveChunks } from './chunkMap';
+import {
+  createChunkMap,
+  forEachPropInArea,
+  resetChunkMap,
+  syncActiveChunks,
+} from './chunkMap';
 import { clearAllEnemies, createEnemyPool, spawnEnemy } from './enemyPool';
 import { SpatialGrid } from './spatialGrid';
 import { sampleTerrain, type TerrainSample } from './terrain';
@@ -457,7 +462,7 @@ export function chooseLevelUpUpgrade(
       if (id === 'armor_plate') {
         const hpBonus =
           PASSIVE_STATS.armor_plate.maxHpBonus[v.passiveLevels.armor_plate - 1];
-        const nextMaxHp = vCfg.maxHp + hpBonus;
+        const nextMaxHp = vCfg.maxHp + v.bonusMaxHp + hpBonus;
         const gained = nextMaxHp - v.maxHp;
         v.maxHp = nextMaxHp;
         if (gained > 0 && !v.destroyed) {
@@ -630,6 +635,8 @@ export function createVehicle(
     boostCooldown: 0,
     hp: config.maxHp,
     maxHp: config.maxHp,
+    bonusMaxHp: 0,
+    healFlashTimer: 0,
     collisionRadius: config.collisionRadius,
     damageCooldown: 0,
     hitFlashTimer: 0,
@@ -769,6 +776,8 @@ export function resetPrototypeRun(state: SimulationState): void {
     v.boostCooldown = 0;
     v.hp = config.maxHp;
     v.maxHp = config.maxHp;
+    v.bonusMaxHp = 0;
+    v.healFlashTimer = 0;
     v.damageCooldown = 0;
     v.hitFlashTimer = 0;
     v.destroyed = false;
@@ -809,7 +818,7 @@ export function resetPrototypeRun(state: SimulationState): void {
   clearAllEnemyProjectiles(state);
   clearAllTelegraphs(state);
   state.spatialGrid.clear();
-  syncActiveChunks(state.chunkMap, state.vehicles);
+  resetChunkMap(state.chunkMap, state.vehicles);
   state.elapsedTime = 0;
   state.spawnTimer = 0;
   state.killCount = 0;
@@ -1600,6 +1609,7 @@ export function stepSimulation(
 
     vehicle.damageCooldown = Math.max(0, vehicle.damageCooldown - dt);
     vehicle.hitFlashTimer = Math.max(0, vehicle.hitFlashTimer - dt);
+    vehicle.healFlashTimer = Math.max(0, vehicle.healFlashTimer - dt);
 
     if (vehicle.destroyed) {
       vehicle.velocity.x = 0;
@@ -1707,6 +1717,30 @@ export function stepSimulation(
     vehicle.speed = Math.hypot(vehicle.velocity.x, vehicle.velocity.z);
     vehicle.position.x += vehicle.velocity.x * dt;
     vehicle.position.z += vehicle.velocity.z * dt;
+
+    // Collect rare scattered terrain Health Buff pickups (+heal + permanent +maxHp)
+    const pickups = state.chunkMap.activeHealthPickups;
+    for (let pIdx = pickups.length - 1; pIdx >= 0; pIdx -= 1) {
+      const pickup = pickups[pIdx];
+      if (pickup.collected) continue;
+      const pdx = vehicle.position.x - pickup.x;
+      const pdz = vehicle.position.z - pickup.z;
+      const pickR = vehicle.collisionRadius + HEALTH_PICKUP_CONFIG.pickupRadius;
+      if (pdx * pdx + pdz * pdz <= pickR * pickR) {
+        pickup.collected = true;
+        state.chunkMap.collectedPickupIds.add(pickup.id);
+        vehicle.bonusMaxHp += HEALTH_PICKUP_CONFIG.maxHpBonus;
+        vehicle.maxHp += HEALTH_PICKUP_CONFIG.maxHpBonus;
+        vehicle.hp = Math.min(
+          vehicle.maxHp,
+          vehicle.hp +
+            HEALTH_PICKUP_CONFIG.healAmount +
+            HEALTH_PICKUP_CONFIG.maxHpBonus,
+        );
+        vehicle.healFlashTimer = 0.65;
+        emitVfx(state, 'heal', pickup.x, 0.9, pickup.z, 1.3);
+      }
+    }
 
     // Slide cleanly around solid forest obstacles (trees, boulders, grave fences)
     forEachPropInArea(

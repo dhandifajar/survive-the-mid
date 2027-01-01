@@ -42,21 +42,21 @@ function evalCore(
   const distRoad = Math.abs(x - roadCenterX);
   const roadFactor = 1 - smoothstep(2.4, 5.2, distRoad);
 
-  // Winding shallow forest river repeating periodically every 96m in X
-  // Nearest channel flows cleanly around x ≈ +24m east of spawn
-  const riverPeriod = 96;
+  // Rare winding shallow forest river repeating every 260m in X
+  // Nearest channel flows around x ≈ +52m east of spawn
+  const riverPeriod = 260;
   const riverMeander =
-    Math.sin(z * 0.032 + ph) * 8.5 +
-    Math.sin(z * 0.071 + ph * 1.9) * 3.2;
-  const riverBaseX = 24 + riverMeander;
+    Math.sin(z * 0.02 + ph) * 14 +
+    Math.cos(z * 0.048 + ph * 1.7) * 5.5;
+  const riverBaseX = 52 + riverMeander;
   let dxRiver = (x - riverBaseX) % riverPeriod;
   if (dxRiver > riverPeriod * 0.5) dxRiver -= riverPeriod;
   if (dxRiver < -riverPeriod * 0.5) dxRiver += riverPeriod;
   const distRiver = Math.abs(dxRiver);
 
-  // Smooth river channel (core <= 4.2m, wet bank transition out to 7.7m)
-  const riverHalfWidth = 4.2;
-  const riverFactor = 1 - smoothstep(riverHalfWidth - 0.6, riverHalfWidth + 3.5, distRiver);
+  // Smooth river channel (core <= 3.5m, gentle natural bank transition out to 6.7m)
+  const riverHalfWidth = 3.5;
+  const riverFactor = 1 - smoothstep(riverHalfWidth - 0.5, riverHalfWidth + 3.2, distRiver);
 
   // Rolling multi-octave forest hills (±2.0m relief)
   const hillA = Math.sin(x * 0.041 + z * 0.029 + ph) * 1.05;

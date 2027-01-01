@@ -13,6 +13,10 @@ export interface DifficultyConfig {
   targetCountMul: number;
   bossHpMul: number;
   xpMul: number;
+  fogBaseDensity: number;
+  fogMaxDensity: number;
+  fogRampStartSec: number;
+  fogRampEndSec: number;
 }
 
 export const DIFFICULTY_ORDER: readonly DifficultyId[] = [
@@ -33,6 +37,10 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
     targetCountMul: 0.82,
     bossHpMul: 0.72,
     xpMul: 1.15,
+    fogBaseDensity: 0.0155,
+    fogMaxDensity: 0.021,
+    fogRampStartSec: 240,
+    fogRampEndSec: 540,
   },
   normal: {
     id: 'normal',
@@ -45,11 +53,15 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
     targetCountMul: 1.0,
     bossHpMul: 1.0,
     xpMul: 1.0,
+    fogBaseDensity: 0.0165,
+    fogMaxDensity: 0.0295,
+    fogRampStartSec: 150,
+    fogRampEndSec: 480,
   },
   sulit: {
     id: 'sulit',
     label: 'Sulit',
-    tagline: 'Gerombolan rapat, monster buas, boss ganas.',
+    tagline: 'Gerombolan rapat, boss ganas & kabut makin menebal.',
     enemyHpMul: 1.38,
     enemyDamageMul: 1.35,
     enemySpeedMul: 1.1,
@@ -57,6 +69,10 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
     targetCountMul: 1.3,
     bossHpMul: 1.45,
     xpMul: 1.1,
+    fogBaseDensity: 0.0175,
+    fogMaxDensity: 0.044,
+    fogRampStartSec: 60,
+    fogRampEndSec: 360,
   },
 };
 

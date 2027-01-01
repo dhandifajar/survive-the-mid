@@ -16,7 +16,7 @@ export interface Vec2 {
   z: number;
 }
 
-export type VfxEventKind = 'hit' | 'kill' | 'ram' | 'slam' | 'xp';
+export type VfxEventKind = 'hit' | 'kill' | 'ram' | 'slam' | 'xp' | 'heal';
 
 export interface VfxEvent {
   seq: number;
@@ -107,6 +107,8 @@ export interface VehicleState {
   boostCooldown: number;
   hp: number;
   maxHp: number;
+  bonusMaxHp: number;
+  healFlashTimer: number;
   collisionRadius: number;
   damageCooldown: number;
   hitFlashTimer: number;

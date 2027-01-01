@@ -1,4 +1,5 @@
 import {
+  HEALTH_PICKUP_CONFIG,
   MAP_CONFIG,
   MAP_PROPS,
   MAP_PROP_IDS,
@@ -6,6 +7,13 @@ import {
 } from '../data/map';
 import { sampleTerrain } from './terrain';
 import type { VehicleState } from './types';
+
+export interface HealthPickupInstance {
+  id: number;
+  x: number;
+  z: number;
+  collected: boolean;
+}
 
 export interface MapPropInstance {
   id: number;
@@ -26,6 +34,7 @@ export interface MapChunk {
   cz: number;
   key: string;
   props: MapPropInstance[];
+  healthPickup: HealthPickupInstance | null;
 }
 
 export interface ChunkMapState {
@@ -33,6 +42,8 @@ export interface ChunkMapState {
   version: number;
   chunks: Map<string, MapChunk>;
   activeProps: MapPropInstance[];
+  activeHealthPickups: HealthPickupInstance[];
+  collectedPickupIds: Set<number>;
 }
 
 const TOTAL_PROP_WEIGHT = MAP_PROP_IDS.reduce(
@@ -144,7 +155,43 @@ function generateChunk(seed: number, cx: number, cz: number): MapChunk {
     });
   }
 
-  return { cx, cz, key: chunkKey(cx, cz), props };
+  // Dedicated RNG stream for rare scattered terrain Health Buffs (leaves prop layouts untouched)
+  const pickupRng = { s: hashChunkSeed(seed + 91, cx, cz) };
+  let healthPickup: HealthPickupInstance | null = null;
+  if (nextRng(pickupRng) < HEALTH_PICKUP_CONFIG.spawnChancePerChunk) {
+    const minDistSq =
+      HEALTH_PICKUP_CONFIG.minSpawnDistance *
+      HEALTH_PICKUP_CONFIG.minSpawnDistance;
+    const clearPropSq = 3.2 * 3.2;
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const px = originX + margin + nextRng(pickupRng) * (size - margin * 2);
+      const pz = originZ + margin + nextRng(pickupRng) * (size - margin * 2);
+      if (px * px + pz * pz < minDistSq) {
+        continue;
+      }
+      if (sampleTerrain(px, pz, seed).riverFactor > 0.25) {
+        continue;
+      }
+      let blocked = false;
+      for (let i = 0; i < props.length; i += 1) {
+        const other = props[i];
+        if (!other.isSolid) continue;
+        const dx = px - other.x;
+        const dz = pz - other.z;
+        if (dx * dx + dz * dz < clearPropSq) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) {
+        const id = (hashChunkSeed(seed + 137, cx, cz) & 0x7fffffff) | 1;
+        healthPickup = { id, x: px, z: pz, collected: false };
+        break;
+      }
+    }
+  }
+
+  return { cx, cz, key: chunkKey(cx, cz), props, healthPickup };
 }
 
 export function createChunkMap(seed = MAP_CONFIG.defaultSeed): ChunkMapState {
@@ -153,7 +200,21 @@ export function createChunkMap(seed = MAP_CONFIG.defaultSeed): ChunkMapState {
     version: 0,
     chunks: new Map(),
     activeProps: [],
+    activeHealthPickups: [],
+    collectedPickupIds: new Set(),
   };
+}
+
+export function resetChunkMap(
+  map: ChunkMapState,
+  vehicles: readonly VehicleState[],
+): void {
+  map.chunks.clear();
+  map.collectedPickupIds.clear();
+  map.activeProps = [];
+  map.activeHealthPickups = [];
+  map.version += 1;
+  syncActiveChunks(map, vehicles);
 }
 
 export function syncActiveChunks(
@@ -196,12 +257,21 @@ export function syncActiveChunks(
 
   if (changed) {
     const flat: MapPropInstance[] = [];
+    const pickups: HealthPickupInstance[] = [];
     for (const chunk of map.chunks.values()) {
       for (let i = 0; i < chunk.props.length; i += 1) {
         flat.push(chunk.props[i]);
       }
+      if (chunk.healthPickup) {
+        const hp = chunk.healthPickup;
+        hp.collected = map.collectedPickupIds.has(hp.id);
+        if (!hp.collected) {
+          pickups.push(hp);
+        }
+      }
     }
     map.activeProps = flat;
+    map.activeHealthPickups = pickups;
     map.version += 1;
   }
 

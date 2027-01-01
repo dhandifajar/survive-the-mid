@@ -499,6 +499,23 @@ body {
   color: #e0f2fe;
 }
 
+.fog-badge {
+  display: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(51, 65, 85, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.72);
+  color: #e2e8f0;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  animation: pulseBadge 1.4s ease-in-out infinite;
+}
+
+.fog-badge.is-visible {
+  display: inline-flex;
+}
+
 @keyframes pulseBadge {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.6; }
@@ -545,6 +562,7 @@ body {
 .drive-hud-status.is-hp-hit { color: #f87171; }
 .drive-hud-status.is-hp-ok { color: #4ade80; }
 .drive-hud-status.is-hp-mid { color: #facc15; }
+.drive-hud-status.is-hp-heal { color: #6ee7b7; }
 
 .hud-bar-track {
   width: 100%;
@@ -571,6 +589,7 @@ body {
 .hp-bar-fill.is-mid { background: linear-gradient(90deg, #d97706, #facc15); }
 .hp-bar-fill.is-low { background: linear-gradient(90deg, #b91c1c, #f87171); }
 .hp-bar-fill.is-hit { background: #ffffff; }
+.hp-bar-fill.is-heal { background: linear-gradient(90deg, #10b981, #a7f3d0); box-shadow: 0 0 10px rgba(52, 211, 153, 0.8); }
 
 .boost-bar-fill.is-ready { background: linear-gradient(90deg, #0284c7, #38bdf8); }
 .boost-bar-fill.is-active { background: linear-gradient(90deg, #f59e0b, #fef08a); }

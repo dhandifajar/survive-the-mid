@@ -164,3 +164,12 @@ export const MAP_CONFIG = {
   treeFadeCapacity: 16,
   propShadowCapacity: 260,
 } as const;
+
+export const HEALTH_PICKUP_CONFIG = {
+  spawnChancePerChunk: 0.24,
+  minSpawnDistance: 18,
+  pickupRadius: 1.75,
+  healAmount: 25,
+  maxHpBonus: 6,
+  instanceCapacity: 24,
+} as const;
