@@ -1,6 +1,7 @@
 import './style.css';
 import type { DifficultyId } from './data/gameConfig';
 import { VEHICLES, type VehicleTypeId } from './data/vehicles';
+import type { PrimaryWeaponId } from './data/weapons';
 import { InputManager } from './input/inputManager';
 import { CoopSpikeClient } from './net/coopSpikeClient';
 import { AutoToggle } from './render/autoToggle';
@@ -21,6 +22,7 @@ import {
   resetPrototypeRun,
   setGamePhase,
   setSelectedVehicleType,
+  setSelectedWeaponId,
   setTargetEnemyCount,
   spawnMiniBossNow,
   startRun,
@@ -83,11 +85,13 @@ function findLocalVehicle(): VehicleState | undefined {
 
 function restoreSoloState(errorMsg?: string): void {
   const chosenVehicle = menuOverlay?.getSelectedVehicle() ?? state.selectedVehicleType;
+  const chosenWeapon = menuOverlay?.getSelectedWeapon() ?? state.selectedWeaponId;
   appMode = 'solo';
   localVehicleId = 'local-1';
   container!.dataset.mode = appMode;
-  state.vehicles = [createVehicle('local-1', chosenVehicle, 0, 0, 'machine_gun')];
+  state.vehicles = [createVehicle('local-1', chosenVehicle, 0, 0, chosenWeapon)];
   state.selectedVehicleType = chosenVehicle;
+  state.selectedWeaponId = chosenWeapon;
   inputManager?.setLocalVehicleId('local-1');
   gameRenderer.setFocusVehicleId(null);
   resetPrototypeRun(state);
@@ -171,6 +175,7 @@ const handleStart = (
   difficulty: DifficultyId,
   durationMinutes: number,
   vehicleType: VehicleTypeId,
+  weaponId: PrimaryWeaponId,
 ) => {
   soundSystem.unlock();
   soundSystem.playUiClick();
@@ -179,7 +184,7 @@ const handleStart = (
     restoreSoloState();
   }
   menuOverlay?.setCoopStatus(null);
-  startRun(state, difficulty, durationMinutes, vehicleType);
+  startRun(state, difficulty, durationMinutes, vehicleType, weaponId);
   stressControls?.setActiveCount(state.targetEnemyCount);
 };
 const handleRestart = () => {
@@ -219,6 +224,10 @@ menuOverlay = new MenuOverlay(
     onSelectVehicle: (vehicleType) => {
       soundSystem.playUiClick();
       setSelectedVehicleType(state, vehicleType);
+    },
+    onSelectWeapon: (weaponId) => {
+      soundSystem.playUiClick();
+      setSelectedWeaponId(state, weaponId);
     },
     onStartCoopSpike: () => {
       void handleStartCoopSpike();
@@ -296,6 +305,7 @@ window.addEventListener('keydown', (event) => {
         menuOverlay.getSelectedDifficulty(),
         menuOverlay.getSelectedDuration(),
         menuOverlay.getSelectedVehicle(),
+        menuOverlay.getSelectedWeapon(),
       );
     } else if (
       appMode === 'solo' &&

@@ -1,3 +1,4 @@
+import { EVOLUTIONS, EVOLUTION_ORDER, type EvolutionId } from './evolutions';
 import { PRIMARY_WEAPONS, type PrimaryWeaponId } from './weapons';
 
 export interface UpgradeStatDelta {
@@ -6,18 +7,99 @@ export interface UpgradeStatDelta {
   after: string;
 }
 
-export type AutoWeaponId = 'side_saw' | 'orbit_torch' | 'tesla_coil';
-export type PassiveModuleId = 'magnet' | 'armor_plate' | 'turbo_engine';
-export type UpgradeId = PrimaryWeaponId | AutoWeaponId | PassiveModuleId;
-export type UpgradeCategory = 'primary' | 'auto' | 'passive';
+export type AutoWeaponId =
+  | 'side_saw'
+  | 'roof_turret'
+  | 'rear_mine'
+  | 'tesla_coil'
+  | 'lamp_drone'
+  | 'flame_exhaust'
+  | 'orbit_torch'
+  | 'kentongan'
+  | 'net_launcher'
+  | 'molotov'
+  | 'sonic_horn'
+  | 'chain_whip'
+  | 'bambu_runcing'
+  | 'salt_ring';
+
+export const AUTO_WEAPON_ORDER: readonly AutoWeaponId[] = [
+  'side_saw',
+  'roof_turret',
+  'rear_mine',
+  'tesla_coil',
+  'lamp_drone',
+  'flame_exhaust',
+  'orbit_torch',
+  'kentongan',
+  'net_launcher',
+  'molotov',
+  'sonic_horn',
+  'chain_whip',
+  'bambu_runcing',
+  'salt_ring',
+];
+
+export type PassiveModuleId =
+  | 'armor_plate'
+  | 'spike_bumper'
+  | 'energy_shield'
+  | 'field_repair'
+  | 'armored_glass'
+  | 'electric_fence'
+  | 'guardian_amulet'
+  | 'turbo_engine'
+  | 'mud_tires'
+  | 'nitro'
+  | 'radiator'
+  | 'suspension'
+  | 'magnet'
+  | 'extended_mag'
+  | 'quick_loader'
+  | 'heavy_battery'
+  | 'scope'
+  | 'lucky_charm';
+
+export const PASSIVE_MODULE_ORDER: readonly PassiveModuleId[] = [
+  'armor_plate',
+  'spike_bumper',
+  'energy_shield',
+  'field_repair',
+  'armored_glass',
+  'electric_fence',
+  'guardian_amulet',
+  'turbo_engine',
+  'mud_tires',
+  'nitro',
+  'radiator',
+  'suspension',
+  'magnet',
+  'extended_mag',
+  'quick_loader',
+  'heavy_battery',
+  'scope',
+  'lucky_charm',
+];
+
+export type UpgradeId =
+  | PrimaryWeaponId
+  | AutoWeaponId
+  | PassiveModuleId
+  | EvolutionId;
+
+export type UpgradeCategory = 'primary' | 'auto' | 'passive' | 'evolution';
+export type ItemRarity = 'biasa' | 'langka' | 'pusaka';
 
 export const MAX_ITEM_LEVEL = 5;
 export const MAX_AUTO_WEAPONS = 4;
 export const MAX_PASSIVE_MODULES = 4;
 export const INITIAL_REROLLS = 2;
 export const XP_ORB_POOL_SIZE = 320;
-export const LIGHTNING_POOL_SIZE = 32;
-export const MAX_ORBIT_TORCHES = 5;
+export const LIGHTNING_POOL_SIZE = 48;
+export const MAX_ORBIT_TORCHES = 7;
+export const HAZARD_POOL_SIZE = 64;
+export const MINE_POOL_SIZE = 24;
+export const SHOCKWAVE_POOL_SIZE = 24;
 
 export const XP_CONFIG = {
   baseMagnetRadius: 5.0,
@@ -37,72 +119,215 @@ export interface PrimaryLevelStats {
   magazineBonus: readonly [number, number, number, number, number];
 }
 
+const DEFAULT_PRIMARY_CURVE: PrimaryLevelStats = {
+  damageMul: [1, 1.22, 1.46, 1.74, 2.1],
+  fireRateMul: [1, 1.1, 1.2, 1.32, 1.48],
+  magazineBonus: [0, 4, 8, 12, 18],
+};
+
 export const PRIMARY_LEVEL_STATS: Record<PrimaryWeaponId, PrimaryLevelStats> = {
   machine_gun: {
     damageMul: [1, 1.22, 1.46, 1.74, 2.1],
     fireRateMul: [1, 1.1, 1.2, 1.32, 1.48],
     magazineBonus: [0, 6, 12, 18, 30],
   },
+  shotgun: {
+    damageMul: [1, 1.2, 1.44, 1.72, 2.08],
+    fireRateMul: [1, 1.08, 1.18, 1.28, 1.42],
+    magazineBonus: [0, 2, 4, 6, 8],
+  },
+  flamethrower: {
+    damageMul: [1, 1.24, 1.5, 1.8, 2.15],
+    fireRateMul: [1, 1.08, 1.16, 1.26, 1.38],
+    magazineBonus: [0, 8, 16, 24, 40],
+  },
+  harpoon: {
+    damageMul: [1, 1.25, 1.52, 1.82, 2.2],
+    fireRateMul: [1, 1.1, 1.2, 1.32, 1.45],
+    magazineBonus: [0, 1, 2, 4, 6],
+  },
+  bamboo_bow: DEFAULT_PRIMARY_CURVE,
+  firecracker_cannon: {
+    damageMul: [1, 1.24, 1.5, 1.8, 2.18],
+    fireRateMul: [1, 1.08, 1.18, 1.28, 1.42],
+    magazineBonus: [0, 1, 2, 3, 5],
+  },
+  nail_gun: {
+    damageMul: [1, 1.2, 1.44, 1.7, 2.05],
+    fireRateMul: [1, 1.12, 1.24, 1.36, 1.52],
+    magazineBonus: [0, 5, 10, 16, 24],
+  },
+  flower_sprayer: {
+    damageMul: [1, 1.22, 1.48, 1.76, 2.12],
+    fireRateMul: [1, 1.1, 1.22, 1.34, 1.48],
+    magazineBonus: [0, 2, 4, 6, 10],
+  },
 };
 
-export interface SideSawStats {
-  damage: readonly [number, number, number, number, number];
-  radius: readonly [number, number, number, number, number];
-  tickInterval: readonly [number, number, number, number, number];
-  knockback: readonly [number, number, number, number, number];
-}
-
-export interface OrbitTorchStats {
-  count: readonly [number, number, number, number, number];
-  damage: readonly [number, number, number, number, number];
-  orbitRadius: readonly [number, number, number, number, number];
-  angularSpeed: readonly [number, number, number, number, number];
-  hitRadius: readonly [number, number, number, number, number];
-  hitCooldown: number;
-}
-
-export interface TeslaCoilStats {
-  damage: readonly [number, number, number, number, number];
-  cooldown: readonly [number, number, number, number, number];
-  range: readonly [number, number, number, number, number];
-  chainCount: readonly [number, number, number, number, number];
-  chainRange: readonly [number, number, number, number, number];
-}
+export type Lv5Numbers = readonly [number, number, number, number, number];
 
 export const AUTO_WEAPON_STATS = {
   side_saw: {
-    damage: [10, 14, 19, 25, 34],
-    radius: [2.3, 2.55, 2.8, 3.05, 3.4],
-    tickInterval: [0.35, 0.3, 0.26, 0.22, 0.18],
-    knockback: [6, 6.5, 7, 7.5, 9],
-  } satisfies SideSawStats,
-  orbit_torch: {
-    count: [2, 2, 3, 4, 5],
-    damage: [14, 18, 22, 28, 36],
-    orbitRadius: [2.75, 2.9, 3.05, 3.25, 3.45],
-    angularSpeed: [2.6, 2.9, 3.2, 3.6, 4.2],
-    hitRadius: [0.9, 0.95, 1.0, 1.05, 1.15],
-    hitCooldown: 0.32,
-  } satisfies OrbitTorchStats,
+    glbNode: 'Auto_SideSaw',
+    damage: [10, 14, 19, 25, 34] as Lv5Numbers,
+    radius: [2.3, 2.55, 2.8, 3.05, 3.4] as Lv5Numbers,
+    tickInterval: [0.35, 0.3, 0.26, 0.22, 0.18] as Lv5Numbers,
+    knockback: [6, 6.5, 7, 7.5, 9] as Lv5Numbers,
+  },
+  roof_turret: {
+    glbNode: 'Auto_RoofTurret',
+    damage: [11, 15, 20, 26, 35] as Lv5Numbers,
+    cooldown: [0.62, 0.52, 0.44, 0.36, 0.28] as Lv5Numbers,
+    range: [14, 16, 18, 20, 23] as Lv5Numbers,
+  },
+  rear_mine: {
+    glbNode: 'Auto_RearMine',
+    damage: [32, 44, 58, 76, 100] as Lv5Numbers,
+    cooldown: [3.2, 2.8, 2.4, 2.0, 1.6] as Lv5Numbers,
+    blastRadius: [3.2, 3.6, 4.0, 4.5, 5.2] as Lv5Numbers,
+  },
   tesla_coil: {
-    damage: [16, 22, 28, 36, 48],
-    cooldown: [1.8, 1.55, 1.3, 1.1, 0.85],
-    range: [11, 12.5, 14, 15.5, 17.5],
-    chainCount: [2, 3, 4, 5, 7],
-    chainRange: [6.0, 6.5, 7.0, 7.5, 8.5],
-  } satisfies TeslaCoilStats,
+    glbNode: 'Auto_TeslaCoil',
+    damage: [16, 22, 28, 36, 48] as Lv5Numbers,
+    cooldown: [1.8, 1.55, 1.3, 1.1, 0.85] as Lv5Numbers,
+    range: [11, 12.5, 14, 15.5, 17.5] as Lv5Numbers,
+    chainCount: [2, 3, 4, 5, 7] as Lv5Numbers,
+    chainRange: [6.0, 6.5, 7.0, 7.5, 8.5] as Lv5Numbers,
+  },
+  lamp_drone: {
+    glbNode: 'Auto_LampDrone',
+    damage: [7, 10, 14, 19, 26] as Lv5Numbers,
+    radius: [3.0, 3.4, 3.8, 4.3, 4.9] as Lv5Numbers,
+    slowFactor: [0.7, 0.64, 0.58, 0.52, 0.44] as Lv5Numbers,
+    tickInterval: [0.42, 0.38, 0.34, 0.3, 0.25] as Lv5Numbers,
+  },
+  flame_exhaust: {
+    glbNode: 'Auto_FlameExhaust',
+    dps: [14, 20, 27, 36, 48] as Lv5Numbers,
+    cooldown: [0.55, 0.48, 0.42, 0.35, 0.28] as Lv5Numbers,
+    radius: [1.55, 1.75, 2.0, 2.25, 2.6] as Lv5Numbers,
+    duration: [2.4, 2.7, 3.0, 3.4, 4.0] as Lv5Numbers,
+  },
+  orbit_torch: {
+    glbNode: 'Auto_Torch',
+    count: [2, 2, 3, 4, 5] as Lv5Numbers,
+    damage: [14, 18, 22, 28, 36] as Lv5Numbers,
+    orbitRadius: [2.75, 2.9, 3.05, 3.25, 3.45] as Lv5Numbers,
+    angularSpeed: [2.6, 2.9, 3.2, 3.6, 4.2] as Lv5Numbers,
+    hitRadius: [0.9, 0.95, 1.0, 1.05, 1.15] as Lv5Numbers,
+    hitCooldown: 0.32,
+  },
+  kentongan: {
+    glbNode: 'Auto_Kentongan',
+    damage: [14, 20, 28, 38, 52] as Lv5Numbers,
+    cooldown: [5.6, 4.9, 4.3, 3.7, 3.0] as Lv5Numbers,
+    radius: [9.0, 10.5, 12.0, 14.0, 16.5] as Lv5Numbers,
+  },
+  net_launcher: {
+    glbNode: 'Auto_NetLauncher',
+    dps: [6, 9, 13, 18, 25] as Lv5Numbers,
+    cooldown: [4.2, 3.7, 3.2, 2.7, 2.2] as Lv5Numbers,
+    radius: [2.8, 3.2, 3.6, 4.1, 4.7] as Lv5Numbers,
+    duration: [2.6, 3.0, 3.4, 3.8, 4.4] as Lv5Numbers,
+    slowFactor: [0.42, 0.36, 0.3, 0.25, 0.2] as Lv5Numbers,
+  },
+  molotov: {
+    glbNode: 'Auto_MolotovRack',
+    dps: [18, 25, 33, 43, 56] as Lv5Numbers,
+    cooldown: [3.6, 3.1, 2.65, 2.25, 1.8] as Lv5Numbers,
+    radius: [2.4, 2.75, 3.1, 3.5, 4.0] as Lv5Numbers,
+    duration: [2.8, 3.1, 3.5, 3.9, 4.5] as Lv5Numbers,
+  },
+  sonic_horn: {
+    glbNode: 'Auto_SonicHorn',
+    damage: [16, 22, 30, 40, 54] as Lv5Numbers,
+    cooldown: [4.5, 4.0, 3.5, 3.0, 2.4] as Lv5Numbers,
+    radius: [6.0, 7.0, 8.0, 9.2, 10.8] as Lv5Numbers,
+    knockback: [14, 16, 18, 21, 26] as Lv5Numbers,
+  },
+  chain_whip: {
+    glbNode: 'Auto_ChainWhip',
+    damage: [22, 30, 40, 54, 72] as Lv5Numbers,
+    cooldown: [1.85, 1.6, 1.38, 1.18, 0.95] as Lv5Numbers,
+    range: [5.5, 6.2, 7.0, 7.8, 9.0] as Lv5Numbers,
+    knockback: [10, 11, 13, 15, 18] as Lv5Numbers,
+  },
+  bambu_runcing: {
+    glbNode: 'Auto_BambuRuncing',
+    damage: [22, 30, 40, 52, 68] as Lv5Numbers,
+    cooldown: [2.4, 2.1, 1.8, 1.5, 1.2] as Lv5Numbers,
+    pierce: [3, 4, 5, 6, 8] as Lv5Numbers,
+  },
+  salt_ring: {
+    glbNode: 'Auto_SaltDispenser',
+    dps: [11, 16, 22, 30, 40] as Lv5Numbers,
+    cooldown: [4.4, 3.8, 3.3, 2.8, 2.3] as Lv5Numbers,
+    radius: [3.2, 3.6, 4.0, 4.5, 5.1] as Lv5Numbers,
+    duration: [3.8, 4.2, 4.6, 5.2, 6.0] as Lv5Numbers,
+    slowFactor: [0.65, 0.58, 0.52, 0.45, 0.38] as Lv5Numbers,
+  },
 } as const;
 
 export const PASSIVE_STATS = {
-  magnet: {
-    radiusBonus: [0.25, 0.5, 0.75, 1.0, 1.35] as const,
-  },
   armor_plate: {
-    damageReduction: [0.1, 0.18, 0.26, 0.34, 0.42] as const,
-    maxHpBonus: [15, 30, 45, 65, 90] as const,
+    damageReduction: [0.1, 0.18, 0.26, 0.34, 0.42] as Lv5Numbers,
+    maxHpBonus: [15, 30, 45, 65, 90] as Lv5Numbers,
+  },
+  spike_bumper: {
+    ramDamageBonus: [0.25, 0.5, 0.75, 1.05, 1.4] as Lv5Numbers,
+  },
+  energy_shield: {
+    cooldown: [16, 13.5, 11, 9, 7] as Lv5Numbers,
+  },
+  field_repair: {
+    hpPerSec: [1.0, 1.8, 2.6, 3.6, 5.0] as Lv5Numbers,
+  },
+  armored_glass: {
+    projectileReduction: [0.2, 0.35, 0.48, 0.6, 0.72] as Lv5Numbers,
+  },
+  electric_fence: {
+    shockDamage: [14, 22, 32, 44, 60] as Lv5Numbers,
+  },
+  guardian_amulet: {
+    reviveHpRatio: [0.45, 0.55, 0.65, 0.8, 1.0] as Lv5Numbers,
+    invulnSec: [2.2, 2.6, 3.0, 3.5, 4.2] as Lv5Numbers,
   },
   turbo_engine: {
-    speedMultiplier: [1.08, 1.16, 1.24, 1.32, 1.42] as const,
+    speedMultiplier: [1.08, 1.16, 1.24, 1.32, 1.42] as Lv5Numbers,
+  },
+  mud_tires: {
+    turnBonus: [0.14, 0.26, 0.38, 0.5, 0.65] as Lv5Numbers,
+    slowResist: [0.25, 0.45, 0.62, 0.78, 0.92] as Lv5Numbers,
+  },
+  nitro: {
+    boostSpeedBonus: [0.12, 0.22, 0.32, 0.44, 0.58] as Lv5Numbers,
+    boostRamBonus: [0.2, 0.38, 0.55, 0.75, 1.0] as Lv5Numbers,
+  },
+  radiator: {
+    boostDurationBonus: [0.2, 0.38, 0.56, 0.78, 1.0] as Lv5Numbers,
+    boostCooldownReduction: [0.08, 0.16, 0.24, 0.32, 0.4] as Lv5Numbers,
+  },
+  suspension: {
+    dragReduction: [0.2, 0.38, 0.54, 0.7, 0.85] as Lv5Numbers,
+  },
+  magnet: {
+    radiusBonus: [0.25, 0.5, 0.75, 1.0, 1.35] as Lv5Numbers,
+  },
+  extended_mag: {
+    ammoBonusRatio: [0.2, 0.4, 0.6, 0.85, 1.15] as Lv5Numbers,
+  },
+  quick_loader: {
+    reloadReduction: [0.16, 0.28, 0.4, 0.5, 0.6] as Lv5Numbers,
+  },
+  heavy_battery: {
+    autoCdr: [0.1, 0.18, 0.26, 0.34, 0.42] as Lv5Numbers,
+  },
+  scope: {
+    rangeBonus: [0.15, 0.28, 0.42, 0.58, 0.76] as Lv5Numbers,
+  },
+  lucky_charm: {
+    xpBonus: [0.1, 0.2, 0.3, 0.42, 0.56] as Lv5Numbers,
+    rareWeightBonus: [0.18, 0.36, 0.55, 0.75, 1.0] as Lv5Numbers,
   },
 } as const;
 
@@ -111,15 +336,28 @@ export interface UpgradeCatalogEntry {
   name: string;
   shortLabel: string;
   category: UpgradeCategory;
+  rarity: ItemRarity;
   levelDescriptions: readonly [string, string, string, string, string];
 }
 
+function makePrimaryDescriptions(baseDesc: string, maxExtra: string): readonly [string, string, string, string, string] {
+  return [
+    baseDesc,
+    'Damage +22%, tembak lebih cepat & magasin bertambah.',
+    'Damage +46%, laju tembak naik & magasin lebih besar.',
+    'Damage +74%, performa tinggi melawan gerombolan.',
+    `MAX: ${maxExtra} Bisa hancurkan pohon!`,
+  ];
+}
+
 export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
+  // ---- 8 PRIMARY WEAPONS ----
   {
     id: 'machine_gun',
     name: 'Senapan Mesin',
     shortLabel: 'MG',
     category: 'primary',
+    rarity: 'biasa',
     levelDescriptions: [
       'Senjata utama tembakan cepat serba bisa.',
       'Damage +22%, tembak lebih cepat & +6 peluru.',
@@ -129,29 +367,103 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
     ],
   },
   {
+    id: 'shotgun',
+    name: 'Shotgun',
+    shortLabel: 'SG',
+    category: 'primary',
+    rarity: 'biasa',
+    levelDescriptions: makePrimaryDescriptions('Semburan 5 peluru kuat jarak dekat.', 'Damage +108% & 16 peluru.'),
+  },
+  {
+    id: 'flamethrower',
+    name: 'Pelontar Api',
+    shortLabel: 'Api',
+    category: 'primary',
+    rarity: 'langka',
+    levelDescriptions: makePrimaryDescriptions('Membakar area depan & menembus kerumunan.', 'Damage +115% & tangki 80.'),
+  },
+  {
+    id: 'harpoon',
+    name: 'Harpun',
+    shortLabel: 'Harpun',
+    category: 'primary',
+    rarity: 'langka',
+    levelDescriptions: makePrimaryDescriptions('Tembakan lambat menembus 5 musuh.', 'Damage +120% & penetrasi dahsyat.'),
+  },
+  {
+    id: 'bamboo_bow',
+    name: 'Panah Bambu',
+    shortLabel: 'Panah',
+    category: 'primary',
+    rarity: 'biasa',
+    levelDescriptions: makePrimaryDescriptions('3 anak panah sekaligus jarak menengah.', 'Damage +110% & 33 anak panah.'),
+  },
+  {
+    id: 'firecracker_cannon',
+    name: 'Meriam Petasan',
+    shortLabel: 'Petasan',
+    category: 'primary',
+    rarity: 'langka',
+    levelDescriptions: makePrimaryDescriptions('Peluru meledak kuat lawan kerumunan.', 'Damage +118% & ledakan besar.'),
+  },
+  {
+    id: 'nail_gun',
+    name: 'Senapan Paku',
+    shortLabel: 'Paku',
+    category: 'primary',
+    rarity: 'biasa',
+    levelDescriptions: makePrimaryDescriptions('Paku tajam memperlambat musuh.', 'Damage +105% & laju tembak +52%.'),
+  },
+  {
+    id: 'flower_sprayer',
+    name: 'Semprotan Air Kembang',
+    shortLabel: 'Kembang',
+    category: 'primary',
+    rarity: 'langka',
+    levelDescriptions: makePrimaryDescriptions('Gelombang air yang mendorong mundur musuh.', 'Damage +112% & dorongan masif.'),
+  },
+
+  // ---- 14 AUTO WEAPONS ----
+  {
     id: 'side_saw',
     name: 'Gergaji Samping',
     shortLabel: 'Gergaji',
     category: 'auto',
+    rarity: 'biasa',
     levelDescriptions: [
-      'Pasang gergaji kembar di sisi kendaraan yang melukai musuh dekat.',
-      'Damage naik (14), jangkauan lebih luas & putaran lebih cepat.',
-      'Damage naik (19), area lebih besar & dorongan lebih kuat.',
-      'Damage naik (25), interval tebasan makin rapat.',
-      'MAX: Damage 34, radius 3.4m & hempasan keras. Bisa hancurkan pohon!',
+      'Gergaji kembar di sisi mobil melukai musuh dekat.',
+      'Damage 14, jangkauan luas & putaran cepat.',
+      'Damage 19, radius 2.8m & dorongan kuat.',
+      'Damage 25, tebasan makin rapat.',
+      'MAX: Damage 34, radius 3.4m. Bisa hancurkan pohon!',
     ],
   },
   {
-    id: 'orbit_torch',
-    name: 'Obor Keliling',
-    shortLabel: 'Obor',
+    id: 'roof_turret',
+    name: 'Turret Atap',
+    shortLabel: 'Turret',
     category: 'auto',
+    rarity: 'biasa',
     levelDescriptions: [
-      '2 obor menyala berputar mengitari kendaraan.',
-      'Damage obor naik (18) & putaran lebih cepat.',
-      'Tambah menjadi 3 obor keliling dengan damage 22.',
-      'Tambah menjadi 4 obor keliling dengan damage 28.',
-      'MAX: 5 obor penuh mengitari kendaraan (damage 36). Bisa hancurkan pohon!',
+      'Turret otomatis menembak musuh terdekat.',
+      'Damage 15 & jeda tembak 0.52 dtk.',
+      'Damage 20, jangkauan 18m.',
+      'Damage 26, jeda 0.36 dtk.',
+      'MAX: Damage 35 & tembakan super rapat!',
+    ],
+  },
+  {
+    id: 'rear_mine',
+    name: 'Ranjau Belakang',
+    shortLabel: 'Ranjau',
+    category: 'auto',
+    rarity: 'langka',
+    levelDescriptions: [
+      'Menjatuhkan ranjau peledak di belakang kendaraan.',
+      'Damage 44 & radius ledakan 3.6m.',
+      'Damage 58 & jeda tanam 2.4 dtk.',
+      'Damage 76 & radius 4.5m.',
+      'MAX: Damage 100 & ledakan masif 5.2m!',
     ],
   },
   {
@@ -159,38 +471,253 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
     name: 'Kumparan Petir',
     shortLabel: 'Petir',
     category: 'auto',
+    rarity: 'langka',
     levelDescriptions: [
-      'Menyambar musuh terdekat dan merambat ke 2 target.',
-      'Rantai 3 target, damage 22 & jeda lebih singkat.',
+      'Menyambar musuh terdekat & merambat ke 2 target.',
+      'Rantai 3 target, damage 22.',
       'Rantai 4 target, damage 28 & jangkauan 14m.',
-      'Rantai 5 target, damage 36 & jeda 1.1s.',
-      'MAX: Rantai 7 target, damage 48 & jeda 0.85s. Bisa hancurkan pohon!',
+      'Rantai 5 target, damage 36 & jeda 1.1 dtk.',
+      'MAX: Rantai 7 target, damage 48 & pilar petir! Hancurkan pohon!',
     ],
   },
   {
-    id: 'magnet',
-    name: 'Magnet XP',
-    shortLabel: 'Magnet',
-    category: 'passive',
+    id: 'lamp_drone',
+    name: 'Drone Lampu',
+    shortLabel: 'Drone',
+    category: 'auto',
+    rarity: 'langka',
     levelDescriptions: [
-      'Perluas radius tarik orb XP sebesar +25%.',
-      'Perluas radius tarik orb XP sebesar +50%.',
-      'Perluas radius tarik orb XP sebesar +75%.',
-      'Perluas radius tarik orb XP sebesar +100%.',
-      'MAX: Radius tarik orb XP +135%.',
+      'Drone cahaya mengitari mobil, memperlambat musuh.',
+      'Radius 3.4m, slow lebih kuat & damage 10.',
+      'Radius 3.8m & damage 14.',
+      'Radius 4.3m & slow 48%.',
+      'MAX: Radius 4.9m, slow 56% & damage 26!',
     ],
   },
+  {
+    id: 'flame_exhaust',
+    name: 'Knalpot Api',
+    shortLabel: 'Knalpot',
+    category: 'auto',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Meninggalkan jejak api membakar pengejar.',
+      'DPS 20 & durasi api lebih lama.',
+      'DPS 27 & lebar api 2.0m.',
+      'DPS 36 & jeda tetes 0.35 dtk.',
+      'MAX: DPS 48 & api raksasa 2.6m!',
+    ],
+  },
+  {
+    id: 'orbit_torch',
+    name: 'Obor Keliling',
+    shortLabel: 'Obor',
+    category: 'auto',
+    rarity: 'biasa',
+    levelDescriptions: [
+      '2 obor menyala berputar mengitari kendaraan.',
+      'Damage 18 & putaran lebih cepat.',
+      '3 obor keliling, damage 22.',
+      '4 obor keliling, damage 28.',
+      'MAX: 5 obor penuh, damage 36. Bisa hancurkan pohon!',
+    ],
+  },
+  {
+    id: 'kentongan',
+    name: 'Kentongan',
+    shortLabel: 'Kentongan',
+    category: 'auto',
+    rarity: 'langka',
+    levelDescriptions: [
+      'Gelombang suara membatalkan serangan boss & proyektil.',
+      'Radius 10.5m & damage 20.',
+      'Radius 12m & jeda 4.3 dtk.',
+      'Radius 14m & damage 38.',
+      'MAX: Radius 16.5m & jeda 3.0 dtk!',
+    ],
+  },
+  {
+    id: 'net_launcher',
+    name: 'Jaring',
+    shortLabel: 'Jaring',
+    category: 'auto',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Melempar jaring penahan gerak sekelompok musuh.',
+      'Radius 3.2m & slow 64%.',
+      'Radius 3.6m & durasi 3.4 dtk.',
+      'Radius 4.1m & slow 75%.',
+      'MAX: Radius 4.7m, slow 80% & DPS 25!',
+    ],
+  },
+  {
+    id: 'molotov',
+    name: 'Molotov',
+    shortLabel: 'Molotov',
+    category: 'auto',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Melempar botol api membakar kerumunan.',
+      'DPS 25 & radius 2.75m.',
+      'DPS 33 & durasi 3.5 dtk.',
+      'DPS 43 & jeda 2.25 dtk.',
+      'MAX: DPS 56 & kolam api 4.0m!',
+    ],
+  },
+  {
+    id: 'sonic_horn',
+    name: 'Klakson Gelegar',
+    shortLabel: 'Klakson',
+    category: 'auto',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Dentuman suara mendorong musuh ke segala arah.',
+      'Radius 7m & dorongan makin keras.',
+      'Radius 8m & damage 30.',
+      'Radius 9.2m & jeda 3.0 dtk.',
+      'MAX: Radius 10.8m & hempasan masif!',
+    ],
+  },
+  {
+    id: 'chain_whip',
+    name: 'Cambuk Rantai',
+    shortLabel: 'Cambuk',
+    category: 'auto',
+    rarity: 'langka',
+    levelDescriptions: [
+      'Menyapu sisi kiri & kanan bergantian.',
+      'Damage 30 & jangkauan 6.2m.',
+      'Damage 40 & jangkauan 7.0m.',
+      'Damage 54 & jeda 1.18 dtk.',
+      'MAX: Damage 72 & jangkauan 9.0m!',
+    ],
+  },
+  {
+    id: 'bambu_runcing',
+    name: 'Pelontar Bambu Runcing',
+    shortLabel: 'Bambu',
+    category: 'auto',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Menusuk musuh dalam garis lurus depan & belakang.',
+      'Damage 30 & tembus 4 musuh.',
+      'Damage 40 & tembus 5 musuh.',
+      'Damage 52 & jeda 1.5 dtk.',
+      'MAX: Damage 68 & tembus 8 musuh!',
+    ],
+  },
+  {
+    id: 'salt_ring',
+    name: 'Taburan Garam',
+    shortLabel: 'Garam',
+    category: 'auto',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Lingkaran garam mistis melukai & memperlambat.',
+      'DPS 16 & slow 42%.',
+      'DPS 22 & radius 4.0m.',
+      'DPS 30 & durasi 5.2 dtk.',
+      'MAX: DPS 40, radius 5.1m & slow 62%!',
+    ],
+  },
+
+  // ---- 18 PASSIVE MODULES ----
   {
     id: 'armor_plate',
     name: 'Pelat Baja',
     shortLabel: 'Baja',
     category: 'passive',
+    rarity: 'biasa',
     levelDescriptions: [
       'Kurangi damage masuk 10% & +15 HP maks.',
       'Kurangi damage masuk 18% & +30 HP maks.',
       'Kurangi damage masuk 26% & +45 HP maks.',
       'Kurangi damage masuk 34% & +65 HP maks.',
-      'MAX: Kurangi damage masuk 42% & +90 HP maks.',
+      'MAX: Kurangi damage 42% & +90 HP maks.',
+    ],
+  },
+  {
+    id: 'spike_bumper',
+    name: 'Bumper Duri',
+    shortLabel: 'Duri',
+    category: 'passive',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Damage tabrakan kendaraan +25%.',
+      'Damage tabrakan kendaraan +50%.',
+      'Damage tabrakan kendaraan +75%.',
+      'Damage tabrakan kendaraan +105%.',
+      'MAX: Damage tabrakan kendaraan +140%.',
+    ],
+  },
+  {
+    id: 'energy_shield',
+    name: 'Perisai Energi',
+    shortLabel: 'Perisai',
+    category: 'passive',
+    rarity: 'langka',
+    levelDescriptions: [
+      'Tahan 1 serangan penuh (isi ulang 16 dtk).',
+      'Isi ulang perisai 13.5 dtk.',
+      'Isi ulang perisai 11 dtk.',
+      'Isi ulang perisai 9 dtk.',
+      'MAX: Isi ulang perisai hanya 7 dtk!',
+    ],
+  },
+  {
+    id: 'field_repair',
+    name: 'Bengkel Darurat',
+    shortLabel: 'Regen',
+    category: 'passive',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Pulihkan 1.0 HP setiap detik.',
+      'Pulihkan 1.8 HP setiap detik.',
+      'Pulihkan 2.6 HP setiap detik.',
+      'Pulihkan 3.6 HP setiap detik.',
+      'MAX: Pulihkan 5.0 HP setiap detik!',
+    ],
+  },
+  {
+    id: 'armored_glass',
+    name: 'Kaca Berlapis',
+    shortLabel: 'Kaca',
+    category: 'passive',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Redam serangan jarak jauh musuh 20%.',
+      'Redam serangan jarak jauh musuh 35%.',
+      'Redam serangan jarak jauh musuh 48%.',
+      'Redam serangan jarak jauh musuh 60%.',
+      'MAX: Redam serangan jarak jauh 72%!',
+    ],
+  },
+  {
+    id: 'electric_fence',
+    name: 'Pagar Listrik',
+    shortLabel: 'Pagar',
+    category: 'passive',
+    rarity: 'langka',
+    levelDescriptions: [
+      'Menyetrum (14 dmg) & mendorong musuh yang menempel.',
+      'Sengatan 22 dmg pada kontak kendaraan.',
+      'Sengatan 32 dmg pada kontak kendaraan.',
+      'Sengatan 44 dmg pada kontak kendaraan.',
+      'MAX: Sengatan 60 dmg pada kontak kendaraan!',
+    ],
+  },
+  {
+    id: 'guardian_amulet',
+    name: 'Jimat Pelindung',
+    shortLabel: 'Jimat',
+    category: 'passive',
+    rarity: 'langka',
+    levelDescriptions: [
+      'Bangkit 1× saat HP habis (45% HP + kebal 2.2 dtk).',
+      'Bangkit dengan 55% HP + kebal 2.6 dtk.',
+      'Bangkit dengan 65% HP + kebal 3.0 dtk.',
+      'Bangkit dengan 80% HP + kebal 3.5 dtk.',
+      'MAX: Bangkit dengan 100% HP + kebal 4.2 dtk!',
     ],
   },
   {
@@ -198,12 +725,153 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
     name: 'Mesin Turbo',
     shortLabel: 'Turbo',
     category: 'passive',
+    rarity: 'biasa',
     levelDescriptions: [
       'Kecepatan maksimum kendaraan +8%.',
       'Kecepatan maksimum kendaraan +16%.',
       'Kecepatan maksimum kendaraan +24%.',
       'Kecepatan maksimum kendaraan +32%.',
       'MAX: Kecepatan maksimum kendaraan +42%.',
+    ],
+  },
+  {
+    id: 'mud_tires',
+    name: 'Ban Lumpur',
+    shortLabel: 'Ban',
+    category: 'passive',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Belokan +14% & tahan perlambatan lumpur/sungai 25%.',
+      'Belokan +26% & tahan lumpur/sungai 45%.',
+      'Belokan +38% & tahan lumpur/sungai 62%.',
+      'Belokan +50% & tahan lumpur/sungai 78%.',
+      'MAX: Belokan +65% & tahan lumpur/sungai 92%!',
+    ],
+  },
+  {
+    id: 'nitro',
+    name: 'Nitro',
+    shortLabel: 'Nitro',
+    category: 'passive',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Kecepatan boost +12% & tabrak boost +20%.',
+      'Kecepatan boost +22% & tabrak boost +38%.',
+      'Kecepatan boost +32% & tabrak boost +55%.',
+      'Kecepatan boost +44% & tabrak boost +75%.',
+      'MAX: Kecepatan boost +58% & tabrak boost +100%!',
+    ],
+  },
+  {
+    id: 'radiator',
+    name: 'Radiator',
+    shortLabel: 'Radiator',
+    category: 'passive',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Durasi boost +20% & cooldown boost -8%.',
+      'Durasi boost +38% & cooldown boost -16%.',
+      'Durasi boost +56% & cooldown boost -24%.',
+      'Durasi boost +78% & cooldown boost -32%.',
+      'MAX: Durasi boost +100% & cooldown boost -40%!',
+    ],
+  },
+  {
+    id: 'suspension',
+    name: 'Suspensi',
+    shortLabel: 'Suspensi',
+    category: 'passive',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Kurangi perlambatan saat menabrak monster besar 20%.',
+      'Kurangi perlambatan tabrak besar 38%.',
+      'Kurangi perlambatan tabrak besar 54%.',
+      'Kurangi perlambatan tabrak besar 70%.',
+      'MAX: Kurangi perlambatan tabrak besar 85%!',
+    ],
+  },
+  {
+    id: 'magnet',
+    name: 'Magnet XP',
+    shortLabel: 'Magnet',
+    category: 'passive',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Perluas radius tarik orb XP +25%.',
+      'Perluas radius tarik orb XP +50%.',
+      'Perluas radius tarik orb XP +75%.',
+      'Perluas radius tarik orb XP +100%.',
+      'MAX: Radius tarik orb XP +135%.',
+    ],
+  },
+  {
+    id: 'extended_mag',
+    name: 'Magasin Besar',
+    shortLabel: 'Magasin',
+    category: 'passive',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Kapasitas peluru utama +20%.',
+      'Kapasitas peluru utama +40%.',
+      'Kapasitas peluru utama +60%.',
+      'Kapasitas peluru utama +85%.',
+      'MAX: Kapasitas peluru utama +115%!',
+    ],
+  },
+  {
+    id: 'quick_loader',
+    name: 'Pengokang Cepat',
+    shortLabel: 'Kokang',
+    category: 'passive',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Waktu reload senjata utama -16%.',
+      'Waktu reload senjata utama -28%.',
+      'Waktu reload senjata utama -40%.',
+      'Waktu reload senjata utama -50%.',
+      'MAX: Waktu reload senjata utama -60%!',
+    ],
+  },
+  {
+    id: 'heavy_battery',
+    name: 'Aki Besar',
+    shortLabel: 'Aki',
+    category: 'passive',
+    rarity: 'langka',
+    levelDescriptions: [
+      'Senjata otomatis aktif 10% lebih sering.',
+      'Senjata otomatis aktif 18% lebih sering.',
+      'Senjata otomatis aktif 26% lebih sering.',
+      'Senjata otomatis aktif 34% lebih sering.',
+      'MAX: Senjata otomatis aktif 42% lebih sering!',
+    ],
+  },
+  {
+    id: 'scope',
+    name: 'Teropong',
+    shortLabel: 'Teropong',
+    category: 'passive',
+    rarity: 'biasa',
+    levelDescriptions: [
+      'Jangkauan tembak senjata +15%.',
+      'Jangkauan tembak senjata +28%.',
+      'Jangkauan tembak senjata +42%.',
+      'Jangkauan tembak senjata +58%.',
+      'MAX: Jangkauan tembak senjata +76%!',
+    ],
+  },
+  {
+    id: 'lucky_charm',
+    name: 'Gantungan Hoki',
+    shortLabel: 'Hoki',
+    category: 'passive',
+    rarity: 'langka',
+    levelDescriptions: [
+      'Bonus XP +10% & peluang kartu langka lebih tinggi.',
+      'Bonus XP +20% & peluang langka naik.',
+      'Bonus XP +30% & peluang langka tinggi.',
+      'Bonus XP +42% & peluang langka sangat tinggi.',
+      'MAX: Bonus XP +56% & banjir item langka!',
     ],
   },
 ];
@@ -217,6 +885,22 @@ export function findUpgradeEntry(id: UpgradeId): UpgradeCatalogEntry | undefined
   return undefined;
 }
 
+export function isEvolutionId(id: string): id is EvolutionId {
+  return id in EVOLUTIONS;
+}
+
+export function isAutoWeaponId(id: string): id is AutoWeaponId {
+  return id in AUTO_WEAPON_STATS;
+}
+
+export function isPassiveModuleId(id: string): id is PassiveModuleId {
+  return id in PASSIVE_STATS;
+}
+
+export function getAllEvolutionIds(): readonly EvolutionId[] {
+  return EVOLUTION_ORDER;
+}
+
 export function getUpgradeStatDeltas(
   id: UpgradeId,
   currentLevel: number,
@@ -226,129 +910,176 @@ export function getUpgradeStatDeltas(
   const nextIdx = Math.max(0, Math.min(nextLevel - 1, MAX_ITEM_LEVEL - 1));
   const out: UpgradeStatDelta[] = [];
 
-  if (id === 'machine_gun') {
-    const base = PRIMARY_WEAPONS.machine_gun;
-    const stats = PRIMARY_LEVEL_STATS.machine_gun;
-    const dmgNext = Math.round(base.damage * stats.damageMul[nextIdx]);
-    const dmgPrev = prevIdx >= 0 ? Math.round(base.damage * stats.damageMul[prevIdx]) : undefined;
+  if (isEvolutionId(id)) {
+    const evo = EVOLUTIONS[id];
+    out.push({ label: 'Tingkat', after: 'PUSAKA ★' });
+    out.push({ label: 'Kombo', after: evo.shortLabel });
+    return out;
+  }
+
+  if (id in PRIMARY_WEAPONS) {
+    const pid = id as PrimaryWeaponId;
+    const base = PRIMARY_WEAPONS[pid];
+    const stats = PRIMARY_LEVEL_STATS[pid];
     out.push({
       label: 'Damage',
-      before: dmgPrev !== undefined ? String(dmgPrev) : undefined,
-      after: String(dmgNext),
+      before: prevIdx >= 0 ? String(Math.round(base.damage * stats.damageMul[prevIdx])) : undefined,
+      after: String(Math.round(base.damage * stats.damageMul[nextIdx])),
     });
-
-    const rofNext = (base.fireRate * stats.fireRateMul[nextIdx]).toFixed(1);
-    const rofPrev = prevIdx >= 0 ? (base.fireRate * stats.fireRateMul[prevIdx]).toFixed(1) : undefined;
     out.push({
       label: 'Laju Tembak',
-      before: rofPrev !== undefined ? `${rofPrev}/dtk` : undefined,
-      after: `${rofNext}/dtk`,
+      before: prevIdx >= 0 ? `${(base.fireRate * stats.fireRateMul[prevIdx]).toFixed(1)}/dtk` : undefined,
+      after: `${(base.fireRate * stats.fireRateMul[nextIdx]).toFixed(1)}/dtk`,
     });
-
-    const magNext = base.magazineSize + stats.magazineBonus[nextIdx];
-    const magPrev = prevIdx >= 0 ? base.magazineSize + stats.magazineBonus[prevIdx] : undefined;
     out.push({
       label: 'Magasin',
-      before: magPrev !== undefined ? String(magPrev) : undefined,
-      after: `${magNext} peluru`,
+      before: prevIdx >= 0 ? String(base.magazineSize + stats.magazineBonus[prevIdx]) : undefined,
+      after: `${base.magazineSize + stats.magazineBonus[nextIdx]} peluru`,
     });
     return out;
   }
 
-  if (id === 'side_saw') {
-    const s = AUTO_WEAPON_STATS.side_saw;
-    out.push({
-      label: 'Damage',
-      before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined,
-      after: String(s.damage[nextIdx]),
-    });
-    out.push({
-      label: 'Jangkauan',
-      before: prevIdx >= 0 ? `${s.radius[prevIdx]}m` : undefined,
-      after: `${s.radius[nextIdx]}m`,
-    });
-    out.push({
-      label: 'Interval',
-      before: prevIdx >= 0 ? `${s.tickInterval[prevIdx]}dtk` : undefined,
-      after: `${s.tickInterval[nextIdx]}dtk`,
-    });
-    return out;
+  switch (id) {
+    case 'side_saw': {
+      const s = AUTO_WEAPON_STATS.side_saw;
+      out.push({ label: 'Damage', before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined, after: String(s.damage[nextIdx]) });
+      out.push({ label: 'Jangkauan', before: prevIdx >= 0 ? `${s.radius[prevIdx]}m` : undefined, after: `${s.radius[nextIdx]}m` });
+      return out;
+    }
+    case 'roof_turret': {
+      const s = AUTO_WEAPON_STATS.roof_turret;
+      out.push({ label: 'Damage', before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined, after: String(s.damage[nextIdx]) });
+      out.push({ label: 'Cooldown', before: prevIdx >= 0 ? `${s.cooldown[prevIdx]}dtk` : undefined, after: `${s.cooldown[nextIdx]}dtk` });
+      return out;
+    }
+    case 'rear_mine': {
+      const s = AUTO_WEAPON_STATS.rear_mine;
+      out.push({ label: 'Damage', before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined, after: String(s.damage[nextIdx]) });
+      out.push({ label: 'Ledakan', before: prevIdx >= 0 ? `${s.blastRadius[prevIdx]}m` : undefined, after: `${s.blastRadius[nextIdx]}m` });
+      return out;
+    }
+    case 'tesla_coil': {
+      const s = AUTO_WEAPON_STATS.tesla_coil;
+      out.push({ label: 'Damage', before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined, after: String(s.damage[nextIdx]) });
+      out.push({ label: 'Rantai', before: prevIdx >= 0 ? String(s.chainCount[prevIdx]) : undefined, after: `${s.chainCount[nextIdx]} target` });
+      return out;
+    }
+    case 'lamp_drone': {
+      const s = AUTO_WEAPON_STATS.lamp_drone;
+      out.push({ label: 'Radius', before: prevIdx >= 0 ? `${s.radius[prevIdx]}m` : undefined, after: `${s.radius[nextIdx]}m` });
+      out.push({ label: 'Slow', before: prevIdx >= 0 ? `${Math.round((1 - s.slowFactor[prevIdx]) * 100)}%` : undefined, after: `${Math.round((1 - s.slowFactor[nextIdx]) * 100)}%` });
+      return out;
+    }
+    case 'flame_exhaust': {
+      const s = AUTO_WEAPON_STATS.flame_exhaust;
+      out.push({ label: 'DPS Api', before: prevIdx >= 0 ? String(s.dps[prevIdx]) : undefined, after: String(s.dps[nextIdx]) });
+      out.push({ label: 'Lebar', before: prevIdx >= 0 ? `${s.radius[prevIdx]}m` : undefined, after: `${s.radius[nextIdx]}m` });
+      return out;
+    }
+    case 'orbit_torch': {
+      const s = AUTO_WEAPON_STATS.orbit_torch;
+      out.push({ label: 'Jumlah', before: prevIdx >= 0 ? String(s.count[prevIdx]) : undefined, after: `${s.count[nextIdx]} obor` });
+      out.push({ label: 'Damage', before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined, after: String(s.damage[nextIdx]) });
+      return out;
+    }
+    case 'kentongan': {
+      const s = AUTO_WEAPON_STATS.kentongan;
+      out.push({ label: 'Radius', before: prevIdx >= 0 ? `${s.radius[prevIdx]}m` : undefined, after: `${s.radius[nextIdx]}m` });
+      out.push({ label: 'Damage', before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined, after: String(s.damage[nextIdx]) });
+      return out;
+    }
+    case 'net_launcher': {
+      const s = AUTO_WEAPON_STATS.net_launcher;
+      out.push({ label: 'Slow', before: prevIdx >= 0 ? `${Math.round((1 - s.slowFactor[prevIdx]) * 100)}%` : undefined, after: `${Math.round((1 - s.slowFactor[nextIdx]) * 100)}%` });
+      out.push({ label: 'Radius', before: prevIdx >= 0 ? `${s.radius[prevIdx]}m` : undefined, after: `${s.radius[nextIdx]}m` });
+      return out;
+    }
+    case 'molotov': {
+      const s = AUTO_WEAPON_STATS.molotov;
+      out.push({ label: 'DPS Api', before: prevIdx >= 0 ? String(s.dps[prevIdx]) : undefined, after: String(s.dps[nextIdx]) });
+      out.push({ label: 'Radius', before: prevIdx >= 0 ? `${s.radius[prevIdx]}m` : undefined, after: `${s.radius[nextIdx]}m` });
+      return out;
+    }
+    case 'sonic_horn': {
+      const s = AUTO_WEAPON_STATS.sonic_horn;
+      out.push({ label: 'Radius', before: prevIdx >= 0 ? `${s.radius[prevIdx]}m` : undefined, after: `${s.radius[nextIdx]}m` });
+      out.push({ label: 'Damage', before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined, after: String(s.damage[nextIdx]) });
+      return out;
+    }
+    case 'chain_whip': {
+      const s = AUTO_WEAPON_STATS.chain_whip;
+      out.push({ label: 'Damage', before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined, after: String(s.damage[nextIdx]) });
+      out.push({ label: 'Jangkauan', before: prevIdx >= 0 ? `${s.range[prevIdx]}m` : undefined, after: `${s.range[nextIdx]}m` });
+      return out;
+    }
+    case 'bambu_runcing': {
+      const s = AUTO_WEAPON_STATS.bambu_runcing;
+      out.push({ label: 'Damage', before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined, after: String(s.damage[nextIdx]) });
+      out.push({ label: 'Tembus', before: prevIdx >= 0 ? String(s.pierce[prevIdx]) : undefined, after: `${s.pierce[nextIdx]} musuh` });
+      return out;
+    }
+    case 'salt_ring': {
+      const s = AUTO_WEAPON_STATS.salt_ring;
+      out.push({ label: 'DPS', before: prevIdx >= 0 ? String(s.dps[prevIdx]) : undefined, after: String(s.dps[nextIdx]) });
+      out.push({ label: 'Slow', before: prevIdx >= 0 ? `${Math.round((1 - s.slowFactor[prevIdx]) * 100)}%` : undefined, after: `${Math.round((1 - s.slowFactor[nextIdx]) * 100)}%` });
+      return out;
+    }
+    case 'armor_plate':
+      out.push({ label: 'Redam', before: prevIdx >= 0 ? `${Math.round(PASSIVE_STATS.armor_plate.damageReduction[prevIdx] * 100)}%` : undefined, after: `${Math.round(PASSIVE_STATS.armor_plate.damageReduction[nextIdx] * 100)}%` });
+      out.push({ label: 'Bonus HP', before: prevIdx >= 0 ? `+${PASSIVE_STATS.armor_plate.maxHpBonus[prevIdx]}` : undefined, after: `+${PASSIVE_STATS.armor_plate.maxHpBonus[nextIdx]} HP` });
+      return out;
+    case 'spike_bumper':
+      out.push({ label: 'Tabrak', before: prevIdx >= 0 ? `+${Math.round(PASSIVE_STATS.spike_bumper.ramDamageBonus[prevIdx] * 100)}%` : undefined, after: `+${Math.round(PASSIVE_STATS.spike_bumper.ramDamageBonus[nextIdx] * 100)}%` });
+      return out;
+    case 'energy_shield':
+      out.push({ label: 'Isi Ulang', before: prevIdx >= 0 ? `${PASSIVE_STATS.energy_shield.cooldown[prevIdx]}dtk` : undefined, after: `${PASSIVE_STATS.energy_shield.cooldown[nextIdx]}dtk` });
+      return out;
+    case 'field_repair':
+      out.push({ label: 'Regen', before: prevIdx >= 0 ? `${PASSIVE_STATS.field_repair.hpPerSec[prevIdx]}/dtk` : undefined, after: `${PASSIVE_STATS.field_repair.hpPerSec[nextIdx]}/dtk` });
+      return out;
+    case 'armored_glass':
+      out.push({ label: 'Tahan Jauh', before: prevIdx >= 0 ? `${Math.round(PASSIVE_STATS.armored_glass.projectileReduction[prevIdx] * 100)}%` : undefined, after: `${Math.round(PASSIVE_STATS.armored_glass.projectileReduction[nextIdx] * 100)}%` });
+      return out;
+    case 'electric_fence':
+      out.push({ label: 'Setrum', before: prevIdx >= 0 ? String(PASSIVE_STATS.electric_fence.shockDamage[prevIdx]) : undefined, after: `${PASSIVE_STATS.electric_fence.shockDamage[nextIdx]} dmg` });
+      return out;
+    case 'guardian_amulet':
+      out.push({ label: 'Bangkit HP', before: prevIdx >= 0 ? `${Math.round(PASSIVE_STATS.guardian_amulet.reviveHpRatio[prevIdx] * 100)}%` : undefined, after: `${Math.round(PASSIVE_STATS.guardian_amulet.reviveHpRatio[nextIdx] * 100)}%` });
+      return out;
+    case 'turbo_engine':
+      out.push({ label: 'Kecepatan', before: prevIdx >= 0 ? `+${Math.round((PASSIVE_STATS.turbo_engine.speedMultiplier[prevIdx] - 1) * 100)}%` : undefined, after: `+${Math.round((PASSIVE_STATS.turbo_engine.speedMultiplier[nextIdx] - 1) * 100)}%` });
+      return out;
+    case 'mud_tires':
+      out.push({ label: 'Tahan Lumpur', before: prevIdx >= 0 ? `${Math.round(PASSIVE_STATS.mud_tires.slowResist[prevIdx] * 100)}%` : undefined, after: `${Math.round(PASSIVE_STATS.mud_tires.slowResist[nextIdx] * 100)}%` });
+      return out;
+    case 'nitro':
+      out.push({ label: 'Boost Speed', before: prevIdx >= 0 ? `+${Math.round(PASSIVE_STATS.nitro.boostSpeedBonus[prevIdx] * 100)}%` : undefined, after: `+${Math.round(PASSIVE_STATS.nitro.boostSpeedBonus[nextIdx] * 100)}%` });
+      return out;
+    case 'radiator':
+      out.push({ label: 'Durasi Boost', before: prevIdx >= 0 ? `+${Math.round(PASSIVE_STATS.radiator.boostDurationBonus[prevIdx] * 100)}%` : undefined, after: `+${Math.round(PASSIVE_STATS.radiator.boostDurationBonus[nextIdx] * 100)}%` });
+      return out;
+    case 'suspension':
+      out.push({ label: 'Tahan Berat', before: prevIdx >= 0 ? `${Math.round(PASSIVE_STATS.suspension.dragReduction[prevIdx] * 100)}%` : undefined, after: `${Math.round(PASSIVE_STATS.suspension.dragReduction[nextIdx] * 100)}%` });
+      return out;
+    case 'magnet':
+      out.push({ label: 'Radius XP', before: prevIdx >= 0 ? `+${Math.round(PASSIVE_STATS.magnet.radiusBonus[prevIdx] * 100)}%` : undefined, after: `+${Math.round(PASSIVE_STATS.magnet.radiusBonus[nextIdx] * 100)}%` });
+      return out;
+    case 'extended_mag':
+      out.push({ label: 'Magasin', before: prevIdx >= 0 ? `+${Math.round(PASSIVE_STATS.extended_mag.ammoBonusRatio[prevIdx] * 100)}%` : undefined, after: `+${Math.round(PASSIVE_STATS.extended_mag.ammoBonusRatio[nextIdx] * 100)}%` });
+      return out;
+    case 'quick_loader':
+      out.push({ label: 'Reload', before: prevIdx >= 0 ? `-${Math.round(PASSIVE_STATS.quick_loader.reloadReduction[prevIdx] * 100)}%` : undefined, after: `-${Math.round(PASSIVE_STATS.quick_loader.reloadReduction[nextIdx] * 100)}%` });
+      return out;
+    case 'heavy_battery':
+      out.push({ label: 'CDR Auto', before: prevIdx >= 0 ? `-${Math.round(PASSIVE_STATS.heavy_battery.autoCdr[prevIdx] * 100)}%` : undefined, after: `-${Math.round(PASSIVE_STATS.heavy_battery.autoCdr[nextIdx] * 100)}%` });
+      return out;
+    case 'scope':
+      out.push({ label: 'Jangkauan', before: prevIdx >= 0 ? `+${Math.round(PASSIVE_STATS.scope.rangeBonus[prevIdx] * 100)}%` : undefined, after: `+${Math.round(PASSIVE_STATS.scope.rangeBonus[nextIdx] * 100)}%` });
+      return out;
+    case 'lucky_charm':
+      out.push({ label: 'Bonus XP', before: prevIdx >= 0 ? `+${Math.round(PASSIVE_STATS.lucky_charm.xpBonus[prevIdx] * 100)}%` : undefined, after: `+${Math.round(PASSIVE_STATS.lucky_charm.xpBonus[nextIdx] * 100)}%` });
+      return out;
+    default:
+      return out;
   }
-
-  if (id === 'orbit_torch') {
-    const s = AUTO_WEAPON_STATS.orbit_torch;
-    out.push({
-      label: 'Jumlah Obor',
-      before: prevIdx >= 0 ? String(s.count[prevIdx]) : undefined,
-      after: `${s.count[nextIdx]} obor`,
-    });
-    out.push({
-      label: 'Damage',
-      before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined,
-      after: String(s.damage[nextIdx]),
-    });
-    out.push({
-      label: 'Radius',
-      before: prevIdx >= 0 ? `${s.orbitRadius[prevIdx]}m` : undefined,
-      after: `${s.orbitRadius[nextIdx]}m`,
-    });
-    return out;
-  }
-
-  if (id === 'tesla_coil') {
-    const s = AUTO_WEAPON_STATS.tesla_coil;
-    out.push({
-      label: 'Damage',
-      before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined,
-      after: String(s.damage[nextIdx]),
-    });
-    out.push({
-      label: 'Rantai',
-      before: prevIdx >= 0 ? `${s.chainCount[prevIdx]}` : undefined,
-      after: `${s.chainCount[nextIdx]} target`,
-    });
-    out.push({
-      label: 'Cooldown',
-      before: prevIdx >= 0 ? `${s.cooldown[prevIdx]}dtk` : undefined,
-      after: `${s.cooldown[nextIdx]}dtk`,
-    });
-    return out;
-  }
-
-  if (id === 'magnet') {
-    const s = PASSIVE_STATS.magnet.radiusBonus;
-    out.push({
-      label: 'Radius Magnet',
-      before: prevIdx >= 0 ? `+${Math.round(s[prevIdx] * 100)}%` : undefined,
-      after: `+${Math.round(s[nextIdx] * 100)}%`,
-    });
-    return out;
-  }
-
-  if (id === 'armor_plate') {
-    const s = PASSIVE_STATS.armor_plate;
-    out.push({
-      label: 'Redam Damage',
-      before: prevIdx >= 0 ? `${Math.round(s.damageReduction[prevIdx] * 100)}%` : undefined,
-      after: `${Math.round(s.damageReduction[nextIdx] * 100)}%`,
-    });
-    out.push({
-      label: 'Bonus HP Maks',
-      before: prevIdx >= 0 ? `+${s.maxHpBonus[prevIdx]}` : undefined,
-      after: `+${s.maxHpBonus[nextIdx]} HP`,
-    });
-    return out;
-  }
-
-  if (id === 'turbo_engine') {
-    const s = PASSIVE_STATS.turbo_engine.speedMultiplier;
-    out.push({
-      label: 'Kecepatan',
-      before: prevIdx >= 0 ? `+${Math.round((s[prevIdx] - 1) * 100)}%` : undefined,
-      after: `+${Math.round((s[nextIdx] - 1) * 100)}%`,
-    });
-    return out;
-  }
-
-  return out;
 }

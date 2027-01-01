@@ -1,10 +1,13 @@
 import {
-  MAX_AUTO_WEAPONS,
+  AUTO_WEAPON_ORDER,
   MAX_ITEM_LEVEL,
   MAX_PASSIVE_MODULES,
+  PASSIVE_MODULE_ORDER,
   getUpgradeStatDeltas,
 } from '../data/upgrades';
+import { VEHICLES } from '../data/vehicles';
 import type { SimulationState } from '../simulation/types';
+import { hasBlenderCardPng, renderCardEmblemSvg } from './cardEmblems';
 
 const ROMAN_LEVELS = ['', 'I', 'II', 'III', 'IV', 'V'];
 
@@ -119,19 +122,20 @@ export class LevelUpModal {
     }
 
     const primary = state.vehicles[0];
-    const autoUsed = primary
-      ? (primary.autoWeaponLevels.side_saw > 0 ? 1 : 0) +
-        (primary.autoWeaponLevels.orbit_torch > 0 ? 1 : 0) +
-        (primary.autoWeaponLevels.tesla_coil > 0 ? 1 : 0)
-      : 0;
-    const passiveUsed = primary
-      ? (primary.passiveLevels.magnet > 0 ? 1 : 0) +
-        (primary.passiveLevels.armor_plate > 0 ? 1 : 0) +
-        (primary.passiveLevels.turbo_engine > 0 ? 1 : 0)
-      : 0;
+    let autoUsed = 0;
+    let passiveUsed = 0;
+    const maxAuto = primary ? VEHICLES[primary.typeId].maxAutoWeapons : 4;
+    if (primary) {
+      for (let i = 0; i < AUTO_WEAPON_ORDER.length; i += 1) {
+        if (primary.autoWeaponLevels[AUTO_WEAPON_ORDER[i]] > 0) autoUsed += 1;
+      }
+      for (let i = 0; i < PASSIVE_MODULE_ORDER.length; i += 1) {
+        if (primary.passiveLevels[PASSIVE_MODULE_ORDER[i]] > 0) passiveUsed += 1;
+      }
+    }
 
     const sig =
-      `${state.level}:${state.pendingLevelUps}:${state.rerollsRemaining}:${autoUsed}:${passiveUsed}:` +
+      `${state.level}:${state.pendingLevelUps}:${state.rerollsRemaining}:${autoUsed}:${passiveUsed}:${maxAuto}:` +
       state.levelUpChoices.map((c) => `${c.id}@${c.nextLevel}`).join(',');
     if (sig === this.lastSignature) {
       return;
@@ -145,18 +149,19 @@ export class LevelUpModal {
 
     this.slotBarEl.innerHTML =
       `<span class="slot-pill is-primary">Utama 1/1</span>` +
-      `<span class="slot-pill is-auto">Otomatis ${autoUsed}/${MAX_AUTO_WEAPONS}</span>` +
+      `<span class="slot-pill is-auto">Otomatis ${autoUsed}/${maxAuto}</span>` +
       `<span class="slot-pill is-passive">Pasif ${passiveUsed}/${MAX_PASSIVE_MODULES}</span>`;
 
     this.cardsEl.textContent = '';
     for (let i = 0; i < state.levelUpChoices.length; i += 1) {
       const choice = state.levelUpChoices[i];
-      const isNew = choice.currentLevel === 0;
-      const isMax = choice.nextLevel >= MAX_ITEM_LEVEL;
+      const isEvo = choice.category === 'evolution';
+      const isNew = choice.currentLevel === 0 && !isEvo;
+      const isMax = !isEvo && choice.nextLevel >= MAX_ITEM_LEVEL;
 
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = `tarot-card is-${choice.category} slot-${i}${isMax ? ' is-max' : ''}`;
+      card.className = `tarot-card is-${choice.category} is-rarity-${choice.rarity} slot-${i}${isMax ? ' is-max' : ''}${isEvo ? ' is-evo' : ''}`;
       card.style.setProperty('--deal-delay', `${i * 95}ms`);
 
       const inner = document.createElement('div');
@@ -180,24 +185,29 @@ export class LevelUpModal {
       nameEl.textContent = choice.name;
 
       const stamp = document.createElement('span');
-      stamp.className = `tarot-stamp${isNew ? ' is-new' : ''}${isMax ? ' is-max' : ''}`;
-      stamp.textContent = isMax
-        ? 'MAX'
-        : isNew
-          ? 'BARU'
-          : `LV ${ROMAN_LEVELS[choice.nextLevel] ?? choice.nextLevel}`;
+      stamp.className = `tarot-stamp${isNew ? ' is-new' : ''}${isMax ? ' is-max' : ''}${isEvo ? ' is-evo' : ''}`;
+      stamp.textContent = isEvo
+        ? 'PUSAKA ★'
+        : isMax
+          ? 'MAX'
+          : isNew
+            ? choice.rarity === 'langka'
+              ? 'LANGKA'
+              : 'BARU'
+            : `LV ${ROMAN_LEVELS[choice.nextLevel] ?? choice.nextLevel}`;
 
       ribbon.appendChild(nameEl);
       ribbon.appendChild(stamp);
 
-      // Faded spot-color woodcut art window with dark charcoal-ink emblem
+      // Faded spot-color woodcut art window with Blender PNG or crisp inline SVG emblem
       const artBox = document.createElement('div');
       artBox.className = `tarot-art is-${choice.category}`;
 
       const catMini = document.createElement('div');
       catMini.className = 'tarot-art-cat';
-      catMini.textContent =
-        choice.category === 'primary'
+      catMini.textContent = isEvo
+        ? '★ EVOLUSI PUSAKA ★'
+        : choice.category === 'primary'
           ? '— UTAMA —'
           : choice.category === 'auto'
             ? '— OTOMATIS —'
@@ -205,24 +215,35 @@ export class LevelUpModal {
 
       const iconWrap = document.createElement('div');
       iconWrap.className = 'tarot-art-icon';
-      const iconImg = document.createElement('img');
-      iconImg.className = 'tarot-art-img';
-      iconImg.src = `/images/cards/${choice.id}.png`;
-      iconImg.alt = choice.name;
-      iconImg.draggable = false;
-      iconWrap.appendChild(iconImg);
+      if (hasBlenderCardPng(choice.id)) {
+        const iconImg = document.createElement('img');
+        iconImg.className = 'tarot-art-img';
+        iconImg.src = `/images/cards/${choice.id}.png`;
+        iconImg.alt = choice.name;
+        iconImg.draggable = false;
+        iconWrap.appendChild(iconImg);
+      } else {
+        iconWrap.innerHTML = renderCardEmblemSvg(choice.id, choice.category);
+      }
 
       const pips = document.createElement('div');
       pips.className = 'tarot-pips';
-      for (let p = 1; p <= MAX_ITEM_LEVEL; p += 1) {
-        const pip = document.createElement('span');
-        pip.className = 'tarot-sigil';
-        if (p <= choice.currentLevel) {
-          pip.classList.add('is-filled');
-        } else if (p === choice.nextLevel) {
-          pip.classList.add('is-next');
+      if (isEvo && choice.comboLabel) {
+        const comboEl = document.createElement('span');
+        comboEl.className = 'tarot-combo-pill';
+        comboEl.textContent = choice.comboLabel;
+        pips.appendChild(comboEl);
+      } else {
+        for (let p = 1; p <= MAX_ITEM_LEVEL; p += 1) {
+          const pip = document.createElement('span');
+          pip.className = 'tarot-sigil';
+          if (p <= choice.currentLevel) {
+            pip.classList.add('is-filled');
+          } else if (p === choice.nextLevel) {
+            pip.classList.add('is-next');
+          }
+          pips.appendChild(pip);
         }
-        pips.appendChild(pip);
       }
 
       artBox.appendChild(catMini);

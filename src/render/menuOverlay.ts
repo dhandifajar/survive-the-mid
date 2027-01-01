@@ -13,6 +13,12 @@ import {
   VEHICLE_ORDER,
   type VehicleTypeId,
 } from '../data/vehicles';
+import {
+  DEFAULT_PRIMARY_WEAPON,
+  PRIMARY_WEAPONS,
+  PRIMARY_WEAPON_ORDER,
+  type PrimaryWeaponId,
+} from '../data/weapons';
 import type { SimulationState } from '../simulation/types';
 import { getUpgradeDisplaySummary } from '../simulation/world';
 import { HeroPosterAnimator } from './heroPosterAnimator';
@@ -68,8 +74,10 @@ export interface MenuOverlayCallbacks {
     difficulty: DifficultyId,
     durationMinutes: number,
     vehicleType: VehicleTypeId,
+    weaponId: PrimaryWeaponId,
   ) => void;
   onSelectVehicle?: (vehicleType: VehicleTypeId) => void;
+  onSelectWeapon?: (weaponId: PrimaryWeaponId) => void;
   onStartCoopSpike?: () => void;
   onResume: () => void;
   onRestart: () => void;
@@ -212,6 +220,8 @@ export class MenuOverlay {
   private readonly difficultyHintEl: HTMLDivElement;
   private readonly vehicleBtns = new Map<VehicleTypeId, HTMLButtonElement>();
   private readonly vehicleHintEl: HTMLDivElement;
+  private readonly weaponBtns = new Map<PrimaryWeaponId, HTMLButtonElement>();
+  private readonly weaponHintEl: HTMLDivElement;
   private readonly issueStampEl: HTMLDivElement;
   private readonly heroAnimator: HeroPosterAnimator;
   private readonly vehiclePreview: VehiclePreview3D;
@@ -242,6 +252,7 @@ export class MenuOverlay {
 
   private selectedDifficulty: DifficultyId = DEFAULT_DIFFICULTY;
   private selectedVehicle: VehicleTypeId = DEFAULT_VEHICLE;
+  private selectedWeapon: PrimaryWeaponId = DEFAULT_PRIMARY_WEAPON;
   private selectedDuration: number = DEFAULT_DURATION_MINUTES;
   private lastPhase: GamePhase | null = null;
   private lastPauseKey = '';
@@ -304,6 +315,7 @@ export class MenuOverlay {
           this.selectedDifficulty,
           this.selectedDuration,
           this.selectedVehicle,
+          this.selectedWeapon,
         );
       },
     });
@@ -433,6 +445,39 @@ export class MenuOverlay {
     vehPanel.appendChild(this.vehicleHintEl);
 
     menuStack.appendChild(vehPanel);
+
+    // 2b. Primary Weapon Selector Box Panel (all 8 primary weapons!)
+    const wepPanel = document.createElement('div');
+    wepPanel.className = 'comic-box-panel is-gold tilt-a comic-slam-item';
+    wepPanel.style.setProperty('--stagger', '1');
+    const wepHead = document.createElement('div');
+    wepHead.className = 'comic-panel-head';
+    wepHead.innerHTML = `<span class="comic-btn-icon">${ICONS.bolt}</span><span class="comic-panel-title">SENJATA UTAMA!</span>`;
+    const wepRow = document.createElement('div');
+    wepRow.className = 'comic-chip-grid is-weapon-grid';
+    for (const wId of PRIMARY_WEAPON_ORDER) {
+      const wCfg = PRIMARY_WEAPONS[wId];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'comic-stamp-chip is-weapon';
+      btn.textContent = wCfg.shortLabel.toUpperCase();
+      btn.title = `${wCfg.name}: ${wCfg.tagline}`;
+      btn.addEventListener('click', () => {
+        this.selectedWeapon = wId;
+        this.syncSelectors();
+        callbacks.onSelectWeapon?.(wId);
+        btn.blur();
+      });
+      this.weaponBtns.set(wId, btn);
+      wepRow.appendChild(btn);
+    }
+    this.weaponHintEl = document.createElement('div');
+    this.weaponHintEl.className = 'comic-panel-caption';
+    wepPanel.appendChild(wepHead);
+    wepPanel.appendChild(wepRow);
+    wepPanel.appendChild(this.weaponHintEl);
+
+    menuStack.appendChild(wepPanel);
     menuStack.appendChild(diffPanel);
     menuStack.appendChild(durPanel);
     menuStack.appendChild(keysPanel);
@@ -790,6 +835,10 @@ export class MenuOverlay {
     return this.selectedVehicle;
   }
 
+  public getSelectedWeapon(): PrimaryWeaponId {
+    return this.selectedWeapon;
+  }
+
   public getSelectedDuration(): number {
     return this.selectedDuration;
   }
@@ -808,6 +857,7 @@ export class MenuOverlay {
       if (state.phase === 'menu') {
         this.selectedDifficulty = state.difficulty;
         this.selectedVehicle = state.selectedVehicleType;
+        this.selectedWeapon = state.selectedWeaponId;
         this.syncSelectors();
       }
       this.lastPauseKey = '';
@@ -948,6 +998,12 @@ export class MenuOverlay {
     for (const [vId, btn] of this.vehicleBtns) {
       btn.classList.toggle('is-selected', vId === this.selectedVehicle);
     }
+    for (const [wId, btn] of this.weaponBtns) {
+      btn.classList.toggle('is-selected', wId === this.selectedWeapon);
+    }
+    const wCfg = PRIMARY_WEAPONS[this.selectedWeapon];
+    this.weaponHintEl.textContent = `${wCfg.name} — ${wCfg.tagline}`;
+    this.vehiclePreview.setWeapon(this.selectedWeapon);
     const vCfg = VEHICLES[this.selectedVehicle];
     this.vehicleHintEl.textContent = `HP ${vCfg.maxHp} · Speed ${vCfg.maxSpeed.toFixed(1)} · ${vCfg.perkLabel}`;
     this.previewTitleEl.textContent = `GARASI 3D · ${vCfg.name.toUpperCase()}`;

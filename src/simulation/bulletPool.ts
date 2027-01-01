@@ -1,4 +1,4 @@
-import type { BulletState, SimulationState } from './types';
+import type { BulletExtras, BulletState, SimulationState } from './types';
 
 export function createBulletPool(capacity: number): BulletState[] {
   const pool: BulletState[] = new Array(capacity);
@@ -13,6 +13,17 @@ export function createBulletPool(capacity: number): BulletState[] {
       damage: 0,
       remainingRange: 0,
       canDestroyTrees: false,
+      pierceLeft: 0,
+      explosionRadius: 0,
+      slowFactor: 1,
+      slowDuration: 0,
+      knockback: 4.5,
+      colorHex: 0xfacc15,
+      scale: 1,
+      healsOwner: false,
+      dragsEnemies: false,
+      clusterCount: 0,
+      lastHitEnemyUid: -1,
     };
   }
   return pool;
@@ -31,6 +42,7 @@ export function spawnBullet(
   damage: number,
   range: number,
   canDestroyTrees = false,
+  extras?: BulletExtras,
 ): boolean {
   for (let i = 0; i < pool.length; i += 1) {
     const bullet = pool[i];
@@ -46,6 +58,17 @@ export function spawnBullet(
       bullet.damage = damage;
       bullet.remainingRange = range;
       bullet.canDestroyTrees = canDestroyTrees;
+      bullet.pierceLeft = extras?.pierceLeft ?? 0;
+      bullet.explosionRadius = extras?.explosionRadius ?? 0;
+      bullet.slowFactor = extras?.slowFactor ?? 1;
+      bullet.slowDuration = extras?.slowDuration ?? 0;
+      bullet.knockback = extras?.knockback ?? 4.5;
+      bullet.colorHex = extras?.colorHex ?? 0xfacc15;
+      bullet.scale = extras?.scale ?? 1;
+      bullet.healsOwner = Boolean(extras?.healsOwner);
+      bullet.dragsEnemies = Boolean(extras?.dragsEnemies);
+      bullet.clusterCount = extras?.clusterCount ?? 0;
+      bullet.lastHitEnemyUid = -1;
       return true;
     }
   }

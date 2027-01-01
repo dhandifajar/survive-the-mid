@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { VEHICLE_MODELS } from '../data/assets';
+import { VEHICLE_MODELS, WEAPON_PACKS } from '../data/assets';
 import { VEHICLES, VEHICLE_ORDER, type VehicleTypeId } from '../data/vehicles';
+import {
+  DEFAULT_PRIMARY_WEAPON,
+  PRIMARY_WEAPONS,
+  PRIMARY_WEAPON_ORDER,
+  type PrimaryWeaponId,
+} from '../data/weapons';
 
 // Lightweight 3D showroom turntable for the Home Menu vehicle selector.
 // Auto-pauses requestAnimationFrame when hidden so gameplay pays zero CPU/GPU cost.
@@ -13,6 +19,9 @@ export class VehiclePreview3D {
   private readonly turntable = new THREE.Group();
   private readonly vehicleHolder = new THREE.Group();
   private readonly models = new Map<VehicleTypeId, THREE.Group>();
+  private readonly weaponTemplates = new Map<PrimaryWeaponId, THREE.Object3D>();
+  private previewWeaponObj: THREE.Object3D | null = null;
+  private currentWeapon: PrimaryWeaponId = DEFAULT_PRIMARY_WEAPON;
   private readonly resizeObserver: ResizeObserver | null = null;
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
@@ -196,6 +205,43 @@ export class VehiclePreview3D {
         },
       );
     }
+
+    loader.load(
+      WEAPON_PACKS.primary,
+      (gltf) => {
+        if (this.disposed) return;
+        for (const wId of PRIMARY_WEAPON_ORDER) {
+          const obj = gltf.scene.getObjectByName(PRIMARY_WEAPONS[wId].glbNode);
+          if (obj) this.weaponTemplates.set(wId, obj);
+        }
+        this.mountWeaponOverlay();
+      },
+      undefined,
+      () => {},
+    );
+  }
+
+  private mountWeaponOverlay(): void {
+    if (this.previewWeaponObj) {
+      this.previewWeaponObj.removeFromParent();
+      this.previewWeaponObj = null;
+    }
+    if (this.currentWeapon === 'machine_gun') return;
+    const model = this.models.get(this.currentType);
+    const tpl = this.weaponTemplates.get(this.currentWeapon);
+    if (!model || !tpl) return;
+    const pivot = model.getObjectByName('TurretPivot') ?? model;
+    const clone = tpl.clone(true);
+    clone.position.set(0, 0.42, -0.35);
+    clone.scale.setScalar(1.35);
+    pivot.add(clone);
+    this.previewWeaponObj = clone;
+  }
+
+  public setWeapon(weaponId: PrimaryWeaponId): void {
+    if (this.currentWeapon === weaponId) return;
+    this.currentWeapon = weaponId;
+    this.mountWeaponOverlay();
   }
 
   private updateCameraForVehicle(typeId: VehicleTypeId): void {
@@ -214,6 +260,7 @@ export class VehiclePreview3D {
     if (model) {
       this.vehicleHolder.add(model);
       this.popScale = 0.84;
+      this.mountWeaponOverlay();
     }
   }
 

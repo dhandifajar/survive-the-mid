@@ -359,6 +359,63 @@ export class SoundSystem {
     sub.stop(t + 0.18);
   }
 
+  public playExplosion(): void {
+    if (!this.canPlay('boom', 110) || !this.noiseBuffer) return;
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(750, t);
+    lp.frequency.exponentialRampToValueAtTime(120, t + 0.3);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.36, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+    src.connect(lp);
+    lp.connect(ng);
+    ng.connect(this.masterGain!);
+    src.start(t);
+    src.stop(t + 0.34);
+  }
+
+  public playShockwave(): void {
+    if (!this.canPlay('wave', 140)) return;
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(320, t);
+    osc.frequency.exponentialRampToValueAtTime(72, t + 0.28);
+    g.gain.setValueAtTime(0.26, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+    osc.connect(g);
+    g.connect(this.masterGain!);
+    osc.start(t);
+    osc.stop(t + 0.32);
+  }
+
+  public playRevive(): void {
+    if (!this.canPlay('revive', 250)) return;
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    const notes = [440, 554.37, 659.25, 880];
+    for (let i = 0; i < notes.length; i += 1) {
+      const s = t + i * 0.055;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(notes[i], s);
+      g.gain.setValueAtTime(0.22, s);
+      g.gain.exponentialRampToValueAtTime(0.001, s + 0.38);
+      osc.connect(g);
+      g.connect(this.masterGain!);
+      osc.start(s);
+      osc.stop(s + 0.4);
+    }
+  }
+
   public playBoost(): void {
     if (!this.canPlay('boost', 250)) return;
     const ctx = this.ctx!;
@@ -466,6 +523,9 @@ export class SoundSystem {
         else if (ev.kind === 'xp') this.playXp();
         else if (ev.kind === 'heal') this.playHeal();
         else if (ev.kind === 'tree_break') this.playTreeBreak();
+        else if (ev.kind === 'explosion') this.playExplosion();
+        else if (ev.kind === 'shockwave') this.playShockwave();
+        else if (ev.kind === 'revive') this.playRevive();
       }
       this.lastVfxSeq = state.vfxSeq;
     }

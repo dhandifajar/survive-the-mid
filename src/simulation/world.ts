@@ -1,4 +1,9 @@
 import {
+  EVOLUTIONS,
+  EVOLUTION_ORDER,
+  type EvolutionId,
+} from '../data/evolutions';
+import {
   DEFAULT_DIFFICULTY,
   DEFAULT_DURATION_MINUTES,
   DIFFICULTIES,
@@ -17,12 +22,17 @@ import {
   type MonsterTypeId,
 } from '../data/monsters';
 import {
+  AUTO_WEAPON_ORDER,
+  HAZARD_POOL_SIZE,
   INITIAL_REROLLS,
   LIGHTNING_POOL_SIZE,
   MAX_ITEM_LEVEL,
   MAX_PASSIVE_MODULES,
+  MINE_POOL_SIZE,
+  PASSIVE_MODULE_ORDER,
   PASSIVE_STATS,
   PRIMARY_LEVEL_STATS,
+  SHOCKWAVE_POOL_SIZE,
   UPGRADE_CATALOG,
   XP_ORB_POOL_SIZE,
   findUpgradeEntry,
@@ -34,14 +44,24 @@ import {
 import { DEFAULT_VEHICLE, VEHICLES, type VehicleTypeId } from '../data/vehicles';
 import {
   BULLET_POOL_SIZE,
+  DEFAULT_PRIMARY_WEAPON,
   PRIMARY_WEAPONS,
   type PrimaryWeaponId,
 } from '../data/weapons';
 import {
+  applyAoEExplosion,
+  clearAllHazards,
   clearAllLightning,
+  clearAllMines,
+  clearAllShockwaves,
+  createHazardPool,
   createLightningPool,
+  createMinePool,
   createOrbitTorchPositions,
+  createShockwavePool,
+  spawnShockwave,
   stepAutoWeapons,
+  triggerLightningStormBurst,
 } from './autoWeapons';
 import { createBulletPool, spawnBullet, stepBullets } from './bulletPool';
 import {
@@ -309,33 +329,206 @@ function rebuildEnemyGrid(state: SimulationState): void {
   }
 }
 
+function createZeroAutoWeaponLevels(): Record<AutoWeaponId, number> {
+  return {
+    side_saw: 0,
+    roof_turret: 0,
+    rear_mine: 0,
+    tesla_coil: 0,
+    lamp_drone: 0,
+    flame_exhaust: 0,
+    orbit_torch: 0,
+    kentongan: 0,
+    net_launcher: 0,
+    molotov: 0,
+    sonic_horn: 0,
+    chain_whip: 0,
+    bambu_runcing: 0,
+    salt_ring: 0,
+  };
+}
+
+function createZeroPassiveLevels(): Record<PassiveModuleId, number> {
+  return {
+    armor_plate: 0,
+    spike_bumper: 0,
+    energy_shield: 0,
+    field_repair: 0,
+    armored_glass: 0,
+    electric_fence: 0,
+    guardian_amulet: 0,
+    turbo_engine: 0,
+    mud_tires: 0,
+    nitro: 0,
+    radiator: 0,
+    suspension: 0,
+    magnet: 0,
+    extended_mag: 0,
+    quick_loader: 0,
+    heavy_battery: 0,
+    scope: 0,
+    lucky_charm: 0,
+  };
+}
+
+function createZeroEvolutions(): Record<EvolutionId, boolean> {
+  return {
+    penggiling: false,
+    jalur_neraka: false,
+    kubah_petir: false,
+    turret_kembar: false,
+    pusaran_ranjau: false,
+    cincin_api: false,
+    gema_desa: false,
+    jala_setrum: false,
+    moncong_badak: false,
+    petasan_renteng: false,
+    tombak_rantai: false,
+    air_tujuh_sumur: false,
+  };
+}
+
+function computeVehicleMaxAmmo(v: Readonly<VehicleState>): number {
+  const wCfg = PRIMARY_WEAPONS[v.weaponId];
+  const baseBonus =
+    PRIMARY_LEVEL_STATS[v.weaponId].magazineBonus[Math.max(0, v.weaponLevel - 1)];
+  const extLvl = v.passiveLevels.extended_mag;
+  const mul =
+    extLvl > 0 ? 1 + PASSIVE_STATS.extended_mag.ammoBonusRatio[extLvl - 1] : 1;
+  return Math.max(1, Math.round((wCfg.magazineSize + baseBonus) * mul));
+}
+
+function applyVehicleDamage(
+  state: SimulationState,
+  v: VehicleState,
+  rawDamage: number,
+  isProjectile: boolean,
+): void {
+  if (v.destroyed || v.invulnTimer > 0) {
+    return;
+  }
+
+  // Energy Shield absorbs 1 full hit (+ Kubah Petir storm burst on shield break!)
+  if (v.passiveLevels.energy_shield > 0 && v.shieldReady) {
+    v.shieldReady = false;
+    v.shieldCooldown = v.shieldMaxCooldown;
+    v.hitFlashTimer = 0.14;
+    spawnShockwave(state, 'shield_break', v.position.x, v.position.z, 5.2, 0.38, 0x38bdf8);
+    if (v.evolutions.kubah_petir) {
+      triggerLightningStormBurst(
+        state,
+        v.position.x,
+        v.position.z,
+        10,
+        46,
+        5,
+        killEnemy,
+        (st, x, z, lvl, hop) => {
+          emitVfx(st, 'lightning', x, 1.0, z, lvl);
+          if (hop === 0) st.screenShake = Math.max(st.screenShake, 0.24);
+        },
+      );
+    }
+    return;
+  }
+
+  const armorLvl = v.passiveLevels.armor_plate;
+  const dmgReduction =
+    armorLvl > 0 ? PASSIVE_STATS.armor_plate.damageReduction[armorLvl - 1] : 0;
+  const glassLvl = v.passiveLevels.armored_glass;
+  const projReduction =
+    isProjectile && glassLvl > 0
+      ? PASSIVE_STATS.armored_glass.projectileReduction[glassLvl - 1]
+      : 0;
+  const taken = Math.max(1, rawDamage * (1 - dmgReduction) * (1 - projReduction));
+  v.hp = Math.max(0, v.hp - taken);
+  v.hitFlashTimer = 0.18;
+
+  if (v.hp <= 0) {
+    const amuletLvl = v.passiveLevels.guardian_amulet;
+    if (amuletLvl > 0 && v.revivesUsed < 1) {
+      v.revivesUsed += 1;
+      v.hp = Math.max(
+        1,
+        Math.round(v.maxHp * PASSIVE_STATS.guardian_amulet.reviveHpRatio[amuletLvl - 1]),
+      );
+      v.invulnTimer = PASSIVE_STATS.guardian_amulet.invulnSec[amuletLvl - 1];
+      v.healFlashTimer = 0.8;
+      spawnShockwave(state, 'revive', v.position.x, v.position.z, 9.5, 0.55, 0xfbbf24);
+      emitVfx(state, 'revive', v.position.x, 1.0, v.position.z, 1.8);
+      state.screenShake = Math.max(state.screenShake, 0.35);
+      // Knock nearby enemies back on revive
+      const enemies = state.enemies;
+      const qCount = state.spatialGrid.query(v.position.x, v.position.z, 9.5);
+      for (let q = 0; q < qCount; q += 1) {
+        const e = enemies[state.spatialGrid.queryResult[q]];
+        if (!e.active) continue;
+        const dx = e.position.x - v.position.x;
+        const dz = e.position.z - v.position.z;
+        const inv = 1 / (Math.hypot(dx, dz) || 1);
+        e.knockbackVx += dx * inv * 18;
+        e.knockbackVz += dz * inv * 18;
+      }
+      return;
+    }
+
+    v.destroyed = true;
+    v.isBoosting = false;
+    v.boostRemaining = 0;
+    v.velocity.x = 0;
+    v.velocity.z = 0;
+    v.speed = 0;
+    v.muzzleFlashTimer = 0;
+  }
+}
+
 function getCurrentUpgradeLevel(vehicle: VehicleState, id: UpgradeId): number {
   if (id === vehicle.weaponId) {
     return vehicle.weaponLevel;
   }
-  if (id === 'side_saw' || id === 'orbit_torch' || id === 'tesla_coil') {
-    return vehicle.autoWeaponLevels[id];
+  if (id in vehicle.autoWeaponLevels) {
+    return vehicle.autoWeaponLevels[id as AutoWeaponId];
   }
-  if (id === 'magnet' || id === 'armor_plate' || id === 'turbo_engine') {
-    return vehicle.passiveLevels[id];
+  if (id in vehicle.passiveLevels) {
+    return vehicle.passiveLevels[id as PassiveModuleId];
   }
   return 0;
 }
 
 function countOwnedAutoWeapons(vehicle: VehicleState): number {
   let count = 0;
-  if (vehicle.autoWeaponLevels.side_saw > 0) count += 1;
-  if (vehicle.autoWeaponLevels.orbit_torch > 0) count += 1;
-  if (vehicle.autoWeaponLevels.tesla_coil > 0) count += 1;
+  for (let i = 0; i < AUTO_WEAPON_ORDER.length; i += 1) {
+    if (vehicle.autoWeaponLevels[AUTO_WEAPON_ORDER[i]] > 0) count += 1;
+  }
   return count;
 }
 
 function countOwnedPassives(vehicle: VehicleState): number {
   let count = 0;
-  if (vehicle.passiveLevels.magnet > 0) count += 1;
-  if (vehicle.passiveLevels.armor_plate > 0) count += 1;
-  if (vehicle.passiveLevels.turbo_engine > 0) count += 1;
+  for (let i = 0; i < PASSIVE_MODULE_ORDER.length; i += 1) {
+    if (vehicle.passiveLevels[PASSIVE_MODULE_ORDER[i]] > 0) count += 1;
+  }
   return count;
+}
+
+export function getEligibleEvolutions(vehicle: Readonly<VehicleState>): EvolutionId[] {
+  const ready: EvolutionId[] = [];
+  for (let i = 0; i < EVOLUTION_ORDER.length; i += 1) {
+    const evoId = EVOLUTION_ORDER[i];
+    if (vehicle.evolutions[evoId]) continue;
+    const evo = EVOLUTIONS[evoId];
+    const weaponLvl =
+      evo.weaponKind === 'primary'
+        ? vehicle.weaponId === evo.weaponId
+          ? vehicle.weaponLevel
+          : 0
+        : vehicle.autoWeaponLevels[evo.weaponId as AutoWeaponId];
+    const passiveLvl = vehicle.passiveLevels[evo.passiveId];
+    if (weaponLvl >= MAX_ITEM_LEVEL && passiveLvl >= 1) {
+      ready.push(evoId);
+    }
+  }
+  return ready;
 }
 
 function buildLevelUpChoices(
@@ -347,10 +540,29 @@ function buildLevelUpChoices(
     return [];
   }
 
+  // Prioritize eligible Pusaka Evolutions (guaranteed slot when available!)
+  const evoChoices: UpgradeChoice[] = getEligibleEvolutions(vehicle).map((evoId) => {
+    const evo = EVOLUTIONS[evoId];
+    return {
+      id: evo.id,
+      category: 'evolution',
+      rarity: 'pusaka',
+      name: evo.name,
+      currentLevel: 0,
+      nextLevel: 1,
+      description: evo.description,
+      comboLabel: evo.comboLabel,
+    };
+  });
+
   const ownedAuto = countOwnedAutoWeapons(vehicle);
   const ownedPassives = countOwnedPassives(vehicle);
-  const eligible: UpgradeChoice[] = [];
+  const maxAuto = VEHICLES[vehicle.typeId].maxAutoWeapons;
+  const luckyLvl = vehicle.passiveLevels.lucky_charm;
+  const rareWeight =
+    1 + (luckyLvl > 0 ? PASSIVE_STATS.lucky_charm.rareWeightBonus[luckyLvl - 1] : 0);
 
+  const eligible: UpgradeChoice[] = [];
   for (let i = 0; i < UPGRADE_CATALOG.length; i += 1) {
     const entry = UPGRADE_CATALOG[i];
     if (entry.category === 'primary' && entry.id !== vehicle.weaponId) {
@@ -360,11 +572,7 @@ function buildLevelUpChoices(
     if (curLvl >= MAX_ITEM_LEVEL) {
       continue;
     }
-    if (
-      entry.category === 'auto' &&
-      curLvl === 0 &&
-      ownedAuto >= VEHICLES[vehicle.typeId].maxAutoWeapons
-    ) {
+    if (entry.category === 'auto' && curLvl === 0 && ownedAuto >= maxAuto) {
       continue;
     }
     if (
@@ -379,6 +587,7 @@ function buildLevelUpChoices(
     eligible.push({
       id: entry.id,
       category: entry.category,
+      rarity: entry.rarity,
       name: entry.name,
       currentLevel: curLvl,
       nextLevel: nextLvl,
@@ -386,17 +595,34 @@ function buildLevelUpChoices(
     });
   }
 
-  const preferred = eligible.filter((c) => !avoidIds.includes(c.id));
-  const pool = preferred.length >= 3 ? preferred : eligible;
-
-  for (let i = pool.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(nextRandom(state) * (i + 1));
-    const tmp = pool[i];
-    pool[i] = pool[j];
-    pool[j] = tmp;
+  const result: UpgradeChoice[] = [];
+  for (let i = 0; i < evoChoices.length && result.length < 3; i += 1) {
+    result.push(evoChoices[i]);
   }
 
-  return pool.slice(0, 3);
+  const preferred = eligible.filter((c) => !avoidIds.includes(c.id));
+  const pool = (preferred.length >= 3 - result.length ? preferred : eligible).slice();
+
+  // Weighted random pick favoring 'langka' items with Lucky Charm
+  while (result.length < 3 && pool.length > 0) {
+    let totalW = 0;
+    for (let i = 0; i < pool.length; i += 1) {
+      totalW += pool[i].rarity === 'langka' ? rareWeight : 1;
+    }
+    let roll = nextRandom(state) * totalW;
+    let pickIdx = 0;
+    for (let i = 0; i < pool.length; i += 1) {
+      roll -= pool[i].rarity === 'langka' ? rareWeight : 1;
+      if (roll <= 0) {
+        pickIdx = i;
+        break;
+      }
+    }
+    result.push(pool[pickIdx]);
+    pool.splice(pickIdx, 1);
+  }
+
+  return result;
 }
 
 function openNextLevelUp(
@@ -418,7 +644,11 @@ export function grantXp(state: SimulationState, amount: number): void {
   if (amount <= 0) {
     return;
   }
-  state.xp += amount;
+  const primary = state.vehicles[0];
+  const luckyLvl = primary?.passiveLevels.lucky_charm ?? 0;
+  const xpMul =
+    luckyLvl > 0 ? 1 + PASSIVE_STATS.lucky_charm.xpBonus[luckyLvl - 1] : 1;
+  state.xp += Math.max(1, Math.round(amount * xpMul));
   while (state.xp >= state.xpToNext) {
     state.xp -= state.xpToNext;
     state.level += 1;
@@ -446,12 +676,15 @@ export function chooseLevelUpUpgrade(
   for (let i = 0; i < state.vehicles.length; i += 1) {
     const v = state.vehicles[i];
     const vCfg = VEHICLES[v.typeId];
-    const wCfg = PRIMARY_WEAPONS[v.weaponId];
 
-    if (choice.category === 'primary' && choice.id === v.weaponId) {
+    if (choice.category === 'evolution') {
+      const evoId = choice.id as EvolutionId;
+      v.evolutions[evoId] = true;
+      emitVfx(state, 'revive', v.position.x, 1.1, v.position.z, 1.5);
+      spawnShockwave(state, 'revive', v.position.x, v.position.z, 7.5, 0.45, 0xf5be3b);
+    } else if (choice.category === 'primary' && choice.id === v.weaponId) {
       v.weaponLevel = Math.min(MAX_ITEM_LEVEL, v.weaponLevel + 1);
-      const bonus = PRIMARY_LEVEL_STATS[v.weaponId].magazineBonus[v.weaponLevel - 1];
-      const nextMax = wCfg.magazineSize + bonus;
+      const nextMax = computeVehicleMaxAmmo(v);
       const diff = nextMax - v.maxAmmo;
       v.maxAmmo = nextMax;
       if (diff > 0) {
@@ -471,6 +704,18 @@ export function chooseLevelUpUpgrade(
         v.maxHp = nextMaxHp;
         if (gained > 0 && !v.destroyed) {
           v.hp = Math.min(v.maxHp, v.hp + gained);
+        }
+      } else if (id === 'energy_shield') {
+        v.shieldMaxCooldown =
+          PASSIVE_STATS.energy_shield.cooldown[v.passiveLevels.energy_shield - 1];
+        v.shieldReady = true;
+        v.shieldCooldown = 0;
+      } else if (id === 'extended_mag') {
+        const nextMax = computeVehicleMaxAmmo(v);
+        const diff = nextMax - v.maxAmmo;
+        v.maxAmmo = nextMax;
+        if (diff > 0) {
+          v.ammo = Math.min(v.maxAmmo, v.ammo + diff);
         }
       }
     }
@@ -500,22 +745,26 @@ export function getUpgradeDisplaySummary(
   vehicle: Readonly<VehicleState>,
 ): string[] {
   const badges: string[] = [];
+  for (let i = 0; i < EVOLUTION_ORDER.length; i += 1) {
+    const evoId = EVOLUTION_ORDER[i];
+    if (vehicle.evolutions[evoId]) {
+      badges.push(`★ ${EVOLUTIONS[evoId].shortLabel}`);
+    }
+  }
   const primaryEntry = findUpgradeEntry(vehicle.weaponId);
   if (primaryEntry) {
     badges.push(`${primaryEntry.shortLabel} Lv.${vehicle.weaponLevel}`);
   }
-  const autoIds: AutoWeaponId[] = ['side_saw', 'orbit_torch', 'tesla_coil'];
-  for (let i = 0; i < autoIds.length; i += 1) {
-    const id = autoIds[i];
+  for (let i = 0; i < AUTO_WEAPON_ORDER.length; i += 1) {
+    const id = AUTO_WEAPON_ORDER[i];
     const lvl = vehicle.autoWeaponLevels[id];
     if (lvl > 0) {
       const entry = findUpgradeEntry(id);
       if (entry) badges.push(`${entry.shortLabel} Lv.${lvl}`);
     }
   }
-  const passiveIds: PassiveModuleId[] = ['magnet', 'armor_plate', 'turbo_engine'];
-  for (let i = 0; i < passiveIds.length; i += 1) {
-    const id = passiveIds[i];
+  for (let i = 0; i < PASSIVE_MODULE_ORDER.length; i += 1) {
+    const id = PASSIVE_MODULE_ORDER[i];
     const lvl = vehicle.passiveLevels[id];
     if (lvl > 0) {
       const entry = findUpgradeEntry(id);
@@ -667,6 +916,7 @@ export function createVehicle(
     collisionRadius: config.collisionRadius,
     damageCooldown: 0,
     hitFlashTimer: 0,
+    invulnTimer: 0,
     destroyed: false,
     inMud: false,
     inRiver: false,
@@ -675,20 +925,35 @@ export function createVehicle(
     length: config.length,
     weaponId,
     weaponLevel: 1,
-    autoWeaponLevels: {
-      side_saw: 0,
-      orbit_torch: 0,
-      tesla_coil: 0,
-    },
-    passiveLevels: {
-      magnet: 0,
-      armor_plate: 0,
-      turbo_engine: 0,
-    },
+    autoWeaponLevels: createZeroAutoWeaponLevels(),
+    passiveLevels: createZeroPassiveLevels(),
+    evolutions: createZeroEvolutions(),
     sideSawTimer: 0,
+    roofTurretTimer: 0,
+    roofTurretAngle: 0,
+    roofTurretFlashTimer: 0,
+    rearMineTimer: 0,
     orbitTorchAngle: 0,
     orbitTorches: createOrbitTorchPositions(),
     teslaTimer: 0,
+    lampDroneAngle: 0,
+    lampDronePos: { x, z },
+    lampDroneTickTimer: 0,
+    flameExhaustTimer: 0,
+    kentonganTimer: 0,
+    netTimer: 0,
+    molotovTimer: 0,
+    sonicHornTimer: 0,
+    chainWhipTimer: 0,
+    chainWhipSide: 1,
+    bambuTimer: 0,
+    saltTimer: 0,
+    shieldReady: false,
+    shieldCooldown: 0,
+    shieldMaxCooldown: 16,
+    revivesUsed: 0,
+    electricFenceCooldown: 0,
+    moncongCooldown: 0,
     aimAngle: 0,
     aimDir: { x: 0, z: -1 },
     autoTargetActive: false,
@@ -706,7 +971,9 @@ export function createVehicle(
 }
 
 export function createSimulationState(): SimulationState {
-  const vehicles = [createVehicle('local-1', DEFAULT_VEHICLE, 0, 0, 'machine_gun')];
+  const vehicles = [
+    createVehicle('local-1', DEFAULT_VEHICLE, 0, 0, DEFAULT_PRIMARY_WEAPON),
+  ];
   const chunkMap = createChunkMap(MAP_CONFIG.defaultSeed);
   syncActiveChunks(chunkMap, vehicles);
   const defaultDiff = DIFFICULTIES[DEFAULT_DIFFICULTY];
@@ -714,6 +981,7 @@ export function createSimulationState(): SimulationState {
   return {
     phase: 'menu',
     selectedVehicleType: DEFAULT_VEHICLE,
+    selectedWeaponId: DEFAULT_PRIMARY_WEAPON,
     difficulty: DEFAULT_DIFFICULTY,
     isEndless: false,
     endlessWave: 1,
@@ -738,6 +1006,9 @@ export function createSimulationState(): SimulationState {
     xpOrbs: createXpOrbPool(XP_ORB_POOL_SIZE),
     activeXpOrbCount: 0,
     lightningBolts: createLightningPool(LIGHTNING_POOL_SIZE),
+    hazardZones: createHazardPool(HAZARD_POOL_SIZE),
+    mines: createMinePool(MINE_POOL_SIZE),
+    shockwaves: createShockwavePool(SHOCKWAVE_POOL_SIZE),
     enemyProjectiles: createEnemyProjectilePool(ENEMY_PROJECTILE_POOL_SIZE),
     telegraphs: createTelegraphPool(TELEGRAPH_POOL_SIZE),
     vfxEvents: createVfxEventPool(VFX_EVENT_POOL_SIZE),
@@ -814,22 +1085,43 @@ export function resetPrototypeRun(state: SimulationState): void {
     v.healFlashTimer = 0;
     v.damageCooldown = 0;
     v.hitFlashTimer = 0;
+    v.invulnTimer = 0;
     v.destroyed = false;
     v.inMud = false;
     v.inRiver = false;
     v.weaponLevel = 1;
-    v.autoWeaponLevels.side_saw = 0;
-    v.autoWeaponLevels.orbit_torch = 0;
-    v.autoWeaponLevels.tesla_coil = 0;
-    v.passiveLevels.magnet = 0;
-    v.passiveLevels.armor_plate = 0;
-    v.passiveLevels.turbo_engine = 0;
+    v.autoWeaponLevels = createZeroAutoWeaponLevels();
+    v.passiveLevels = createZeroPassiveLevels();
+    v.evolutions = createZeroEvolutions();
     v.sideSawTimer = 0;
+    v.roofTurretTimer = 0;
+    v.roofTurretAngle = 0;
+    v.roofTurretFlashTimer = 0;
+    v.rearMineTimer = 0;
     v.orbitTorchAngle = 0;
     for (let t = 0; t < v.orbitTorches.length; t += 1) {
       v.orbitTorches[t].active = false;
     }
     v.teslaTimer = 0;
+    v.lampDroneAngle = 0;
+    v.lampDronePos.x = v.position.x;
+    v.lampDronePos.z = v.position.z;
+    v.lampDroneTickTimer = 0;
+    v.flameExhaustTimer = 0;
+    v.kentonganTimer = 0;
+    v.netTimer = 0;
+    v.molotovTimer = 0;
+    v.sonicHornTimer = 0;
+    v.chainWhipTimer = 0;
+    v.chainWhipSide = 1;
+    v.bambuTimer = 0;
+    v.saltTimer = 0;
+    v.shieldReady = false;
+    v.shieldCooldown = 0;
+    v.shieldMaxCooldown = 16;
+    v.revivesUsed = 0;
+    v.electricFenceCooldown = 0;
+    v.moncongCooldown = 0;
     v.aimAngle = 0;
     v.aimDir.x = 0;
     v.aimDir.z = -1;
@@ -852,6 +1144,9 @@ export function resetPrototypeRun(state: SimulationState): void {
   clearAllEnemies(state);
   clearAllXpOrbs(state);
   clearAllLightning(state);
+  clearAllHazards(state);
+  clearAllMines(state);
+  clearAllShockwaves(state);
   clearAllEnemyProjectiles(state);
   clearAllTelegraphs(state);
   state.spatialGrid.clear();
@@ -900,14 +1195,35 @@ export function setSelectedVehicleType(
   primary.hp = primary.maxHp;
 }
 
+export function setSelectedWeaponId(
+  state: SimulationState,
+  weaponId: PrimaryWeaponId,
+): void {
+  state.selectedWeaponId = weaponId;
+  const primary = state.vehicles[0];
+  if (!primary) {
+    return;
+  }
+  const wCfg = PRIMARY_WEAPONS[weaponId];
+  primary.weaponId = weaponId;
+  primary.maxAmmo = wCfg.magazineSize;
+  primary.ammo = wCfg.magazineSize;
+  primary.reloadRemaining = 0;
+  primary.fireCooldown = 0;
+}
+
 export function startRun(
   state: SimulationState,
   difficulty: DifficultyId,
   durationMinutes: number,
   vehicleTypeId?: VehicleTypeId,
+  weaponId?: PrimaryWeaponId,
 ): void {
   if (vehicleTypeId) {
     setSelectedVehicleType(state, vehicleTypeId);
+  }
+  if (weaponId) {
+    setSelectedWeaponId(state, weaponId);
   }
   state.difficulty = difficulty;
   state.isEndless = durationMinutes <= 0;
@@ -1093,24 +1409,11 @@ function executeBossSlam(state: SimulationState, boss: EnemyState): void {
     const dz = v.position.z - boss.position.z;
     const distSq = dx * dx + dz * dz;
     if (distSq <= (radius + v.collisionRadius) * (radius + v.collisionRadius) && distSq <= radSq + 4) {
-      const armorLvl = v.passiveLevels.armor_plate;
-      const dmgReduction =
-        armorLvl > 0 ? PASSIVE_STATS.armor_plate.damageReduction[armorLvl - 1] : 0;
-      const taken = Math.max(1, dmgBase * (1 - dmgReduction));
-      v.hp = Math.max(0, v.hp - taken);
-      v.hitFlashTimer = 0.22;
+      applyVehicleDamage(state, v, dmgBase, false);
       const dist = distSq > 0.001 ? Math.sqrt(distSq) : 0.01;
-      v.velocity.x += (dx / dist) * 14;
-      v.velocity.z += (dz / dist) * 14;
-
-      if (v.hp <= 0) {
-        v.destroyed = true;
-        v.isBoosting = false;
-        v.boostRemaining = 0;
-        v.velocity.x = 0;
-        v.velocity.z = 0;
-        v.speed = 0;
-        v.muzzleFlashTimer = 0;
+      if (!v.destroyed) {
+        v.velocity.x += (dx / dist) * 14;
+        v.velocity.z += (dz / dist) * 14;
       }
     }
   }
@@ -1292,7 +1595,12 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
         const endlessSpeedMul = state.isEndless
           ? 1 + Math.min(0.45, Math.max(0, state.endlessWave - 1) * 0.03)
           : 1;
-        const eSpeed = eCfg.speed * diff.enemySpeedMul * endlessSpeedMul * speedMul;
+        if (enemy.slowTimer > 0) {
+          enemy.slowTimer = Math.max(0, enemy.slowTimer - dt);
+          if (enemy.slowTimer <= 0) enemy.slowFactor = 1;
+        }
+        const eSpeed =
+          eCfg.speed * diff.enemySpeedMul * endlessSpeedMul * speedMul * enemy.slowFactor;
         enemy.position.x += dirX * eSpeed * dt;
         enemy.position.z += dirZ * eSpeed * dt;
         enemy.heading = Math.atan2(-dirX, -dirZ);
@@ -1406,7 +1714,7 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
 
     for (let q = 0; q < hitQueryCount; q += 1) {
       const enemy = enemies[grid.queryResult[q]];
-      if (!enemy.active) {
+      if (!enemy.active || bullet.lastHitEnemyUid === enemy.uid) {
         continue;
       }
       const dx = enemy.position.x - bullet.position.x;
@@ -1418,20 +1726,71 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
         enemy.hitFlashTimer = 0.1;
         emitVfx(state, 'hit', bullet.position.x, 1.15, bullet.position.z, 0.8);
 
+        if (bullet.slowDuration > 0 && bullet.slowFactor < 1) {
+          enemy.slowFactor = Math.min(enemy.slowFactor, bullet.slowFactor);
+          enemy.slowTimer = Math.max(enemy.slowTimer, bullet.slowDuration);
+        }
+
         const bSpeed = Math.hypot(bullet.velocity.x, bullet.velocity.z);
         if (bSpeed > 0.001) {
-          const kbScale = (4.5 * (1 - eCfg.knockbackResist)) / bSpeed;
+          const kbDir = bullet.dragsEnemies ? 1.8 : 1;
+          const kbScale = (bullet.knockback * kbDir * (1 - eCfg.knockbackResist)) / bSpeed;
           enemy.knockbackVx += bullet.velocity.x * kbScale;
           enemy.knockbackVz += bullet.velocity.z * kbScale;
+        }
+
+        if (bullet.healsOwner) {
+          const owner = state.vehicles.find((veh) => veh.id === bullet.ownerVehicleId);
+          if (owner && !owner.destroyed && owner.hp < owner.maxHp) {
+            owner.hp = Math.min(owner.maxHp, owner.hp + 1.5);
+            owner.healFlashTimer = 0.2;
+          }
         }
 
         if (enemy.hp <= 0) {
           killEnemy(state, enemy);
         }
 
-        bullet.active = false;
-        hit = true;
-        break;
+        if (bullet.explosionRadius > 0) {
+          applyAoEExplosion(
+            state,
+            bullet.position.x,
+            bullet.position.z,
+            bullet.explosionRadius,
+            bullet.damage * 0.85,
+            9.5,
+            bullet.colorHex,
+            killEnemy,
+            (st, ex, ez, sc) => emitVfx(st, 'explosion', ex, 0.8, ez, sc),
+          );
+          if (bullet.clusterCount > 0) {
+            for (let c = 0; c < bullet.clusterCount; c += 1) {
+              const ang = (c * Math.PI * 2) / bullet.clusterCount + state.elapsedTime;
+              const cx = bullet.position.x + Math.cos(ang) * 2.8;
+              const cz = bullet.position.z + Math.sin(ang) * 2.8;
+              applyAoEExplosion(
+                state,
+                cx,
+                cz,
+                bullet.explosionRadius * 0.65,
+                bullet.damage * 0.55,
+                7,
+                0xf59e0b,
+                killEnemy,
+                (st, ex, ez, sc) => emitVfx(st, 'explosion', ex, 0.7, ez, sc),
+              );
+            }
+          }
+        }
+
+        if (bullet.pierceLeft > 0) {
+          bullet.pierceLeft -= 1;
+          bullet.lastHitEnemyUid = enemy.uid;
+        } else {
+          bullet.active = false;
+          hit = true;
+          break;
+        }
       }
     }
 
@@ -1441,14 +1800,26 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
   }
   state.activeBulletCount = activeBulletCount;
 
-  // Auto Weapons (Side Saw, Orbit Torch, Tesla Coil)
-  stepAutoWeapons(state, dt, killEnemy, damageTreeProp, (st, x, z, lvl, hopIndex) => {
-    emitVfx(st, 'lightning', x, 1.0, z, lvl);
-    if (hopIndex === 0) {
-      const shake = lvl >= 5 ? 0.1 : lvl >= 3 ? 0.065 : 0.04;
-      st.screenShake = Math.max(st.screenShake, shake);
-    }
-  });
+  // Auto Weapons (all 14 auto weapons + ground hazards + mines + shockwaves)
+  stepAutoWeapons(
+    state,
+    dt,
+    killEnemy,
+    damageTreeProp,
+    (st, x, z, lvl, hopIndex) => {
+      emitVfx(st, 'lightning', x, 1.0, z, lvl);
+      if (hopIndex === 0) {
+        const shake = lvl >= 5 ? 0.1 : lvl >= 3 ? 0.065 : 0.04;
+        st.screenShake = Math.max(st.screenShake, shake);
+      }
+    },
+    (st, kind, x, z, scale) => {
+      emitVfx(st, kind, x, 0.9, z, scale);
+      if (kind === 'explosion') {
+        st.screenShake = Math.max(st.screenShake, 0.16);
+      }
+    },
+  );
 
   // Vehicle <-> Enemy collisions (ramming & contact damage)
   for (let vIdx = 0; vIdx < vehicles.length; vIdx += 1) {
@@ -1457,9 +1828,16 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
       continue;
     }
     const vCfg = VEHICLES[v.typeId];
-    const armorLvl = v.passiveLevels.armor_plate;
-    const dmgReduction =
-      armorLvl > 0 ? PASSIVE_STATS.armor_plate.damageReduction[armorLvl - 1] : 0;
+    const bumperLvl = v.passiveLevels.spike_bumper;
+    const bumperMul =
+      bumperLvl > 0 ? 1 + PASSIVE_STATS.spike_bumper.ramDamageBonus[bumperLvl - 1] : 1;
+    const nitroLvl = v.passiveLevels.nitro;
+    const nitroRamMul =
+      nitroLvl > 0 ? 1 + PASSIVE_STATS.nitro.boostRamBonus[nitroLvl - 1] : 1;
+    const suspLvl = v.passiveLevels.suspension;
+    const suspDragResist =
+      suspLvl > 0 ? PASSIVE_STATS.suspension.dragReduction[suspLvl - 1] : 0;
+    const fenceLvl = v.passiveLevels.electric_fence;
     const queryCount = grid.query(
       v.position.x,
       v.position.z,
@@ -1488,13 +1866,28 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
 
       const eCfg = MONSTERS[enemy.typeId];
 
+      // Pagar Listrik contact shock
+      if (fenceLvl > 0 && v.electricFenceCooldown <= 0) {
+        v.electricFenceCooldown = 0.35;
+        enemy.hp -= PASSIVE_STATS.electric_fence.shockDamage[fenceLvl - 1];
+        enemy.hitFlashTimer = 0.14;
+        enemy.knockbackVx += nx * 10;
+        enemy.knockbackVz += nz * 10;
+        emitVfx(state, 'lightning', enemy.position.x, 1.0, enemy.position.z, 2);
+        if (enemy.hp <= 0) {
+          killEnemy(state, enemy);
+          continue;
+        }
+      }
+
       if ((v.speed >= vCfg.ramMinSpeed || v.isBoosting) && enemy.ramCooldown <= 0) {
         const speedRatio = clamp(v.speed / vCfg.maxSpeed, 0, 1.8);
         const massRatio = vCfg.mass / Math.max(0.5, eCfg.mass);
         const dmg =
           vCfg.ramDamage *
+          bumperMul *
           (0.75 + speedRatio * 0.45) *
-          (v.isBoosting ? vCfg.boostRamDamageMultiplier : 1);
+          (v.isBoosting ? vCfg.boostRamDamageMultiplier * nitroRamMul : 1);
         enemy.hp -= dmg;
         enemy.ramCooldown = SPAWN_CONFIG.ramCooldown;
         enemy.hitFlashTimer = 0.12;
@@ -1514,16 +1907,42 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
           v.isBoosting ? 1.45 : 1.0,
         );
 
-        // PRD §6 & Task 2.1: full mass-based ramming physics
+        // Moncong Badak Pusaka: auto shotgun blast on ram!
+        if (v.evolutions.moncong_badak && v.moncongCooldown <= 0) {
+          v.moncongCooldown = 0.45;
+          const sg = PRIMARY_WEAPONS.shotgun;
+          const baseAng = Math.atan2(-nx, -nz);
+          for (let p = 0; p < 5; p += 1) {
+            const a = baseAng + (p - 2) * 0.16;
+            spawnBullet(
+              state.bullets,
+              v.id,
+              v.position.x + nx * 1.4,
+              v.position.z + nz * 1.4,
+              -Math.sin(a),
+              -Math.cos(a),
+              a,
+              sg.bulletSpeed,
+              0.3,
+              24,
+              sg.range,
+              true,
+              { colorHex: 0xfb923c, scale: 1.25, knockback: 9 },
+            );
+          }
+        }
+
+        // PRD §6 & Task 2.1: full mass-based ramming physics + Suspension module
         if (eCfg.mass >= 4) {
-          const slowRatio = clamp(0.18 * (eCfg.mass / vCfg.mass), 0.06, 0.42);
+          const baseSlowRatio = clamp(0.18 * (eCfg.mass / vCfg.mass), 0.06, 0.42);
+          const slowRatio = baseSlowRatio * (1 - suspDragResist);
           const drag = 1 - (v.isBoosting ? slowRatio * 0.5 : slowRatio);
           v.velocity.x *= drag;
           v.velocity.z *= drag;
           v.speed = Math.hypot(v.velocity.x, v.velocity.z);
           if (eCfg.isBoss && !v.isBoosting) {
-            v.position.x -= nx * 0.16;
-            v.position.z -= nz * 0.16;
+            v.position.x -= nx * 0.16 * (1 - suspDragResist);
+            v.position.z -= nz * 0.16 * (1 - suspDragResist);
           }
           if (vCfg.mass >= 4.0) {
             state.hitstopTimer = Math.max(state.hitstopTimer, 0.03);
@@ -1532,7 +1951,7 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
             state.screenShake = Math.max(state.screenShake, 0.22);
           }
         } else {
-          const drag = 1 - clamp(0.025 / massRatio, 0.005, 0.04);
+          const drag = 1 - clamp(0.025 / massRatio, 0.005, 0.04) * (1 - suspDragResist);
           if (!v.isBoosting) {
             v.velocity.x *= drag;
             v.velocity.z *= drag;
@@ -1551,22 +1970,10 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
 
       if (v.damageCooldown <= 0) {
         const diff = DIFFICULTIES[state.difficulty];
-        const taken = Math.max(
-          1,
-          eCfg.contactDamage * diff.enemyDamageMul * (1 - dmgReduction),
-        );
-        v.hp = Math.max(0, v.hp - taken);
+        applyVehicleDamage(state, v, eCfg.contactDamage * diff.enemyDamageMul, false);
         v.damageCooldown = vCfg.damageCooldown;
-        v.hitFlashTimer = 0.16;
         state.screenShake = Math.max(state.screenShake, 0.18);
-        if (v.hp <= 0) {
-          v.destroyed = true;
-          v.isBoosting = false;
-          v.boostRemaining = 0;
-          v.velocity.x = 0;
-          v.velocity.z = 0;
-          v.speed = 0;
-          v.muzzleFlashTimer = 0;
+        if (v.destroyed) {
           break;
         }
       }
@@ -1613,25 +2020,10 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
       const dz = v.position.z - p.position.z;
       const rSum = v.collisionRadius * 0.85 + p.radius;
       if (dx * dx + dz * dz <= rSum * rSum) {
-        const armorLvl = v.passiveLevels.armor_plate;
-        const dmgReduction =
-          armorLvl > 0 ? PASSIVE_STATS.armor_plate.damageReduction[armorLvl - 1] : 0;
-        const taken = Math.max(1, p.damage * (1 - dmgReduction));
-        v.hp = Math.max(0, v.hp - taken);
-        v.hitFlashTimer = 0.16;
+        applyVehicleDamage(state, v, p.damage, true);
         state.screenShake = Math.max(state.screenShake, p.isBossShot ? 0.28 : 0.14);
         emitVfx(state, 'ram', p.position.x, 0.9, p.position.z, p.isBossShot ? 1.15 : 0.75);
         p.active = false;
-
-        if (v.hp <= 0) {
-          v.destroyed = true;
-          v.isBoosting = false;
-          v.boostRemaining = 0;
-          v.velocity.x = 0;
-          v.velocity.z = 0;
-          v.speed = 0;
-          v.muzzleFlashTimer = 0;
-        }
         break;
       }
     }
@@ -1719,18 +2111,67 @@ export function stepSimulation(
     vehicle.inMud =
       inMudProp || (!vehicle.inRiver && terrainTmp.mudFactor > 0.58);
 
-    const surfaceMul = vehicle.isBoosting
+    const mudTiresLvl = vehicle.passiveLevels.mud_tires;
+    const mudResist =
+      mudTiresLvl > 0 ? PASSIVE_STATS.mud_tires.slowResist[mudTiresLvl - 1] : 0;
+    const turnBonusMul =
+      mudTiresLvl > 0 ? 1 + PASSIVE_STATS.mud_tires.turnBonus[mudTiresLvl - 1] : 1;
+    const nitroLvl = vehicle.passiveLevels.nitro;
+    const nitroSpeedMul =
+      nitroLvl > 0 ? 1 + PASSIVE_STATS.nitro.boostSpeedBonus[nitroLvl - 1] : 1;
+    const radiatorLvl = vehicle.passiveLevels.radiator;
+    const boostDurMul =
+      radiatorLvl > 0
+        ? 1 + PASSIVE_STATS.radiator.boostDurationBonus[radiatorLvl - 1]
+        : 1;
+    const boostCdMul =
+      radiatorLvl > 0
+        ? 1 - PASSIVE_STATS.radiator.boostCooldownReduction[radiatorLvl - 1]
+        : 1;
+    const reloadLvl = vehicle.passiveLevels.quick_loader;
+    const reloadMul =
+      reloadLvl > 0 ? 1 - PASSIVE_STATS.quick_loader.reloadReduction[reloadLvl - 1] : 1;
+    const scopeLvl = vehicle.passiveLevels.scope;
+    const scopeMul =
+      scopeLvl > 0 ? 1 + PASSIVE_STATS.scope.rangeBonus[scopeLvl - 1] : 1;
+
+    const rawSurfaceMul = vehicle.isBoosting
       ? 1
       : vehicle.inRiver
         ? MAP_CONFIG.riverSlowFactor
         : vehicle.inMud
           ? MAP_CONFIG.mudSlowFactor
           : 1;
+    const surfaceMul = 1 - (1 - rawSurfaceMul) * (1 - mudResist);
     const effectiveMaxSpeed = config.maxSpeed * speedMul * surfaceMul;
 
     vehicle.damageCooldown = Math.max(0, vehicle.damageCooldown - dt);
     vehicle.hitFlashTimer = Math.max(0, vehicle.hitFlashTimer - dt);
     vehicle.healFlashTimer = Math.max(0, vehicle.healFlashTimer - dt);
+    vehicle.invulnTimer = Math.max(0, vehicle.invulnTimer - dt);
+    vehicle.electricFenceCooldown = Math.max(0, vehicle.electricFenceCooldown - dt);
+    vehicle.moncongCooldown = Math.max(0, vehicle.moncongCooldown - dt);
+
+    // Passive HP regeneration (Bengkel Darurat)
+    const repairLvl = vehicle.passiveLevels.field_repair;
+    if (!vehicle.destroyed && repairLvl > 0 && vehicle.hp < vehicle.maxHp) {
+      vehicle.hp = Math.min(
+        vehicle.maxHp,
+        vehicle.hp + PASSIVE_STATS.field_repair.hpPerSec[repairLvl - 1] * dt,
+      );
+    }
+
+    // Passive Energy Shield recharge
+    if (
+      !vehicle.destroyed &&
+      vehicle.passiveLevels.energy_shield > 0 &&
+      !vehicle.shieldReady
+    ) {
+      vehicle.shieldCooldown = Math.max(0, vehicle.shieldCooldown - dt);
+      if (vehicle.shieldCooldown <= 0) {
+        vehicle.shieldReady = true;
+      }
+    }
 
     if (vehicle.destroyed) {
       vehicle.velocity.x = 0;
@@ -1748,7 +2189,7 @@ export function stepSimulation(
       if (vehicle.boostRemaining <= 0) {
         vehicle.boostRemaining = 0;
         vehicle.isBoosting = false;
-        vehicle.boostCooldown = config.boostCooldown;
+        vehicle.boostCooldown = config.boostCooldown * boostCdMul;
       }
     } else if (vehicle.boostCooldown > 0) {
       vehicle.boostCooldown = Math.max(0, vehicle.boostCooldown - dt);
@@ -1756,7 +2197,7 @@ export function stepSimulation(
 
     if (cmd?.boost && !vehicle.isBoosting && vehicle.boostCooldown <= 0) {
       vehicle.isBoosting = true;
-      vehicle.boostRemaining = config.boostDuration;
+      vehicle.boostRemaining = config.boostDuration * boostDurMul;
     }
 
     const moveX = cmd?.moveX ?? 0;
@@ -1783,7 +2224,7 @@ export function stepSimulation(
         config.minTurnRate,
         config.maxTurnRate,
       );
-      let turnRate = baseTurnRate * (1 + turnUrgency * 0.45);
+      let turnRate = baseTurnRate * turnBonusMul * (1 + turnUrgency * 0.45);
       if (vehicle.isBoosting) {
         turnRate *= config.boostTurnMultiplier;
       }
@@ -1809,7 +2250,8 @@ export function stepSimulation(
     let lateralSpeed = vehicle.velocity.x * rightX + vehicle.velocity.z * rightZ;
 
     if (vehicle.isBoosting) {
-      const boostTarget = effectiveMaxSpeed * config.boostSpeedMultiplier;
+      const boostTarget =
+        effectiveMaxSpeed * config.boostSpeedMultiplier * nitroSpeedMul;
       forwardSpeed = moveTowards(
         forwardSpeed,
         boostTarget,
@@ -1917,12 +2359,13 @@ export function stepSimulation(
       vehicle.ammo <= 0 ||
       (cmd?.reload && vehicle.ammo < vehicle.maxAmmo)
     ) {
-      vehicle.reloadRemaining = weapon.reloadDuration;
+      vehicle.reloadRemaining = weapon.reloadDuration * reloadMul;
     }
 
     let shouldFire = false;
+    const effectiveRange = weapon.range * scopeMul;
     if (vehicle.autoMode) {
-      const rangeSq = weapon.range * weapon.range;
+      const rangeSq = effectiveRange * effectiveRange;
       let bestDistSq = rangeSq;
       let targetDirX = fwdX;
       let targetDirZ = fwdZ;
@@ -1973,37 +2416,63 @@ export function stepSimulation(
       vehicle.ammo > 0 &&
       vehicle.fireCooldown <= 0
     ) {
-      const spread = (nextRandom(state) - 0.5) * 2 * weapon.spreadRad;
-      const shotAngle = vehicle.aimAngle + spread;
-      const shotDirX = -Math.sin(shotAngle);
-      const shotDirZ = -Math.cos(shotAngle);
       const muzzleDist = vehicle.length * 0.35 + 0.55;
       const damage =
         weapon.damage *
         pStats.damageMul[lvlIdx] *
         (vehicle.autoMode ? 1 : weapon.manualDamageBonus);
+      const isMax = vehicle.weaponLevel >= MAX_ITEM_LEVEL;
+      const pellets = Math.max(1, weapon.pellets);
+      const isTombak = vehicle.evolutions.tombak_rantai && vehicle.weaponId === 'harpoon';
+      const isPetasanRenteng =
+        vehicle.evolutions.petasan_renteng && vehicle.weaponId === 'firecracker_cannon';
+      const isAirTujuh =
+        vehicle.evolutions.air_tujuh_sumur && vehicle.weaponId === 'flower_sprayer';
 
-      spawnBullet(
-        state.bullets,
-        vehicle.id,
-        vehicle.position.x + shotDirX * muzzleDist,
-        vehicle.position.z + shotDirZ * muzzleDist,
-        shotDirX,
-        shotDirZ,
-        shotAngle,
-        weapon.bulletSpeed,
-        weapon.bulletRadius,
-        damage,
-        weapon.range,
-        vehicle.weaponLevel >= MAX_ITEM_LEVEL,
-      );
+      for (let p = 0; p < pellets; p += 1) {
+        const fanOffset =
+          pellets > 1
+            ? ((p / (pellets - 1)) - 0.5) * weapon.fanSpreadRad
+            : 0;
+        const spread = (nextRandom(state) - 0.5) * 2 * weapon.spreadRad;
+        const shotAngle = vehicle.aimAngle + fanOffset + spread;
+        const shotDirX = -Math.sin(shotAngle);
+        const shotDirZ = -Math.cos(shotAngle);
+
+        spawnBullet(
+          state.bullets,
+          vehicle.id,
+          vehicle.position.x + shotDirX * muzzleDist,
+          vehicle.position.z + shotDirZ * muzzleDist,
+          shotDirX,
+          shotDirZ,
+          shotAngle,
+          weapon.bulletSpeed,
+          weapon.bulletRadius,
+          damage,
+          effectiveRange,
+          isMax,
+          {
+            pierceLeft: isTombak ? 10 : weapon.pierceCount,
+            explosionRadius: weapon.explosionRadius * (isPetasanRenteng ? 1.25 : 1),
+            slowFactor: weapon.slowFactor,
+            slowDuration: weapon.slowDuration,
+            knockback: weapon.knockback,
+            colorHex: isAirTujuh ? 0x34d399 : weapon.bulletColorHex,
+            scale: weapon.bulletScale * (isTombak ? 1.25 : 1),
+            healsOwner: isAirTujuh,
+            dragsEnemies: isTombak,
+            clusterCount: isPetasanRenteng ? 3 : 0,
+          },
+        );
+      }
 
       vehicle.ammo -= 1;
       vehicle.fireCooldown = 1 / (weapon.fireRate * pStats.fireRateMul[lvlIdx]);
       vehicle.muzzleFlashTimer = 0.045;
 
       if (vehicle.ammo <= 0) {
-        vehicle.reloadRemaining = weapon.reloadDuration;
+        vehicle.reloadRemaining = weapon.reloadDuration * reloadMul;
       }
     }
 

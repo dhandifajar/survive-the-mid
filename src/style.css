@@ -1913,6 +1913,55 @@ body {
   grid-template-columns: repeat(2, 1fr);
 }
 
+.comic-chip-grid.is-weapon-grid {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.comic-stamp-chip.is-weapon {
+  padding: 4px 3px;
+  font-size: 9.5px;
+}
+
+/* ---- Pusaka Evolution & Inline SVG Tarot Card Emblems ---- */
+.tarot-art-svg {
+  width: 72%;
+  height: 72%;
+  color: #1f1914;
+  filter: drop-shadow(0 2px 0 rgba(255, 245, 214, 0.45));
+}
+
+.tarot-art-svg.is-evolution {
+  color: #7c2d12;
+  filter: drop-shadow(0 0 12px rgba(245, 190, 59, 0.85));
+}
+
+.tarot-card.is-evo .tarot-sheet {
+  box-shadow: 0 0 26px rgba(245, 190, 59, 0.6), 0 12px 26px rgba(0, 0, 0, 0.72);
+}
+
+.tarot-art.is-evolution {
+  background: radial-gradient(circle at 50% 42%, #fef08a 0%, #f59e0b 48%, #991b1b 100%);
+}
+
+.tarot-stamp.is-evo {
+  background: #b91c1c;
+  color: #fef08a;
+  border-color: #78350f;
+}
+
+.tarot-combo-pill {
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(120, 53, 15, 0.9);
+  color: #fef3c7;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-align: center;
+  line-height: 1.2;
+}
+
 .comic-stamp-chip.is-endless.is-selected {
   background: linear-gradient(180deg, #b91c1c 0%, #7f1d1d 100%);
   color: var(--comic-gold);

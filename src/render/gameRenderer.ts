@@ -29,12 +29,20 @@ import {
   type MonsterTypeId,
 } from '../data/monsters';
 import {
+  HAZARD_POOL_SIZE,
   LIGHTNING_POOL_SIZE,
   MAX_ORBIT_TORCHES,
+  MINE_POOL_SIZE,
+  SHOCKWAVE_POOL_SIZE,
   XP_ORB_POOL_SIZE,
 } from '../data/upgrades';
 import { VEHICLE_ORDER, VEHICLES, type VehicleTypeId } from '../data/vehicles';
-import { BULLET_POOL_SIZE, PRIMARY_WEAPONS } from '../data/weapons';
+import {
+  BULLET_POOL_SIZE,
+  PRIMARY_WEAPONS,
+  PRIMARY_WEAPON_ORDER,
+  type PrimaryWeaponId,
+} from '../data/weapons';
 import {
   TERRAIN_WATER_LEVEL,
   getTerrainHeight,
@@ -98,6 +106,11 @@ interface VehicleVisual {
   lastSawLevel: number;
   lastTorchLevel: number;
   lastTeslaLevel: number;
+  primaryWeaponId: PrimaryWeaponId;
+  primaryWeaponObj: THREE.Object3D | null;
+  autoMountObjs: Map<string, THREE.Object3D>;
+  lampDroneObj: THREE.Group;
+  shieldDome: THREE.Mesh;
 }
 
 interface MonsterInstanceGroup {
@@ -324,6 +337,13 @@ export class GameRenderer {
   private readonly vehicleTemplates = new Map<VehicleTypeId, THREE.Group>();
   private teslaTemplate: THREE.Object3D | null = null;
   private torchTemplate: THREE.Object3D | null = null;
+  private readonly primaryWeaponTemplates = new Map<PrimaryWeaponId, THREE.Object3D>();
+  private readonly autoWeaponTemplates = new Map<string, THREE.Object3D>();
+  private hazardInstances!: THREE.InstancedMesh;
+  private mineInstances!: THREE.InstancedMesh;
+  private shockwaveInstances!: THREE.InstancedMesh;
+  private readonly fxColorTmp = new THREE.Color();
+  private readonly fxDummy = new THREE.Object3D();
   private propShadowInstances!: THREE.InstancedMesh;
   private lastChunkVersion = -1;
   private lastOccludedKey = '';
@@ -378,7 +398,6 @@ export class GameRenderer {
   private reticleMaterial!: THREE.MeshBasicMaterial;
   private reticleAutoActive = false;
   private headlightTex!: THREE.CanvasTexture;
-  private lastBulletTier = -1;
   private emberTimer = 0;
 
   private cameraInitialized = false;
@@ -460,6 +479,7 @@ export class GameRenderer {
     this.setupHealthPickups();
     this.setupPropShadows();
     this.setupBullets();
+    this.setupWeaponPools();
     this.setupEnemies();
     this.setupTelegraphs();
     this.setupXpOrbs();
@@ -951,7 +971,7 @@ export class GameRenderer {
   private setupBullets(): void {
     const bulletGeometry = new THREE.BoxGeometry(0.18, 0.18, 0.95);
     this.bulletMaterial = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(1.9, 1.75, 0.65),
+      color: 0xffffff,
       toneMapped: false,
     });
     this.bulletInstances = new THREE.InstancedMesh(
@@ -962,6 +982,12 @@ export class GameRenderer {
     this.bulletInstances.count = 0;
     this.bulletInstances.frustumCulled = false;
     this.bulletInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < BULLET_POOL_SIZE; i += 1) {
+      this.bulletInstances.setColorAt(i, this.fxColorTmp.setRGB(1.8, 1.5, 0.4));
+    }
+    if (this.bulletInstances.instanceColor) {
+      this.bulletInstances.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    }
     this.scene.add(this.bulletInstances);
 
     const eProjGeo = new THREE.OctahedronGeometry(1, 1);
@@ -1367,6 +1393,68 @@ export class GameRenderer {
     this.disposables.push(ribbonGeo, ribbonMat, geo, mat, ringGeo, ringMat, orbGeo, orbMat);
   }
 
+  private setupWeaponPools(): void {
+    const hzGeo = new THREE.CircleGeometry(1, 24);
+    hzGeo.rotateX(-Math.PI / 2);
+    const hzMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    this.hazardInstances = new THREE.InstancedMesh(hzGeo, hzMat, HAZARD_POOL_SIZE);
+    this.hazardInstances.count = 0;
+    this.hazardInstances.frustumCulled = false;
+    this.hazardInstances.renderOrder = 2;
+    this.hazardInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < HAZARD_POOL_SIZE; i += 1) {
+      this.hazardInstances.setColorAt(i, this.fxColorTmp.setHex(0xf97316));
+    }
+    this.scene.add(this.hazardInstances);
+
+    const mineGeo = new THREE.CylinderGeometry(0.45, 0.55, 0.22, 10);
+    const mineMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.4,
+      roughness: 0.4,
+      metalness: 0.6,
+    });
+    this.mineInstances = new THREE.InstancedMesh(mineGeo, mineMat, MINE_POOL_SIZE);
+    this.mineInstances.count = 0;
+    this.mineInstances.frustumCulled = false;
+    this.mineInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < MINE_POOL_SIZE; i += 1) {
+      this.mineInstances.setColorAt(i, this.fxColorTmp.setHex(0xf97316));
+    }
+    this.scene.add(this.mineInstances);
+
+    const swGeo = new THREE.RingGeometry(0.84, 1.0, 32);
+    swGeo.rotateX(-Math.PI / 2);
+    const swMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    this.shockwaveInstances = new THREE.InstancedMesh(swGeo, swMat, SHOCKWAVE_POOL_SIZE);
+    this.shockwaveInstances.count = 0;
+    this.shockwaveInstances.frustumCulled = false;
+    this.shockwaveInstances.renderOrder = 3;
+    this.shockwaveInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < SHOCKWAVE_POOL_SIZE; i += 1) {
+      this.shockwaveInstances.setColorAt(i, this.fxColorTmp.setHex(0x38bdf8));
+    }
+    this.scene.add(this.shockwaveInstances);
+
+    this.disposables.push(hzGeo, hzMat, mineGeo, mineMat, swGeo, swMat);
+  }
+
   private loadAutoWeaponsModel(): void {
     const loader = new GLTFLoader();
     loader.load(
@@ -1377,7 +1465,26 @@ export class GameRenderer {
         }
         this.teslaTemplate = gltf.scene.getObjectByName('Auto_TeslaCoil') ?? null;
         this.torchTemplate = gltf.scene.getObjectByName('Auto_Torch') ?? null;
-
+        const mountNames = [
+          'Auto_RoofTurret',
+          'Auto_RearMine',
+          'Auto_LampDrone',
+          'Auto_FlameExhaust',
+          'Auto_Kentongan',
+          'Auto_NetLauncher',
+          'Auto_MolotovRack',
+          'Auto_SonicHorn',
+          'Auto_ChainWhip',
+          'Auto_BambuRuncing',
+          'Auto_SaltDispenser',
+          'Auto_SpikeBumper',
+        ];
+        for (const name of mountNames) {
+          const obj = gltf.scene.getObjectByName(name);
+          if (obj) {
+            this.autoWeaponTemplates.set(name, obj);
+          }
+        }
         for (const visual of this.vehicleVisuals.values()) {
           this.attachAutoWeaponModels(visual);
         }
@@ -1387,6 +1494,62 @@ export class GameRenderer {
         console.warn(`Gagal memuat ${WEAPON_PACKS.auto}:`, error);
       },
     );
+
+    loader.load(
+      WEAPON_PACKS.primary,
+      (gltf) => {
+        if (this.disposed) return;
+        for (const wId of PRIMARY_WEAPON_ORDER) {
+          const obj = gltf.scene.getObjectByName(PRIMARY_WEAPONS[wId].glbNode);
+          if (obj) {
+            this.primaryWeaponTemplates.set(wId, obj);
+          }
+        }
+        for (const visual of this.vehicleVisuals.values()) {
+          this.attachPrimaryWeaponOverlay(visual);
+        }
+      },
+      undefined,
+      (error) => {
+        console.warn(`Gagal memuat ${WEAPON_PACKS.primary}:`, error);
+      },
+    );
+  }
+
+  private attachPrimaryWeaponOverlay(visual: VehicleVisual): void {
+    if (visual.primaryWeaponObj) {
+      visual.primaryWeaponObj.removeFromParent();
+      visual.primaryWeaponObj = null;
+    }
+    if (visual.primaryWeaponId === 'machine_gun') {
+      return; // GLB vehicle already includes the default roof machine gun mesh
+    }
+    const tpl = this.primaryWeaponTemplates.get(visual.primaryWeaponId);
+    if (!tpl || !visual.turretPivot) {
+      return;
+    }
+    const clone = tpl.clone(true);
+    clone.position.set(0, 0.42, -0.35);
+    clone.scale.setScalar(1.35);
+    clone.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        const matName = Array.isArray(child.material)
+          ? child.material[0]?.name ?? ''
+          : child.material?.name ?? '';
+        if (child.name.includes('Glow') || matName.includes('Glow')) {
+          const m = new THREE.MeshStandardMaterial({
+            color: PRIMARY_WEAPONS[visual.primaryWeaponId].bulletColorHex,
+            emissive: PRIMARY_WEAPONS[visual.primaryWeaponId].bulletColorHex,
+            emissiveIntensity: 1.35,
+            roughness: 0.3,
+          });
+          child.material = m;
+          this.disposables.push(m);
+        }
+      }
+    });
+    visual.turretPivot.add(clone);
+    visual.primaryWeaponObj = clone;
   }
 
   private attachAutoWeaponModels(visual: VehicleVisual): void {
@@ -1443,6 +1606,83 @@ export class GameRenderer {
       }
       visual.torchModelsAttached = true;
     }
+
+    // Mount compact visual attachments on the vehicle body for all remaining auto weapons + Spike Bumper
+    const cfg = VEHICLES[visual.typeId];
+    const hw = cfg.width * 0.5;
+    const hl = cfg.length * 0.5;
+    const slots: Array<{ key: string; node: string; x: number; y: number; z: number; scale: number; glowHex?: number }> = [
+      { key: 'spike_bumper', node: 'Auto_SpikeBumper', x: 0, y: 0.45, z: -hl - 0.12, scale: cfg.visualScale * 1.05 },
+      { key: 'roof_turret', node: 'Auto_RoofTurret', x: 0, y: cfg.height + 0.18, z: -hl * 0.25, scale: 1.0, glowHex: 0x38bdf8 },
+      { key: 'rear_mine', node: 'Auto_RearMine', x: 0, y: 0.55, z: hl + 0.08, scale: 0.95, glowHex: 0xef4444 },
+      { key: 'flame_exhaust', node: 'Auto_FlameExhaust', x: -hw * 0.55, y: 0.42, z: hl + 0.05, scale: 1.0, glowHex: 0xf97316 },
+      { key: 'kentongan', node: 'Auto_Kentongan', x: -hw - 0.05, y: 1.15, z: 0.25, scale: 1.0, glowHex: 0xfbbf24 },
+      { key: 'net_launcher', node: 'Auto_NetLauncher', x: hw * 0.55, y: cfg.height + 0.08, z: hl * 0.35, scale: 0.9 },
+      { key: 'molotov', node: 'Auto_MolotovRack', x: hw + 0.04, y: 0.95, z: 0.4, scale: 0.95, glowHex: 0xf97316 },
+      { key: 'sonic_horn', node: 'Auto_SonicHorn', x: 0, y: cfg.height + 0.08, z: -hl * 0.55, scale: 1.05 },
+      { key: 'chain_whip', node: 'Auto_ChainWhip', x: hw + 0.08, y: 0.78, z: -0.2, scale: 0.95 },
+      { key: 'bambu_runcing', node: 'Auto_BambuRuncing', x: -hw * 0.6, y: cfg.height + 0.06, z: hl * 0.2, scale: 1.0 },
+      { key: 'salt_ring', node: 'Auto_SaltDispenser', x: 0, y: 0.62, z: hl * 0.72, scale: 0.95, glowHex: 0xe2e8f0 },
+    ];
+    for (const s of slots) {
+      if (visual.autoMountObjs.has(s.key)) continue;
+      const tpl = this.autoWeaponTemplates.get(s.node);
+      if (!tpl) continue;
+      const clone = tpl.clone(true);
+      clone.position.set(s.x, s.y, s.z);
+      clone.scale.setScalar(s.scale);
+      if (s.glowHex !== undefined) {
+        clone.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            const matName = Array.isArray(child.material)
+              ? child.material[0]?.name ?? ''
+              : child.material?.name ?? '';
+            if (child.name.includes('Glow') || matName.includes('Glow')) {
+              const m = new THREE.MeshStandardMaterial({
+                color: s.glowHex,
+                emissive: s.glowHex,
+                emissiveIntensity: 1.25,
+                roughness: 0.35,
+              });
+              child.material = m;
+              this.disposables.push(m);
+            }
+          }
+        });
+      }
+      clone.visible = false;
+      visual.bodyGroup.add(clone);
+      visual.autoMountObjs.set(s.key, clone);
+    }
+
+    // Orbiting Lamp Drone visual
+    if (visual.lampDroneObj.children.length === 0) {
+      const droneTpl = this.autoWeaponTemplates.get('Auto_LampDrone');
+      if (droneTpl) {
+        const dClone = droneTpl.clone(true);
+        dClone.scale.setScalar(1.25);
+        visual.lampDroneObj.add(dClone);
+      } else {
+        const dGeo = new THREE.OctahedronGeometry(0.32, 0);
+        const dMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+        visual.lampDroneObj.add(new THREE.Mesh(dGeo, dMat));
+        this.disposables.push(dGeo, dMat);
+      }
+      const spotGeo = new THREE.CircleGeometry(3.0, 24);
+      spotGeo.rotateX(-Math.PI / 2);
+      const spotMat = new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const spot = new THREE.Mesh(spotGeo, spotMat);
+      spot.position.y = -2.25;
+      visual.lampDroneObj.add(spot);
+      this.disposables.push(spotGeo, spotMat);
+    }
+    this.attachPrimaryWeaponOverlay(visual);
   }
 
   private setupReticle(): void {
@@ -1737,6 +1977,25 @@ export class GameRenderer {
     playerRing.visible = false;
     root.add(playerRing);
 
+    const lampDroneObj = new THREE.Group();
+    lampDroneObj.visible = false;
+    this.scene.add(lampDroneObj);
+
+    const shieldGeo = new THREE.SphereGeometry(Math.max(vehicle.width, vehicle.length) * 0.56, 20, 14);
+    const shieldMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.16,
+      wireframe: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const shieldDome = new THREE.Mesh(shieldGeo, shieldMat);
+    shieldDome.position.y = vehicle.height * 0.55;
+    shieldDome.visible = false;
+    bodyGroup.add(shieldDome);
+    this.disposables.push(shieldGeo, shieldMat);
+
     const torchRingGeo = new THREE.RingGeometry(0.94, 1.0, 48);
     torchRingGeo.rotateX(-Math.PI / 2);
     const torchRingMat = new THREE.MeshBasicMaterial({
@@ -1864,6 +2123,11 @@ export class GameRenderer {
       lastSawLevel: 0,
       lastTorchLevel: 0,
       lastTeslaLevel: 0,
+      primaryWeaponId: vehicle.weaponId,
+      primaryWeaponObj: null,
+      autoMountObjs: new Map<string, THREE.Object3D>(),
+      lampDroneObj,
+      shieldDome,
     };
 
     if (this.vehicleTemplates.has(vehicle.typeId)) {
@@ -1917,6 +2181,20 @@ export class GameRenderer {
           ev.z,
           Math.round(ev.scale),
         );
+      } else if (ev.kind === 'explosion') {
+        this.particles.emitExplosion(
+          ev.x,
+          ev.y + getTerrainHeight(ev.x, ev.z, this.lastHealSeed),
+          ev.z,
+          ev.scale,
+        );
+      } else if (ev.kind === 'shockwave' || ev.kind === 'revive') {
+        this.particles.emitShockwaveBurst(
+          ev.x,
+          ev.y + getTerrainHeight(ev.x, ev.z, this.lastHealSeed),
+          ev.z,
+          ev.kind === 'revive',
+        );
       }
     }
     this.lastVfxSeq = latestSeq;
@@ -1937,7 +2215,6 @@ export class GameRenderer {
       this.cameraInitialized = false;
       this.lastVfxSeq = state.vfxSeq;
       this.boostDustTimer = 0;
-      this.lastBulletTier = 0;
       for (const visual of this.vehicleVisuals.values()) {
         visual.lastSawLevel = 0;
         visual.lastTorchLevel = 0;
@@ -1991,6 +2268,7 @@ export class GameRenderer {
       if (visual && visual.typeId !== vehicle.typeId) {
         this.scene.remove(visual.root);
         this.scene.remove(visual.torchRing);
+        this.scene.remove(visual.lampDroneObj);
         for (let t = 0; t < visual.torchVisuals.length; t += 1) {
           this.scene.remove(visual.torchVisuals[t]);
         }
@@ -2001,6 +2279,31 @@ export class GameRenderer {
         visual = this.createVehicleVisual(vehicle);
         this.vehicleVisuals.set(vehicle.id, visual);
         this.scene.add(visual.root);
+      }
+      if (visual.primaryWeaponId !== vehicle.weaponId) {
+        visual.primaryWeaponId = vehicle.weaponId;
+        this.attachPrimaryWeaponOverlay(visual);
+      }
+      // Show/hide owned weapon & bumper meshes on the vehicle body
+      for (const [k, obj] of visual.autoMountObjs) {
+        if (k === 'spike_bumper') {
+          obj.visible = !vehicle.destroyed && vehicle.passiveLevels.spike_bumper > 0;
+        } else {
+          const lvl = vehicle.autoWeaponLevels[k as keyof VehicleState['autoWeaponLevels']] ?? 0;
+          obj.visible = !vehicle.destroyed && lvl > 0;
+        }
+      }
+      visual.shieldDome.visible =
+        !vehicle.destroyed && vehicle.passiveLevels.energy_shield > 0 && vehicle.shieldReady;
+      if (visual.shieldDome.visible) {
+        visual.shieldDome.rotation.y += dt * 0.6;
+      }
+      const droneLvl = vehicle.autoWeaponLevels.lamp_drone;
+      visual.lampDroneObj.visible = !vehicle.destroyed && droneLvl > 0;
+      if (visual.lampDroneObj.visible) {
+        const dgy = Math.max(getTerrainHeight(vehicle.lampDronePos.x, vehicle.lampDronePos.z, seed), TERRAIN_WATER_LEVEL);
+        visual.lampDroneObj.position.set(vehicle.lampDronePos.x, dgy + 2.35, vehicle.lampDronePos.z);
+        visual.lampDroneObj.rotation.y = -vehicle.lampDroneAngle;
       }
 
       sampleTerrain(vehicle.position.x, vehicle.position.z, seed, this.terrainTmp);
@@ -2284,6 +2587,7 @@ export class GameRenderer {
       if (!this.activeVehicleIds.has(id)) {
         this.scene.remove(visual.root);
         this.scene.remove(visual.torchRing);
+        this.scene.remove(visual.lampDroneObj);
         for (let t = 0; t < visual.torchVisuals.length; t += 1) {
           this.scene.remove(visual.torchVisuals[t]);
         }
@@ -2291,24 +2595,8 @@ export class GameRenderer {
       }
     }
 
-    const primaryVeh =
-      (this.focusVehicleId
-        ? state.vehicles.find((v) => v.id === this.focusVehicleId)
-        : undefined) ?? state.vehicles[0];
-    if (primaryVeh && primaryVeh.weaponLevel !== this.lastBulletTier) {
-      this.lastBulletTier = primaryVeh.weaponLevel;
-      if (primaryVeh.weaponLevel <= 1) {
-        this.bulletMaterial.color.setRGB(1.9, 1.75, 0.65);
-      } else if (primaryVeh.weaponLevel <= 3) {
-        this.bulletMaterial.color.setRGB(2.4, 1.3, 0.35);
-      } else {
-        this.bulletMaterial.color.setRGB(0.65, 2.1, 2.8);
-      }
-    }
-
     let writeIdx = 0;
     const bullets = state.bullets;
-    const bScale = primaryVeh ? 1 + (primaryVeh.weaponLevel - 1) * 0.14 : 1;
     for (let i = 0; i < bullets.length; i += 1) {
       const bullet = bullets[i];
       if (!bullet.active) continue;
@@ -2319,13 +2607,96 @@ export class GameRenderer {
         bullet.position.z,
       );
       this.bulletDummy.rotation.set(0, bullet.heading, 0);
-      this.bulletDummy.scale.set(bScale, bScale, bScale);
+      this.bulletDummy.scale.setScalar(bullet.scale);
       this.bulletDummy.updateMatrix();
       this.bulletInstances.setMatrixAt(writeIdx, this.bulletDummy.matrix);
+      this.fxColorTmp.setHex(bullet.colorHex).multiplyScalar(1.35);
+      this.bulletInstances.setColorAt(writeIdx, this.fxColorTmp);
       writeIdx += 1;
     }
     this.bulletInstances.count = writeIdx;
     this.bulletInstances.instanceMatrix.needsUpdate = true;
+    if (this.bulletInstances.instanceColor) {
+      this.bulletInstances.instanceColor.needsUpdate = true;
+    }
+
+    // Update ground hazard zones (fire exhaust, molotov, net, shock_net, salt)
+    let hzWrite = 0;
+    const hazards = state.hazardZones;
+    for (let i = 0; i < hazards.length; i += 1) {
+      const hz = hazards[i];
+      if (!hz.active) continue;
+      const hgy = Math.max(getTerrainHeight(hz.x, hz.z, seed), TERRAIN_WATER_LEVEL);
+      this.fxDummy.position.set(hz.x, hgy + 0.06, hz.z);
+      this.fxDummy.rotation.set(0, 0, 0);
+      const pulse = 0.94 + Math.sin(this.flamePulseTime * 10 + i) * 0.06;
+      this.fxDummy.scale.set(hz.radius * pulse, 1, hz.radius * pulse);
+      this.fxDummy.updateMatrix();
+      this.hazardInstances.setMatrixAt(hzWrite, this.fxDummy.matrix);
+      if (hz.kind === 'fire' || hz.kind === 'molotov') {
+        this.fxColorTmp.setHex(0xef4444);
+      } else if (hz.kind === 'shock_net') {
+        this.fxColorTmp.setHex(0x38bdf8);
+      } else if (hz.kind === 'net') {
+        this.fxColorTmp.setHex(0xa3e635);
+      } else {
+        this.fxColorTmp.setHex(0xe2e8f0);
+      }
+      this.hazardInstances.setColorAt(hzWrite, this.fxColorTmp);
+      hzWrite += 1;
+    }
+    this.hazardInstances.count = hzWrite;
+    this.hazardInstances.instanceMatrix.needsUpdate = true;
+    if (this.hazardInstances.instanceColor) {
+      this.hazardInstances.instanceColor.needsUpdate = true;
+    }
+
+    // Update armed rear mines
+    let mWrite = 0;
+    const mines = state.mines;
+    for (let i = 0; i < mines.length; i += 1) {
+      const m = mines[i];
+      if (!m.active) continue;
+      const mgy = Math.max(getTerrainHeight(m.x, m.z, seed), TERRAIN_WATER_LEVEL);
+      const pulse = 0.95 + Math.sin(this.flamePulseTime * 14 + i) * 0.12;
+      this.fxDummy.position.set(m.x, mgy + 0.12, m.z);
+      this.fxDummy.rotation.set(0, this.flamePulseTime * (m.vortex ? 4 : 0.6), 0);
+      this.fxDummy.scale.setScalar(pulse * (m.vortex ? 1.35 : 1.0));
+      this.fxDummy.updateMatrix();
+      this.mineInstances.setMatrixAt(mWrite, this.fxDummy.matrix);
+      this.fxColorTmp.setHex(m.vortex ? 0xa855f7 : 0xf97316);
+      this.mineInstances.setColorAt(mWrite, this.fxColorTmp);
+      mWrite += 1;
+    }
+    this.mineInstances.count = mWrite;
+    this.mineInstances.instanceMatrix.needsUpdate = true;
+    if (this.mineInstances.instanceColor) {
+      this.mineInstances.instanceColor.needsUpdate = true;
+    }
+
+    // Update expanding shockwave rings
+    let swWrite = 0;
+    const waves = state.shockwaves;
+    for (let i = 0; i < waves.length; i += 1) {
+      const sw = waves[i];
+      if (!sw.active) continue;
+      const p = Math.min(1, sw.age / Math.max(0.01, sw.duration));
+      const wgy = Math.max(getTerrainHeight(sw.x, sw.z, seed), TERRAIN_WATER_LEVEL);
+      const rad = Math.max(0.25, sw.radius * p);
+      this.fxDummy.position.set(sw.x, wgy + 0.12, sw.z);
+      this.fxDummy.rotation.set(0, 0, 0);
+      this.fxDummy.scale.set(rad, 1, rad);
+      this.fxDummy.updateMatrix();
+      this.shockwaveInstances.setMatrixAt(swWrite, this.fxDummy.matrix);
+      this.fxColorTmp.setHex(sw.colorHex).multiplyScalar((1 - p) * 1.45);
+      this.shockwaveInstances.setColorAt(swWrite, this.fxColorTmp);
+      swWrite += 1;
+    }
+    this.shockwaveInstances.count = swWrite;
+    this.shockwaveInstances.instanceMatrix.needsUpdate = true;
+    if (this.shockwaveInstances.instanceColor) {
+      this.shockwaveInstances.instanceColor.needsUpdate = true;
+    }
 
     const elapsed = state.elapsedTime;
     let eProjWrite = 0;

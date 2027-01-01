@@ -1,7 +1,9 @@
+import type { EvolutionId } from '../data/evolutions';
 import type { DifficultyId, GamePhase } from '../data/gameConfig';
 import type { MonsterTypeId } from '../data/monsters';
 import type {
   AutoWeaponId,
+  ItemRarity,
   PassiveModuleId,
   UpgradeCategory,
   UpgradeId,
@@ -16,7 +18,18 @@ export interface Vec2 {
   z: number;
 }
 
-export type VfxEventKind = 'hit' | 'kill' | 'ram' | 'slam' | 'xp' | 'heal' | 'tree_break' | 'lightning';
+export type VfxEventKind =
+  | 'hit'
+  | 'kill'
+  | 'ram'
+  | 'slam'
+  | 'xp'
+  | 'heal'
+  | 'tree_break'
+  | 'lightning'
+  | 'explosion'
+  | 'shockwave'
+  | 'revive';
 
 export interface VfxEvent {
   seq: number;
@@ -25,6 +38,52 @@ export interface VfxEvent {
   y: number;
   z: number;
   scale: number;
+}
+
+export type HazardKind = 'fire' | 'molotov' | 'net' | 'salt' | 'shock_net';
+
+export interface HazardZoneState {
+  active: boolean;
+  kind: HazardKind;
+  x: number;
+  z: number;
+  radius: number;
+  dps: number;
+  slowFactor: number;
+  ttl: number;
+  maxTtl: number;
+  tickTimer: number;
+  canDestroyTrees: boolean;
+}
+
+export interface MineState {
+  active: boolean;
+  x: number;
+  z: number;
+  radius: number;
+  damage: number;
+  vortex: boolean;
+  ttl: number;
+  armedTimer: number;
+}
+
+export type ShockwaveKind =
+  | 'kentongan'
+  | 'horn'
+  | 'explosion'
+  | 'whip'
+  | 'revive'
+  | 'shield_break';
+
+export interface ShockwaveFx {
+  active: boolean;
+  kind: ShockwaveKind;
+  x: number;
+  z: number;
+  radius: number;
+  age: number;
+  duration: number;
+  colorHex: number;
 }
 
 export interface GroundTelegraph {
@@ -77,10 +136,12 @@ export interface XpOrbState {
 export interface UpgradeChoice {
   id: UpgradeId;
   category: UpgradeCategory;
+  rarity: ItemRarity;
   name: string;
   currentLevel: number;
   nextLevel: number;
   description: string;
+  comboLabel?: string;
 }
 
 export interface VehicleCommand {
@@ -113,6 +174,7 @@ export interface VehicleState {
   collisionRadius: number;
   damageCooldown: number;
   hitFlashTimer: number;
+  invulnTimer: number;
   destroyed: boolean;
   inMud: boolean;
   inRiver: boolean;
@@ -123,10 +185,33 @@ export interface VehicleState {
   weaponLevel: number;
   autoWeaponLevels: Record<AutoWeaponId, number>;
   passiveLevels: Record<PassiveModuleId, number>;
+  evolutions: Record<EvolutionId, boolean>;
   sideSawTimer: number;
+  roofTurretTimer: number;
+  roofTurretAngle: number;
+  roofTurretFlashTimer: number;
+  rearMineTimer: number;
   orbitTorchAngle: number;
   orbitTorches: OrbitTorchPos[];
   teslaTimer: number;
+  lampDroneAngle: number;
+  lampDronePos: Vec2;
+  lampDroneTickTimer: number;
+  flameExhaustTimer: number;
+  kentonganTimer: number;
+  netTimer: number;
+  molotovTimer: number;
+  sonicHornTimer: number;
+  chainWhipTimer: number;
+  chainWhipSide: number;
+  bambuTimer: number;
+  saltTimer: number;
+  shieldReady: boolean;
+  shieldCooldown: number;
+  shieldMaxCooldown: number;
+  revivesUsed: number;
+  electricFenceCooldown: number;
+  moncongCooldown: number;
   aimAngle: number;
   aimDir: Vec2;
   autoTargetActive: boolean;
@@ -142,6 +227,19 @@ export interface VehicleState {
   auxTurretFlashTimer: number;
 }
 
+export interface BulletExtras {
+  pierceLeft?: number;
+  explosionRadius?: number;
+  slowFactor?: number;
+  slowDuration?: number;
+  knockback?: number;
+  colorHex?: number;
+  scale?: number;
+  healsOwner?: boolean;
+  dragsEnemies?: boolean;
+  clusterCount?: number;
+}
+
 export interface BulletState {
   active: boolean;
   ownerVehicleId: string;
@@ -152,9 +250,21 @@ export interface BulletState {
   damage: number;
   remainingRange: number;
   canDestroyTrees: boolean;
+  pierceLeft: number;
+  explosionRadius: number;
+  slowFactor: number;
+  slowDuration: number;
+  knockback: number;
+  colorHex: number;
+  scale: number;
+  healsOwner: boolean;
+  dragsEnemies: boolean;
+  clusterCount: number;
+  lastHitEnemyUid: number;
 }
 
 export interface EnemyState {
+  uid: number;
   id: string;
   typeId: MonsterTypeId;
   active: boolean;
@@ -168,6 +278,8 @@ export interface EnemyState {
   hitFlashTimer: number;
   ramCooldown: number;
   torchHitCooldown: number;
+  slowFactor: number;
+  slowTimer: number;
   animPhase: number;
   hopProgress: number;
   slamTimer: number;
@@ -180,6 +292,7 @@ export interface EnemyState {
 export interface SimulationState {
   phase: GamePhase;
   selectedVehicleType: VehicleTypeId;
+  selectedWeaponId: PrimaryWeaponId;
   difficulty: DifficultyId;
   isEndless: boolean;
   endlessWave: number;
@@ -201,6 +314,9 @@ export interface SimulationState {
   xpOrbs: XpOrbState[];
   activeXpOrbCount: number;
   lightningBolts: LightningBoltFx[];
+  hazardZones: HazardZoneState[];
+  mines: MineState[];
+  shockwaves: ShockwaveFx[];
   enemyProjectiles: EnemyProjectileState[];
   telegraphs: GroundTelegraph[];
   vfxEvents: VfxEvent[];

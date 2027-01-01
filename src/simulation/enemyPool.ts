@@ -6,6 +6,7 @@ export function createEnemyPool(capacity: number): EnemyState[] {
   const pool: EnemyState[] = new Array(capacity);
   for (let i = 0; i < capacity; i += 1) {
     pool[i] = {
+      uid: 0,
       id: '',
       typeId: 'tuyul',
       active: false,
@@ -19,6 +20,8 @@ export function createEnemyPool(capacity: number): EnemyState[] {
       hitFlashTimer: 0,
       ramCooldown: 0,
       torchHitCooldown: 0,
+      slowFactor: 1,
+      slowTimer: 0,
       animPhase: 0,
       hopProgress: 0,
       slamTimer: 3.2,
@@ -50,6 +53,7 @@ export function spawnEnemy(
   for (let i = 0; i < pool.length; i += 1) {
     const enemy = pool[i];
     if (!enemy.active) {
+      enemy.uid = state.nextEnemyUid;
       enemy.id = `e-${state.nextEnemyUid}`;
       state.nextEnemyUid += 1;
       enemy.typeId = typeId;
@@ -65,6 +69,8 @@ export function spawnEnemy(
       enemy.hitFlashTimer = 0;
       enemy.ramCooldown = 0;
       enemy.torchHitCooldown = 0;
+      enemy.slowFactor = 1;
+      enemy.slowTimer = 0;
       enemy.animPhase = animPhase;
       enemy.hopProgress = 0;
       enemy.slamTimer = config.isBoss ? 2.4 : 0;

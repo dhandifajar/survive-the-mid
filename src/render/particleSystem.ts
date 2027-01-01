@@ -468,6 +468,51 @@ export class ParticleSystem {
     }
   }
 
+  public emitExplosion(x: number, y: number, z: number, scale = 1): void {
+    const count = Math.round(16 * Math.min(scale, 2));
+    for (let i = 0; i < count; i += 1) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = (3.5 + Math.random() * 7.5) * Math.min(scale, 1.8);
+      const hot = i % 3 === 0;
+      this.spawn(
+        x + (Math.random() - 0.5) * 0.4,
+        y + 0.15,
+        z + (Math.random() - 0.5) * 0.4,
+        Math.cos(a) * spd,
+        3.0 + Math.random() * 5.0,
+        Math.sin(a) * spd,
+        0.3 + Math.random() * 0.25,
+        (0.24 + Math.random() * 0.16) * Math.min(scale, 1.6),
+        12,
+        hot ? 2.4 : 2.1,
+        hot ? 1.85 : 0.65,
+        hot ? 0.4 : 0.12,
+      );
+    }
+  }
+
+  public emitShockwaveBurst(x: number, y: number, z: number, isRevive = false): void {
+    const count = isRevive ? 20 : 12;
+    for (let i = 0; i < count; i += 1) {
+      const a = (i / count) * Math.PI * 2;
+      const spd = isRevive ? 5.5 + Math.random() * 3.5 : 6.0 + Math.random() * 3.0;
+      this.spawn(
+        x,
+        y + 0.2,
+        z,
+        Math.cos(a) * spd,
+        isRevive ? 3.5 : 1.5,
+        Math.sin(a) * spd,
+        isRevive ? 0.55 : 0.3,
+        isRevive ? 0.24 : 0.18,
+        isRevive ? 2 : 6,
+        isRevive ? 2.4 : 0.35,
+        isRevive ? 1.9 : 1.75,
+        isRevive ? 0.35 : 2.3,
+      );
+    }
+  }
+
   public update(dt: number, elapsed: number, focusX: number, focusZ: number): void {
     // Update action particles
     let writeIdx = 0;
