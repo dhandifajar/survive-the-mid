@@ -32,9 +32,12 @@ import {
   TELEGRAPH_POOL_SIZE,
   type MonsterTypeId,
 } from '../data/monsters';
+import type { QualityPreset } from '../data/settings';
 import {
+  AUTO_WEAPON_STATS,
   LIGHTNING_POOL_SIZE,
   MAX_ORBIT_TORCHES,
+  MAX_WEAPON_LEVEL,
   XP_ORB_POOL_SIZE,
 } from '../data/upgrades';
 import { VEHICLE_ORDER, VEHICLES, type VehicleTypeId } from '../data/vehicles';
@@ -56,6 +59,7 @@ import { ParticleSystem } from './particleSystem';
 import {
   applyStylizedMaterialFX,
   createCinematicMotionBlurPass,
+  updateStylizedFxUniforms,
 } from './shaderEffects';
 import { TireTrackSystem } from './tireTrackSystem';
 import { VolumetricFogSystem } from './volumetricFog';
@@ -310,6 +314,7 @@ export class GameRenderer {
   private hemiLight!: THREE.HemisphereLight;
   private moonLight!: THREE.DirectionalLight;
   private rimLight!: THREE.DirectionalLight;
+  private giBounceLight!: THREE.PointLight;
 
   private readonly vehicleVisuals = new Map<string, VehicleVisual>();
   private readonly activeVehicleIds = new Set<string>();
@@ -412,7 +417,7 @@ export class GameRenderer {
   private boostDustTimer = 0;
   private sandEmitTimer = 0;
   private currentBlurStrength = 0;
-  private highVfxEnabled = true;
+  private qualityPreset: QualityPreset = 'tinggi';
   private focusVehicleId: string | null = null;
   private disposed = false;
 
@@ -504,23 +509,45 @@ export class GameRenderer {
     window.addEventListener('resize', this.onResizeBound);
   }
 
-  public setHighVfx(enabled: boolean): void {
-    this.highVfxEnabled = enabled;
-    this.bloomPass.enabled = enabled;
-    this.motionBlurPass.enabled = enabled;
-    if (!enabled) {
+  public setQualityPreset(preset: QualityPreset): void {
+    this.qualityPreset = preset;
+    const isLow = preset === 'rendah';
+    const isHigh = preset === 'tinggi';
+    const dpr = isLow
+      ? 1
+      : isHigh
+        ? Math.min(window.devicePixelRatio, 2)
+        : Math.min(window.devicePixelRatio, 1.5);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.shadowMap.enabled = !isLow;
+    this.moonLight.castShadow = !isLow;
+    this.renderer.shadowMap.needsUpdate = true;
+
+    this.bloomPass.enabled = !isLow;
+    this.bloomPass.strength = isHigh ? 0.48 : 0.4;
+    this.motionBlurPass.enabled = isHigh;
+    if (!isHigh) {
       this.currentBlurStrength = 0;
       this.motionBlurPass.uniforms.uBlurStrength.value = 0;
     }
-    this.renderer.shadowMap.enabled = enabled;
-    this.moonLight.castShadow = enabled;
-    this.renderer.shadowMap.needsUpdate = true;
-    this.volumetricFog.setVisible(enabled);
-    this.particles.setAmbientVisible(enabled);
+
+    this.volumetricFog.setVisible(!isLow);
+    this.particles.setAmbientVisible(!isLow);
+    this.giBounceLight.visible = isHigh;
+    this.scene.environmentIntensity = isLow ? 0.45 : isHigh ? 0.72 : 0.62;
+    this.handleResize();
+  }
+
+  public getQualityPreset(): QualityPreset {
+    return this.qualityPreset;
+  }
+
+  public setHighVfx(enabled: boolean): void {
+    this.setQualityPreset(enabled ? 'tinggi' : 'rendah');
   }
 
   public isHighVfx(): boolean {
-    return this.highVfxEnabled;
+    return this.qualityPreset !== 'rendah';
   }
 
   public screenToAimPlane(
@@ -571,6 +598,12 @@ export class GameRenderer {
     this.rimLight = new THREE.DirectionalLight(0x38bdf8, 0.6);
     this.rimLight.position.set(-16, 14, -14);
     this.scene.add(this.rimLight);
+
+    // Subtle secondary GI bounce fill light active exclusively in 'tinggi' preset
+    this.giBounceLight = new THREE.PointLight(0x22c55e, 2.2, 22, 1.6);
+    this.giBounceLight.position.set(0, 2.2, 0);
+    this.giBounceLight.castShadow = false;
+    this.scene.add(this.giBounceLight);
   }
 
   private setupFloor(): void {
@@ -856,6 +889,9 @@ export class GameRenderer {
               sssColor: 0x2f854b,
               sssScale: 0.45,
               sssPower: 2.2,
+              windStrength: 0.24,
+              windSpeed: 1.85,
+              windMinY: 1.15,
             });
           }
           const opaque = new THREE.InstancedMesh(geo, mat, cfg.instanceCapacity);
@@ -1227,12 +1263,21 @@ export class GameRenderer {
             bodyMat.vertexColors = true;
           }
           const mCfg = MONSTERS[spec.typeId];
+          const isShroudGhost =
+            spec.typeId === 'pocong' ||
+            spec.typeId === 'kuntilanak' ||
+            spec.typeId === 'sundel_bolong' ||
+            spec.typeId === 'wewe_gombel' ||
+            spec.typeId === 'ratu_kuntilanak';
           applyStylizedMaterialFX(bodyMat, {
             rimColor: mCfg.rimColor,
             rimStrength: mCfg.rimStrength,
             sssColor: MONSTER_SSS_COLORS[spec.typeId] ?? 0x7dd3fc,
             sssScale: 0.36,
             sssPower: 2.4,
+            windStrength: isShroudGhost ? 0.09 : 0,
+            windSpeed: 3.1,
+            windMinY: 0.35,
           });
 
           const bodyInst = new THREE.InstancedMesh(bodyGeo, bodyMat, spec.capacity);
@@ -2380,6 +2425,7 @@ export class GameRenderer {
     if (state.elapsedTime < this.lastRenderedElapsed) {
       this.particles.clear();
       this.tireTracks.clear();
+      this.weaponVfx.clearDecals();
       this.cameraInitialized = false;
       this.lastVfxSeq = state.vfxSeq;
       this.boostDustTimer = 0;
@@ -2395,6 +2441,13 @@ export class GameRenderer {
     this.lastHealSeed = state.chunkMap.seed;
     this.consumeVfxEvents(state);
     const seed = state.chunkMap.seed;
+
+    // Update shared vertex wind & SSS scale uniforms in O(1)
+    updateStylizedFxUniforms(
+      this.flamePulseTime,
+      this.qualityPreset !== 'rendah',
+      this.qualityPreset === 'tinggi' ? 1.0 : this.qualityPreset === 'sedang' ? 0.45 : 0.0,
+    );
 
     // Progressive thickening fog over time (dramatic in Sulit / Hard mode!)
     let fogProgress = 0;
@@ -2619,7 +2672,7 @@ export class GameRenderer {
       if (sawActive) {
         if (sawLvl !== visual.lastSawLevel) {
           visual.lastSawLevel = sawLvl;
-          const sawScale = 0.92 + (sawLvl - 1) * 0.14;
+          const sawScale = 0.92 + Math.min(sawLvl - 1, 7) * 0.085;
           for (let s = 0; s < visual.sideSawBlades.length; s += 1) {
             visual.sideSawBlades[s].scale.setScalar(sawScale);
           }
@@ -2631,13 +2684,17 @@ export class GameRenderer {
             visual.sideSawBladeMat.color.setHex(0xfde68a);
             visual.sideSawBladeMat.emissive.setHex(0xf97316);
             visual.sideSawBladeMat.emissiveIntensity = 0.35 + (sawLvl - 2) * 0.25;
-          } else {
+          } else if (sawLvl <= 5) {
             visual.sideSawBladeMat.color.setHex(0xffedd5);
             visual.sideSawBladeMat.emissive.setHex(0xef4444);
-            visual.sideSawBladeMat.emissiveIntensity = 0.8 + (sawLvl - 4) * 0.4;
+            visual.sideSawBladeMat.emissiveIntensity = 0.8 + (sawLvl - 4) * 0.35;
+          } else {
+            visual.sideSawBladeMat.color.setHex(0xfff7ed);
+            visual.sideSawBladeMat.emissive.setHex(0xff6b00);
+            visual.sideSawBladeMat.emissiveIntensity = 1.45 + (sawLvl - 6) * 0.22;
           }
         }
-        const spinSpeed = 18 + sawLvl * 5;
+        const spinSpeed = 18 + sawLvl * 4.5;
         visual.sideSawBlades[0].rotation.y += dt * spinSpeed;
         visual.sideSawBlades[1].rotation.y -= dt * spinSpeed;
       }
@@ -2659,27 +2716,34 @@ export class GameRenderer {
           visual.teslaGlowMat.emissiveIntensity = 1.65;
           visual.teslaFallbackMat.color.setRGB(0.85, 0.3, 1.55);
           visual.teslaLight.color.setHex(0xa855f7);
-        } else {
+        } else if (teslaLvl <= 5) {
           visual.teslaGlowMat.color.setHex(0xd97706);
           visual.teslaGlowMat.emissive.setHex(0xf59e0b);
           visual.teslaGlowMat.emissiveIntensity = 1.8;
           visual.teslaFallbackMat.color.setRGB(1.55, 1.05, 0.15);
           visual.teslaLight.color.setHex(0xf59e0b);
+        } else {
+          visual.teslaGlowMat.color.setHex(0xfbbf24);
+          visual.teslaGlowMat.emissive.setHex(0xfde047);
+          visual.teslaGlowMat.emissiveIntensity = 2.05;
+          visual.teslaFallbackMat.color.setRGB(1.85, 1.45, 0.32);
+          visual.teslaLight.color.setHex(0xfde047);
         }
       }
       if (teslaActive) {
-        const baseIntensity = teslaLvl >= 5 ? 1.8 : teslaLvl >= 3 ? 1.65 : 1.45;
+        const baseIntensity =
+          teslaLvl >= 6 ? 2.05 : teslaLvl >= 5 ? 1.8 : teslaLvl >= 3 ? 1.65 : 1.45;
         visual.teslaGlowMat.emissiveIntensity =
           baseIntensity + Math.sin(this.flamePulseTime * 24 + i) * 0.22;
         visual.teslaLight.intensity =
-          2.6 + Math.sin(this.flamePulseTime * 28 + i) * 0.8;
+          (teslaLvl >= 6 ? 3.4 : 2.6) + Math.sin(this.flamePulseTime * 28 + i) * 0.8;
         if (visual.teslaCoilObj) {
-          visual.teslaCoilObj.scale.setScalar(1.0 + teslaLvl * 0.11);
+          visual.teslaCoilObj.scale.setScalar(1.0 + Math.min(teslaLvl, 8) * 0.065);
         }
         if (dt > 0) {
           this.coilSparkTimer -= dt;
           if (this.coilSparkTimer <= 0) {
-            this.coilSparkTimer = teslaLvl >= 5 ? 0.08 : 0.14;
+            this.coilSparkTimer = teslaLvl >= 6 ? 0.06 : teslaLvl >= 5 ? 0.08 : 0.14;
             const coilWorldX = vehicle.position.x - fwdX * config.roofMountPos.z;
             const coilWorldZ = vehicle.position.z - fwdZ * config.roofMountPos.z;
             this.particles.emitCoilCrackle(
@@ -2732,14 +2796,18 @@ export class GameRenderer {
 
       visual.torchRing.visible = torchActive && torchLvl >= 3;
       if (visual.torchRing.visible) {
-        const ringR = 2.75 + (torchLvl - 1) * 0.175;
+        const torchIdx = Math.max(0, Math.min(torchLvl - 1, MAX_WEAPON_LEVEL - 1));
+        const ringR =
+          AUTO_WEAPON_STATS.orbit_torch.orbitRadius[torchIdx] *
+          (vehicle.evolutions.cincin_api ? 1.16 : 1);
         visual.torchRing.position.set(
           vehicle.position.x,
           Math.max(vehGroundY, TERRAIN_WATER_LEVEL) + 0.12,
           vehicle.position.z,
         );
         visual.torchRing.scale.setScalar(ringR);
-        visual.torchRingMat.opacity = torchLvl >= 5 ? 0.55 : 0.3;
+        visual.torchRingMat.opacity =
+          torchLvl >= 6 || vehicle.evolutions.cincin_api ? 0.68 : torchLvl >= 5 ? 0.55 : 0.3;
       }
 
       if (dt > 0) {
@@ -3615,10 +3683,19 @@ export class GameRenderer {
       isHard,
     );
 
-    // Speed-proportional radial motion blur + subtle drift/boost kick
+    // Position subtle GI bounce fill light near focus vehicle (warm shift while boosting/firing)
+    if (this.giBounceLight.visible) {
+      const groundAtFocus = Math.max(getTerrainHeight(focusX, focusZ, seed), TERRAIN_WATER_LEVEL);
+      this.giBounceLight.position.set(focusX, groundAtFocus + 2.2, focusZ);
+      const hotAction = primary && (primary.isBoosting || primary.muzzleFlashTimer > 0);
+      this.giBounceLight.color.setHex(hotAction ? 0xf59e0b : 0x22c55e);
+      this.giBounceLight.intensity = hotAction ? 3.1 : 2.1;
+    }
+
+    // Speed-proportional radial motion blur + subtle drift/boost kick (exclusive to 'tinggi')
     let targetBlur = 0;
     if (
-      this.highVfxEnabled &&
+      this.qualityPreset === 'tinggi' &&
       state.phase === 'playing' &&
       !state.isPausedForLevelUp &&
       primary &&
@@ -3638,7 +3715,7 @@ export class GameRenderer {
     this.currentBlurStrength += (targetBlur - this.currentBlurStrength) * blurBlend;
     this.motionBlurPass.uniforms.uBlurStrength.value = this.currentBlurStrength;
 
-    if (this.highVfxEnabled) {
+    if (this.qualityPreset !== 'rendah') {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);

@@ -3,11 +3,12 @@ import {
   AUTO_WEAPON_STATS,
   HAZARD_POOL_SIZE,
   LIGHTNING_POOL_SIZE,
-  MAX_ITEM_LEVEL,
   MAX_ORBIT_TORCHES,
+  MAX_WEAPON_LEVEL,
   MINE_POOL_SIZE,
   PASSIVE_STATS,
   SHOCKWAVE_POOL_SIZE,
+  TREE_BREAK_LEVEL,
 } from '../data/upgrades';
 import { spawnBullet } from './bulletPool';
 import { forEachPropInArea, type MapPropInstance } from './chunkMap';
@@ -581,7 +582,7 @@ export function stepAutoWeapons(
     const sawLvl = v.autoWeaponLevels.side_saw;
     if (sawLvl > 0) {
       const sCfg = AUTO_WEAPON_STATS.side_saw;
-      const idx = sawLvl - 1;
+      const idx = Math.max(0, Math.min(sawLvl - 1, MAX_WEAPON_LEVEL - 1));
       const evolved = v.evolutions.penggiling;
       v.sideSawTimer -= dt;
       if (v.sideSawTimer <= 0) {
@@ -608,7 +609,7 @@ export function stepAutoWeapons(
             if (enemy.hp <= 0) onEnemyKilled(state, enemy);
           }
         }
-        if (onTreeDamaged && (sawLvl >= MAX_ITEM_LEVEL || evolved)) {
+        if (onTreeDamaged && (sawLvl >= TREE_BREAK_LEVEL || evolved)) {
           forEachPropInArea(state.chunkMap, v.position.x, v.position.z, radius + 1.0, (prop) => {
             if (!prop.isTree || prop.destroyed) return;
             const dx = prop.x - v.position.x;
@@ -625,7 +626,7 @@ export function stepAutoWeapons(
     const turretLvl = v.autoWeaponLevels.roof_turret;
     if (turretLvl > 0) {
       const rCfg = AUTO_WEAPON_STATS.roof_turret;
-      const idx = turretLvl - 1;
+      const idx = Math.max(0, Math.min(turretLvl - 1, MAX_WEAPON_LEVEL - 1));
       const twin = v.evolutions.turret_kembar;
       v.roofTurretTimer -= dt;
       if (v.roofTurretTimer <= 0) {
@@ -656,7 +657,7 @@ export function stepAutoWeapons(
               0.28,
               dmg,
               range + 3,
-              turretLvl >= MAX_ITEM_LEVEL || twin,
+              turretLvl >= TREE_BREAK_LEVEL || twin,
               { colorHex: twin ? 0xfbbf24 : 0x38bdf8, scale: twin ? 1.18 : 0.96 },
             );
           }
@@ -672,7 +673,7 @@ export function stepAutoWeapons(
     const mineLvl = v.autoWeaponLevels.rear_mine;
     if (mineLvl > 0) {
       const mCfg = AUTO_WEAPON_STATS.rear_mine;
-      const idx = mineLvl - 1;
+      const idx = Math.max(0, Math.min(mineLvl - 1, MAX_WEAPON_LEVEL - 1));
       const vortex = v.evolutions.pusaran_ranjau;
       v.rearMineTimer -= dt;
       if (v.rearMineTimer <= 0) {
@@ -694,7 +695,7 @@ export function stepAutoWeapons(
     const torchLvl = v.autoWeaponLevels.orbit_torch;
     if (torchLvl > 0) {
       const tCfg = AUTO_WEAPON_STATS.orbit_torch;
-      const idx = torchLvl - 1;
+      const idx = Math.max(0, Math.min(torchLvl - 1, MAX_WEAPON_LEVEL - 1));
       const ringEvolved = v.evolutions.cincin_api;
       const count = ringEvolved ? MAX_ORBIT_TORCHES : tCfg.count[idx];
       const orbitR = tCfg.orbitRadius[idx] * (ringEvolved ? 1.16 : 1);
@@ -742,7 +743,7 @@ export function stepAutoWeapons(
           }
         }
 
-        if (onTreeDamaged && (torchLvl >= MAX_ITEM_LEVEL || ringEvolved)) {
+        if (onTreeDamaged && (torchLvl >= TREE_BREAK_LEVEL || ringEvolved)) {
           forEachPropInArea(state.chunkMap, tx, tz, hitR + 0.8, (prop) => {
             if (!prop.isTree || prop.destroyed) return;
             const dx = prop.x - tx;
@@ -764,7 +765,7 @@ export function stepAutoWeapons(
     const teslaLvl = v.autoWeaponLevels.tesla_coil;
     if (teslaLvl > 0) {
       const cCfg = AUTO_WEAPON_STATS.tesla_coil;
-      const idx = teslaLvl - 1;
+      const idx = Math.max(0, Math.min(teslaLvl - 1, MAX_WEAPON_LEVEL - 1));
       v.teslaTimer -= dt;
       if (v.teslaTimer <= 0) {
         const range = cCfg.range[idx] * rangeMul;
@@ -818,7 +819,7 @@ export function stepAutoWeapons(
           target.hitFlashTimer = 0.14;
           if (target.hp <= 0) onEnemyKilled(state, target);
 
-          if (onTreeDamaged && teslaLvl >= MAX_ITEM_LEVEL) {
+          if (onTreeDamaged && teslaLvl >= TREE_BREAK_LEVEL) {
             forEachPropInArea(state.chunkMap, target.position.x, target.position.z, 2.2, (prop) => {
               if (!prop.isTree || prop.destroyed) return;
               const pdx = prop.x - target.position.x;
@@ -840,7 +841,7 @@ export function stepAutoWeapons(
     const droneLvl = v.autoWeaponLevels.lamp_drone;
     if (droneLvl > 0) {
       const dCfg = AUTO_WEAPON_STATS.lamp_drone;
-      const idx = droneLvl - 1;
+      const idx = Math.max(0, Math.min(droneLvl - 1, MAX_WEAPON_LEVEL - 1));
       v.lampDroneAngle = (v.lampDroneAngle + 1.85 * dt) % (Math.PI * 2);
       const orbitR = 4.6;
       v.lampDronePos.x = v.position.x + Math.cos(v.lampDroneAngle) * orbitR;
@@ -870,7 +871,7 @@ export function stepAutoWeapons(
     const exhaustLvl = v.autoWeaponLevels.flame_exhaust;
     if (exhaustLvl > 0) {
       const fCfg = AUTO_WEAPON_STATS.flame_exhaust;
-      const idx = exhaustLvl - 1;
+      const idx = Math.max(0, Math.min(exhaustLvl - 1, MAX_WEAPON_LEVEL - 1));
       const hellfire = v.evolutions.jalur_neraka;
       v.flameExhaustTimer -= dt;
       if (v.flameExhaustTimer <= 0 && (v.speed > 2.2 || v.isBoosting)) {
@@ -886,7 +887,7 @@ export function stepAutoWeapons(
           fCfg.dps[idx] * (hellfire ? 1.85 : 1),
           hellfire ? 0.8 : 1,
           fCfg.duration[idx] * (hellfire ? 1.35 : 1),
-          exhaustLvl >= MAX_ITEM_LEVEL || hellfire,
+          exhaustLvl >= TREE_BREAK_LEVEL || hellfire,
         );
         v.flameExhaustTimer = fCfg.cooldown[idx] * cdr * (v.isBoosting && hellfire ? 0.55 : 1);
       }
@@ -896,7 +897,7 @@ export function stepAutoWeapons(
     const kentLvl = v.autoWeaponLevels.kentongan;
     if (kentLvl > 0) {
       const kCfg = AUTO_WEAPON_STATS.kentongan;
-      const idx = kentLvl - 1;
+      const idx = Math.max(0, Math.min(kentLvl - 1, MAX_WEAPON_LEVEL - 1));
       const gema = v.evolutions.gema_desa;
       v.kentonganTimer -= dt;
       if (v.kentonganTimer <= 0) {
@@ -946,7 +947,7 @@ export function stepAutoWeapons(
     const netLvl = v.autoWeaponLevels.net_launcher;
     if (netLvl > 0) {
       const nCfg = AUTO_WEAPON_STATS.net_launcher;
-      const idx = netLvl - 1;
+      const idx = Math.max(0, Math.min(netLvl - 1, MAX_WEAPON_LEVEL - 1));
       const shock = v.evolutions.jala_setrum;
       v.netTimer -= dt;
       if (v.netTimer <= 0) {
@@ -974,7 +975,7 @@ export function stepAutoWeapons(
     const molLvl = v.autoWeaponLevels.molotov;
     if (molLvl > 0) {
       const moCfg = AUTO_WEAPON_STATS.molotov;
-      const idx = molLvl - 1;
+      const idx = Math.max(0, Math.min(molLvl - 1, MAX_WEAPON_LEVEL - 1));
       v.molotovTimer -= dt;
       if (v.molotovTimer <= 0) {
         const target = findNearestEnemy(state, v.position.x, v.position.z, 17 * rangeMul);
@@ -989,7 +990,7 @@ export function stepAutoWeapons(
           moCfg.dps[idx],
           0.9,
           moCfg.duration[idx],
-          molLvl >= MAX_ITEM_LEVEL,
+          molLvl >= TREE_BREAK_LEVEL,
           v.position.x,
           v.position.z,
         );
@@ -1002,7 +1003,7 @@ export function stepAutoWeapons(
     const hornLvl = v.autoWeaponLevels.sonic_horn;
     if (hornLvl > 0) {
       const hCfg = AUTO_WEAPON_STATS.sonic_horn;
-      const idx = hornLvl - 1;
+      const idx = Math.max(0, Math.min(hornLvl - 1, MAX_WEAPON_LEVEL - 1));
       v.sonicHornTimer -= dt;
       if (v.sonicHornTimer <= 0) {
         const radius = hCfg.radius[idx] * rangeMul;
@@ -1034,7 +1035,7 @@ export function stepAutoWeapons(
     const whipLvl = v.autoWeaponLevels.chain_whip;
     if (whipLvl > 0) {
       const wCfg = AUTO_WEAPON_STATS.chain_whip;
-      const idx = whipLvl - 1;
+      const idx = Math.max(0, Math.min(whipLvl - 1, MAX_WEAPON_LEVEL - 1));
       v.chainWhipTimer -= dt;
       if (v.chainWhipTimer <= 0) {
         const side = v.chainWhipSide;
@@ -1077,7 +1078,7 @@ export function stepAutoWeapons(
     const bambuLvl = v.autoWeaponLevels.bambu_runcing;
     if (bambuLvl > 0) {
       const bCfg = AUTO_WEAPON_STATS.bambu_runcing;
-      const idx = bambuLvl - 1;
+      const idx = Math.max(0, Math.min(bambuLvl - 1, MAX_WEAPON_LEVEL - 1));
       v.bambuTimer -= dt;
       if (v.bambuTimer <= 0) {
         for (const sign of [1, -1]) {
@@ -1095,7 +1096,7 @@ export function stepAutoWeapons(
             0.38,
             bCfg.damage[idx],
             22 * rangeMul,
-            bambuLvl >= MAX_ITEM_LEVEL,
+            bambuLvl >= TREE_BREAK_LEVEL,
             {
               pierceLeft: bCfg.pierce[idx],
               colorHex: 0xa3e635,
@@ -1113,7 +1114,7 @@ export function stepAutoWeapons(
     const saltLvl = v.autoWeaponLevels.salt_ring;
     if (saltLvl > 0) {
       const saCfg = AUTO_WEAPON_STATS.salt_ring;
-      const idx = saltLvl - 1;
+      const idx = Math.max(0, Math.min(saltLvl - 1, MAX_WEAPON_LEVEL - 1));
       v.saltTimer -= dt;
       if (v.saltTimer <= 0) {
         spawnHazardZone(

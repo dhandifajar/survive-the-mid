@@ -91,12 +91,22 @@ export type UpgradeCategory = 'primary' | 'auto' | 'passive' | 'evolution';
 export type ItemRarity = 'biasa' | 'langka' | 'pusaka';
 
 export const MAX_ITEM_LEVEL = 5;
+export const MAX_WEAPON_LEVEL = 8;
+export const MAX_PASSIVE_LEVEL = 5;
+export const EVOLUTION_UNLOCK_LEVEL = 5;
+export const TREE_BREAK_LEVEL = 5;
 export const MAX_AUTO_WEAPONS = 4;
 export const MAX_PASSIVE_MODULES = 4;
 export const INITIAL_REROLLS = 2;
 export const XP_ORB_POOL_SIZE = 320;
 export const LIGHTNING_POOL_SIZE = 48;
-export const MAX_ORBIT_TORCHES = 7;
+export const MAX_ORBIT_TORCHES = 8;
+
+export function getMaxUpgradeLevel(category: UpgradeCategory): number {
+  if (category === 'evolution') return 1;
+  if (category === 'passive') return MAX_PASSIVE_LEVEL;
+  return MAX_WEAPON_LEVEL;
+}
 export const HAZARD_POOL_SIZE = 64;
 export const MINE_POOL_SIZE = 24;
 export const SHOCKWAVE_POOL_SIZE = 24;
@@ -113,158 +123,168 @@ export function getXpToNextLevel(level: number): number {
   return 10 + 5 * (level - 1);
 }
 
+export type Lv5Numbers = readonly [number, number, number, number, number];
+export type Lv8Numbers = readonly [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+
 export interface PrimaryLevelStats {
-  damageMul: readonly [number, number, number, number, number];
-  fireRateMul: readonly [number, number, number, number, number];
-  magazineBonus: readonly [number, number, number, number, number];
+  damageMul: Lv8Numbers;
+  fireRateMul: Lv8Numbers;
+  magazineBonus: Lv8Numbers;
 }
 
 const DEFAULT_PRIMARY_CURVE: PrimaryLevelStats = {
-  damageMul: [1, 1.22, 1.46, 1.74, 2.1],
-  fireRateMul: [1, 1.1, 1.2, 1.32, 1.48],
-  magazineBonus: [0, 4, 8, 12, 18],
+  damageMul: [1, 1.22, 1.46, 1.74, 2.1, 2.52, 3.0, 3.58],
+  fireRateMul: [1, 1.1, 1.2, 1.32, 1.48, 1.62, 1.76, 1.92],
+  magazineBonus: [0, 4, 8, 12, 18, 24, 30, 38],
 };
 
 export const PRIMARY_LEVEL_STATS: Record<PrimaryWeaponId, PrimaryLevelStats> = {
   machine_gun: {
-    damageMul: [1, 1.22, 1.46, 1.74, 2.1],
-    fireRateMul: [1, 1.1, 1.2, 1.32, 1.48],
-    magazineBonus: [0, 6, 12, 18, 30],
+    damageMul: [1, 1.22, 1.46, 1.74, 2.1, 2.52, 3.02, 3.6],
+    fireRateMul: [1, 1.1, 1.2, 1.32, 1.48, 1.62, 1.78, 1.94],
+    magazineBonus: [0, 6, 12, 18, 30, 42, 54, 70],
   },
   shotgun: {
-    damageMul: [1, 1.2, 1.44, 1.72, 2.08],
-    fireRateMul: [1, 1.08, 1.18, 1.28, 1.42],
-    magazineBonus: [0, 2, 4, 6, 8],
+    damageMul: [1, 1.2, 1.44, 1.72, 2.08, 2.5, 3.0, 3.58],
+    fireRateMul: [1, 1.08, 1.18, 1.28, 1.42, 1.56, 1.7, 1.86],
+    magazineBonus: [0, 2, 4, 6, 8, 11, 14, 18],
   },
   flamethrower: {
-    damageMul: [1, 1.24, 1.5, 1.8, 2.15],
-    fireRateMul: [1, 1.08, 1.16, 1.26, 1.38],
-    magazineBonus: [0, 8, 16, 24, 40],
+    damageMul: [1, 1.24, 1.5, 1.8, 2.15, 2.58, 3.08, 3.68],
+    fireRateMul: [1, 1.08, 1.16, 1.26, 1.38, 1.52, 1.66, 1.82],
+    magazineBonus: [0, 8, 16, 24, 40, 56, 72, 92],
   },
   harpoon: {
-    damageMul: [1, 1.25, 1.52, 1.82, 2.2],
-    fireRateMul: [1, 1.1, 1.2, 1.32, 1.45],
-    magazineBonus: [0, 1, 2, 4, 6],
+    damageMul: [1, 1.25, 1.52, 1.82, 2.2, 2.65, 3.18, 3.78],
+    fireRateMul: [1, 1.1, 1.2, 1.32, 1.45, 1.58, 1.72, 1.88],
+    magazineBonus: [0, 1, 2, 4, 6, 8, 11, 14],
   },
   bamboo_bow: DEFAULT_PRIMARY_CURVE,
   firecracker_cannon: {
-    damageMul: [1, 1.24, 1.5, 1.8, 2.18],
-    fireRateMul: [1, 1.08, 1.18, 1.28, 1.42],
-    magazineBonus: [0, 1, 2, 3, 5],
+    damageMul: [1, 1.24, 1.5, 1.8, 2.18, 2.62, 3.14, 3.74],
+    fireRateMul: [1, 1.08, 1.18, 1.28, 1.42, 1.56, 1.7, 1.86],
+    magazineBonus: [0, 1, 2, 3, 5, 7, 9, 12],
   },
   nail_gun: {
-    damageMul: [1, 1.2, 1.44, 1.7, 2.05],
-    fireRateMul: [1, 1.12, 1.24, 1.36, 1.52],
-    magazineBonus: [0, 5, 10, 16, 24],
+    damageMul: [1, 1.2, 1.44, 1.7, 2.05, 2.48, 2.98, 3.55],
+    fireRateMul: [1, 1.12, 1.24, 1.36, 1.52, 1.66, 1.82, 1.98],
+    magazineBonus: [0, 5, 10, 16, 24, 34, 44, 58],
   },
   flower_sprayer: {
-    damageMul: [1, 1.22, 1.48, 1.76, 2.12],
-    fireRateMul: [1, 1.1, 1.22, 1.34, 1.48],
-    magazineBonus: [0, 2, 4, 6, 10],
+    damageMul: [1, 1.22, 1.48, 1.76, 2.12, 2.55, 3.05, 3.64],
+    fireRateMul: [1, 1.1, 1.22, 1.34, 1.48, 1.62, 1.76, 1.92],
+    magazineBonus: [0, 2, 4, 6, 10, 14, 18, 24],
   },
 };
-
-export type Lv5Numbers = readonly [number, number, number, number, number];
 
 export const AUTO_WEAPON_STATS = {
   side_saw: {
     glbNode: 'Auto_SideSaw',
-    damage: [10, 14, 19, 25, 34] as Lv5Numbers,
-    radius: [2.3, 2.55, 2.8, 3.05, 3.4] as Lv5Numbers,
-    tickInterval: [0.35, 0.3, 0.26, 0.22, 0.18] as Lv5Numbers,
-    knockback: [6, 6.5, 7, 7.5, 9] as Lv5Numbers,
+    damage: [10, 14, 19, 25, 34, 44, 56, 70] as Lv8Numbers,
+    radius: [2.3, 2.55, 2.8, 3.05, 3.4, 3.7, 4.0, 4.35] as Lv8Numbers,
+    tickInterval: [0.35, 0.3, 0.26, 0.22, 0.18, 0.16, 0.145, 0.13] as Lv8Numbers,
+    knockback: [6, 6.5, 7, 7.5, 9, 10.5, 12, 14] as Lv8Numbers,
   },
   roof_turret: {
     glbNode: 'Auto_RoofTurret',
-    damage: [11, 15, 20, 26, 35] as Lv5Numbers,
-    cooldown: [0.62, 0.52, 0.44, 0.36, 0.28] as Lv5Numbers,
-    range: [14, 16, 18, 20, 23] as Lv5Numbers,
+    damage: [11, 15, 20, 26, 35, 45, 56, 70] as Lv8Numbers,
+    cooldown: [0.62, 0.52, 0.44, 0.36, 0.28, 0.24, 0.2, 0.17] as Lv8Numbers,
+    range: [14, 16, 18, 20, 23, 25, 27, 29] as Lv8Numbers,
   },
   rear_mine: {
     glbNode: 'Auto_RearMine',
-    damage: [32, 44, 58, 76, 100] as Lv5Numbers,
-    cooldown: [3.2, 2.8, 2.4, 2.0, 1.6] as Lv5Numbers,
-    blastRadius: [3.2, 3.6, 4.0, 4.5, 5.2] as Lv5Numbers,
+    damage: [32, 44, 58, 76, 100, 130, 162, 200] as Lv8Numbers,
+    cooldown: [3.2, 2.8, 2.4, 2.0, 1.6, 1.4, 1.2, 1.02] as Lv8Numbers,
+    blastRadius: [3.2, 3.6, 4.0, 4.5, 5.2, 5.7, 6.2, 6.8] as Lv8Numbers,
   },
   tesla_coil: {
     glbNode: 'Auto_TeslaCoil',
-    damage: [16, 22, 28, 36, 48] as Lv5Numbers,
-    cooldown: [1.8, 1.55, 1.3, 1.1, 0.85] as Lv5Numbers,
-    range: [11, 12.5, 14, 15.5, 17.5] as Lv5Numbers,
-    chainCount: [2, 3, 4, 5, 7] as Lv5Numbers,
-    chainRange: [6.0, 6.5, 7.0, 7.5, 8.5] as Lv5Numbers,
+    damage: [16, 22, 28, 36, 48, 61, 76, 94] as Lv8Numbers,
+    cooldown: [1.8, 1.55, 1.3, 1.1, 0.85, 0.72, 0.62, 0.52] as Lv8Numbers,
+    range: [11, 12.5, 14, 15.5, 17.5, 19, 20.5, 22] as Lv8Numbers,
+    chainCount: [2, 3, 4, 5, 7, 8, 9, 11] as Lv8Numbers,
+    chainRange: [6.0, 6.5, 7.0, 7.5, 8.5, 9.2, 10.0, 10.8] as Lv8Numbers,
   },
   lamp_drone: {
     glbNode: 'Auto_LampDrone',
-    damage: [7, 10, 14, 19, 26] as Lv5Numbers,
-    radius: [3.0, 3.4, 3.8, 4.3, 4.9] as Lv5Numbers,
-    slowFactor: [0.7, 0.64, 0.58, 0.52, 0.44] as Lv5Numbers,
-    tickInterval: [0.42, 0.38, 0.34, 0.3, 0.25] as Lv5Numbers,
+    damage: [7, 10, 14, 19, 26, 34, 44, 56] as Lv8Numbers,
+    radius: [3.0, 3.4, 3.8, 4.3, 4.9, 5.3, 5.8, 6.3] as Lv8Numbers,
+    slowFactor: [0.7, 0.64, 0.58, 0.52, 0.44, 0.39, 0.34, 0.29] as Lv8Numbers,
+    tickInterval: [0.42, 0.38, 0.34, 0.3, 0.25, 0.22, 0.195, 0.17] as Lv8Numbers,
   },
   flame_exhaust: {
     glbNode: 'Auto_FlameExhaust',
-    dps: [14, 20, 27, 36, 48] as Lv5Numbers,
-    cooldown: [0.55, 0.48, 0.42, 0.35, 0.28] as Lv5Numbers,
-    radius: [1.55, 1.75, 2.0, 2.25, 2.6] as Lv5Numbers,
-    duration: [2.4, 2.7, 3.0, 3.4, 4.0] as Lv5Numbers,
+    dps: [14, 20, 27, 36, 48, 62, 78, 98] as Lv8Numbers,
+    cooldown: [0.55, 0.48, 0.42, 0.35, 0.28, 0.24, 0.21, 0.18] as Lv8Numbers,
+    radius: [1.55, 1.75, 2.0, 2.25, 2.6, 2.95, 3.3, 3.65] as Lv8Numbers,
+    duration: [2.4, 2.7, 3.0, 3.4, 4.0, 4.4, 4.8, 5.3] as Lv8Numbers,
   },
   orbit_torch: {
     glbNode: 'Auto_Torch',
-    count: [2, 2, 3, 4, 5] as Lv5Numbers,
-    damage: [14, 18, 22, 28, 36] as Lv5Numbers,
-    orbitRadius: [2.75, 2.9, 3.05, 3.25, 3.45] as Lv5Numbers,
-    angularSpeed: [2.6, 2.9, 3.2, 3.6, 4.2] as Lv5Numbers,
-    hitRadius: [0.9, 0.95, 1.0, 1.05, 1.15] as Lv5Numbers,
+    count: [2, 2, 3, 4, 5, 6, 6, 7] as Lv8Numbers,
+    damage: [14, 18, 22, 28, 36, 46, 57, 70] as Lv8Numbers,
+    orbitRadius: [2.75, 2.9, 3.05, 3.25, 3.45, 3.65, 3.85, 4.05] as Lv8Numbers,
+    angularSpeed: [2.6, 2.9, 3.2, 3.6, 4.2, 4.6, 5.0, 5.5] as Lv8Numbers,
+    hitRadius: [0.9, 0.95, 1.0, 1.05, 1.15, 1.22, 1.28, 1.35] as Lv8Numbers,
     hitCooldown: 0.32,
   },
   kentongan: {
     glbNode: 'Auto_Kentongan',
-    damage: [14, 20, 28, 38, 52] as Lv5Numbers,
-    cooldown: [5.6, 4.9, 4.3, 3.7, 3.0] as Lv5Numbers,
-    radius: [9.0, 10.5, 12.0, 14.0, 16.5] as Lv5Numbers,
+    damage: [14, 20, 28, 38, 52, 68, 86, 108] as Lv8Numbers,
+    cooldown: [5.6, 4.9, 4.3, 3.7, 3.0, 2.6, 2.25, 1.9] as Lv8Numbers,
+    radius: [9.0, 10.5, 12.0, 14.0, 16.5, 18.0, 19.5, 21.5] as Lv8Numbers,
   },
   net_launcher: {
     glbNode: 'Auto_NetLauncher',
-    dps: [6, 9, 13, 18, 25] as Lv5Numbers,
-    cooldown: [4.2, 3.7, 3.2, 2.7, 2.2] as Lv5Numbers,
-    radius: [2.8, 3.2, 3.6, 4.1, 4.7] as Lv5Numbers,
-    duration: [2.6, 3.0, 3.4, 3.8, 4.4] as Lv5Numbers,
-    slowFactor: [0.42, 0.36, 0.3, 0.25, 0.2] as Lv5Numbers,
+    dps: [6, 9, 13, 18, 25, 33, 42, 54] as Lv8Numbers,
+    cooldown: [4.2, 3.7, 3.2, 2.7, 2.2, 1.9, 1.65, 1.4] as Lv8Numbers,
+    radius: [2.8, 3.2, 3.6, 4.1, 4.7, 5.1, 5.6, 6.1] as Lv8Numbers,
+    duration: [2.6, 3.0, 3.4, 3.8, 4.4, 4.8, 5.3, 5.8] as Lv8Numbers,
+    slowFactor: [0.42, 0.36, 0.3, 0.25, 0.2, 0.17, 0.14, 0.12] as Lv8Numbers,
   },
   molotov: {
     glbNode: 'Auto_MolotovRack',
-    dps: [18, 25, 33, 43, 56] as Lv5Numbers,
-    cooldown: [3.6, 3.1, 2.65, 2.25, 1.8] as Lv5Numbers,
-    radius: [2.4, 2.75, 3.1, 3.5, 4.0] as Lv5Numbers,
-    duration: [2.8, 3.1, 3.5, 3.9, 4.5] as Lv5Numbers,
+    dps: [18, 25, 33, 43, 56, 72, 90, 112] as Lv8Numbers,
+    cooldown: [3.6, 3.1, 2.65, 2.25, 1.8, 1.55, 1.35, 1.15] as Lv8Numbers,
+    radius: [2.4, 2.75, 3.1, 3.5, 4.0, 4.45, 4.95, 5.45] as Lv8Numbers,
+    duration: [2.8, 3.1, 3.5, 3.9, 4.5, 5.0, 5.5, 6.0] as Lv8Numbers,
   },
   sonic_horn: {
     glbNode: 'Auto_SonicHorn',
-    damage: [16, 22, 30, 40, 54] as Lv5Numbers,
-    cooldown: [4.5, 4.0, 3.5, 3.0, 2.4] as Lv5Numbers,
-    radius: [6.0, 7.0, 8.0, 9.2, 10.8] as Lv5Numbers,
-    knockback: [14, 16, 18, 21, 26] as Lv5Numbers,
+    damage: [16, 22, 30, 40, 54, 70, 88, 110] as Lv8Numbers,
+    cooldown: [4.5, 4.0, 3.5, 3.0, 2.4, 2.05, 1.75, 1.5] as Lv8Numbers,
+    radius: [6.0, 7.0, 8.0, 9.2, 10.8, 11.8, 13.0, 14.2] as Lv8Numbers,
+    knockback: [14, 16, 18, 21, 26, 29, 33, 37] as Lv8Numbers,
   },
   chain_whip: {
     glbNode: 'Auto_ChainWhip',
-    damage: [22, 30, 40, 54, 72] as Lv5Numbers,
-    cooldown: [1.85, 1.6, 1.38, 1.18, 0.95] as Lv5Numbers,
-    range: [5.5, 6.2, 7.0, 7.8, 9.0] as Lv5Numbers,
-    knockback: [10, 11, 13, 15, 18] as Lv5Numbers,
+    damage: [22, 30, 40, 54, 72, 92, 115, 142] as Lv8Numbers,
+    cooldown: [1.85, 1.6, 1.38, 1.18, 0.95, 0.82, 0.7, 0.58] as Lv8Numbers,
+    range: [5.5, 6.2, 7.0, 7.8, 9.0, 9.9, 10.8, 11.8] as Lv8Numbers,
+    knockback: [10, 11, 13, 15, 18, 20, 22, 25] as Lv8Numbers,
   },
   bambu_runcing: {
     glbNode: 'Auto_BambuRuncing',
-    damage: [22, 30, 40, 52, 68] as Lv5Numbers,
-    cooldown: [2.4, 2.1, 1.8, 1.5, 1.2] as Lv5Numbers,
-    pierce: [3, 4, 5, 6, 8] as Lv5Numbers,
+    damage: [22, 30, 40, 52, 68, 86, 108, 134] as Lv8Numbers,
+    cooldown: [2.4, 2.1, 1.8, 1.5, 1.2, 1.02, 0.86, 0.72] as Lv8Numbers,
+    pierce: [3, 4, 5, 6, 8, 10, 12, 15] as Lv8Numbers,
   },
   salt_ring: {
     glbNode: 'Auto_SaltDispenser',
-    dps: [11, 16, 22, 30, 40] as Lv5Numbers,
-    cooldown: [4.4, 3.8, 3.3, 2.8, 2.3] as Lv5Numbers,
-    radius: [3.2, 3.6, 4.0, 4.5, 5.1] as Lv5Numbers,
-    duration: [3.8, 4.2, 4.6, 5.2, 6.0] as Lv5Numbers,
-    slowFactor: [0.65, 0.58, 0.52, 0.45, 0.38] as Lv5Numbers,
+    dps: [11, 16, 22, 30, 40, 52, 66, 82] as Lv8Numbers,
+    cooldown: [4.4, 3.8, 3.3, 2.8, 2.3, 2.0, 1.72, 1.45] as Lv8Numbers,
+    radius: [3.2, 3.6, 4.0, 4.5, 5.1, 5.6, 6.1, 6.65] as Lv8Numbers,
+    duration: [3.8, 4.2, 4.6, 5.2, 6.0, 6.5, 7.1, 7.7] as Lv8Numbers,
+    slowFactor: [0.65, 0.58, 0.52, 0.45, 0.38, 0.33, 0.28, 0.24] as Lv8Numbers,
   },
 } as const;
 
@@ -337,16 +357,23 @@ export interface UpgradeCatalogEntry {
   shortLabel: string;
   category: UpgradeCategory;
   rarity: ItemRarity;
-  levelDescriptions: readonly [string, string, string, string, string];
+  levelDescriptions: readonly string[];
 }
 
-function makePrimaryDescriptions(baseDesc: string, maxExtra: string): readonly [string, string, string, string, string] {
+function makePrimaryDescriptions(
+  baseDesc: string,
+  lv5Extra: string,
+  maxExtra: string,
+): readonly string[] {
   return [
     baseDesc,
     'Damage +22%, tembak lebih cepat & magasin bertambah.',
     'Damage +46%, laju tembak naik & magasin lebih besar.',
     'Damage +74%, performa tinggi melawan gerombolan.',
-    `MAX: ${maxExtra} Bisa hancurkan pohon!`,
+    `${lv5Extra} Bisa hancurkan pohon & buka Evolusi!`,
+    'Damage +155%, laju tembak meningkat & magasin ekstra.',
+    'Damage +200%, tembakan sangat deras untuk 200+ musuh.',
+    `MAX: ${maxExtra}`,
   ];
 }
 
@@ -363,7 +390,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Damage +22%, tembak lebih cepat & +6 peluru.',
       'Damage +46%, tembak lebih cepat & +12 peluru.',
       'Damage +74%, tembak lebih cepat & +18 peluru.',
-      'MAX: Damage +110%, laju tinggi & +30 peluru. Bisa hancurkan pohon!',
+      'Damage +110%, +30 peluru. Hancurkan pohon & buka Evolusi!',
+      'Damage +152%, tembak lebih deras & +42 peluru.',
+      'Damage +202%, laju tembak sangat tinggi & +54 peluru.',
+      'MAX: Damage +260%, laju brutal & +70 peluru!',
     ],
   },
   {
@@ -372,7 +402,11 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
     shortLabel: 'SG',
     category: 'primary',
     rarity: 'biasa',
-    levelDescriptions: makePrimaryDescriptions('Semburan 5 peluru kuat jarak dekat.', 'Damage +108% & 16 peluru.'),
+    levelDescriptions: makePrimaryDescriptions(
+      'Semburan 5 peluru kuat jarak dekat.',
+      'Damage +108% & +8 peluru.',
+      'Damage +258%, laju tinggi & +18 peluru!',
+    ),
   },
   {
     id: 'flamethrower',
@@ -380,7 +414,11 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
     shortLabel: 'Api',
     category: 'primary',
     rarity: 'langka',
-    levelDescriptions: makePrimaryDescriptions('Membakar area depan & menembus kerumunan.', 'Damage +115% & tangki 80.'),
+    levelDescriptions: makePrimaryDescriptions(
+      'Membakar area depan & menembus kerumunan.',
+      'Damage +115% & +40 tangki.',
+      'Damage +268% & tangki raksasa +92!',
+    ),
   },
   {
     id: 'harpoon',
@@ -388,7 +426,11 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
     shortLabel: 'Harpun',
     category: 'primary',
     rarity: 'langka',
-    levelDescriptions: makePrimaryDescriptions('Tembakan lambat menembus 5 musuh.', 'Damage +120% & penetrasi dahsyat.'),
+    levelDescriptions: makePrimaryDescriptions(
+      'Tembakan lambat menembus 5 musuh.',
+      'Damage +120% & penetrasi dahsyat.',
+      'Damage +278% & penetrasi pemusnah gerombolan!',
+    ),
   },
   {
     id: 'bamboo_bow',
@@ -396,7 +438,11 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
     shortLabel: 'Panah',
     category: 'primary',
     rarity: 'biasa',
-    levelDescriptions: makePrimaryDescriptions('3 anak panah sekaligus jarak menengah.', 'Damage +110% & 33 anak panah.'),
+    levelDescriptions: makePrimaryDescriptions(
+      '3 anak panah sekaligus jarak menengah.',
+      'Damage +110% & +18 anak panah.',
+      'Damage +258% & +38 anak panah bertubi-tubi!',
+    ),
   },
   {
     id: 'firecracker_cannon',
@@ -404,7 +450,11 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
     shortLabel: 'Petasan',
     category: 'primary',
     rarity: 'langka',
-    levelDescriptions: makePrimaryDescriptions('Peluru meledak kuat lawan kerumunan.', 'Damage +118% & ledakan besar.'),
+    levelDescriptions: makePrimaryDescriptions(
+      'Peluru meledak kuat lawan kerumunan.',
+      'Damage +118% & ledakan besar.',
+      'Damage +274% & rentetan ledakan masif!',
+    ),
   },
   {
     id: 'nail_gun',
@@ -412,7 +462,11 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
     shortLabel: 'Paku',
     category: 'primary',
     rarity: 'biasa',
-    levelDescriptions: makePrimaryDescriptions('Paku tajam memperlambat musuh.', 'Damage +105% & laju tembak +52%.'),
+    levelDescriptions: makePrimaryDescriptions(
+      'Paku tajam memperlambat musuh.',
+      'Damage +105% & laju tembak +52%.',
+      'Damage +255%, laju +98% & +58 paku!',
+    ),
   },
   {
     id: 'flower_sprayer',
@@ -420,7 +474,11 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
     shortLabel: 'Kembang',
     category: 'primary',
     rarity: 'langka',
-    levelDescriptions: makePrimaryDescriptions('Gelombang air yang mendorong mundur musuh.', 'Damage +112% & dorongan masif.'),
+    levelDescriptions: makePrimaryDescriptions(
+      'Gelombang air yang mendorong mundur musuh.',
+      'Damage +112% & dorongan masif.',
+      'Damage +264% & semburan sapu bersih!',
+    ),
   },
 
   // ---- 14 AUTO WEAPONS ----
@@ -435,7 +493,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Damage 14, jangkauan luas & putaran cepat.',
       'Damage 19, radius 2.8m & dorongan kuat.',
       'Damage 25, tebasan makin rapat.',
-      'MAX: Damage 34, radius 3.4m. Bisa hancurkan pohon!',
+      'Damage 34, radius 3.4m. Hancurkan pohon & buka Evolusi!',
+      'Damage 44, radius 3.7m & tebasan lebih rapat.',
+      'Damage 56, radius 4.0m & dorongan kuat 12.',
+      'MAX: Damage 70, radius 4.35m & gergaji magma!',
     ],
   },
   {
@@ -449,7 +510,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Damage 15 & jeda tembak 0.52 dtk.',
       'Damage 20, jangkauan 18m.',
       'Damage 26, jeda 0.36 dtk.',
-      'MAX: Damage 35 & tembakan super rapat!',
+      'Damage 35, jeda 0.28 dtk. Hancurkan pohon & buka Evolusi!',
+      'Damage 45, jangkauan 25m & jeda 0.24 dtk.',
+      'Damage 56, jangkauan 27m & jeda 0.20 dtk.',
+      'MAX: Damage 70, jangkauan 29m & jeda 0.17 dtk!',
     ],
   },
   {
@@ -463,7 +527,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Damage 44 & radius ledakan 3.6m.',
       'Damage 58 & jeda tanam 2.4 dtk.',
       'Damage 76 & radius 4.5m.',
-      'MAX: Damage 100 & ledakan masif 5.2m!',
+      'Damage 100 & ledakan 5.2m. Buka Evolusi!',
+      'Damage 130, radius 5.7m & jeda tanam 1.4 dtk.',
+      'Damage 162, radius 6.2m & jeda tanam 1.2 dtk.',
+      'MAX: Damage 200 & ledakan raksasa 6.8m!',
     ],
   },
   {
@@ -477,7 +544,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Rantai 3 target, damage 22.',
       'Rantai 4 target, damage 28 & jangkauan 14m.',
       'Rantai 5 target, damage 36 & jeda 1.1 dtk.',
-      'MAX: Rantai 7 target, damage 48 & pilar petir! Hancurkan pohon!',
+      'Rantai 7 target, damage 48. Hancurkan pohon!',
+      'Rantai 8 target, damage 61 & jangkauan 19m.',
+      'Rantai 9 target, damage 76 & jeda 0.62 dtk.',
+      'MAX: Rantai 11 target, damage 94 & badai surya!',
     ],
   },
   {
@@ -491,7 +561,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Radius 3.4m, slow lebih kuat & damage 10.',
       'Radius 3.8m & damage 14.',
       'Radius 4.3m & slow 48%.',
-      'MAX: Radius 4.9m, slow 56% & damage 26!',
+      'Radius 4.9m, slow 56% & damage 26!',
+      'Radius 5.3m, slow 61% & damage 34.',
+      'Radius 5.8m, slow 66% & damage 44.',
+      'MAX: Radius 6.3m, slow 71% & damage 56!',
     ],
   },
   {
@@ -505,7 +578,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'DPS 20 & durasi api lebih lama.',
       'DPS 27 & lebar api 2.0m.',
       'DPS 36 & jeda tetes 0.35 dtk.',
-      'MAX: DPS 48 & api raksasa 2.6m!',
+      'DPS 48 & api 2.6m. Hancurkan pohon & buka Evolusi!',
+      'DPS 62, lebar 2.95m & durasi 4.4 dtk.',
+      'DPS 78, lebar 3.3m & jeda 0.21 dtk.',
+      'MAX: DPS 98 & jalur lahar 3.65m!',
     ],
   },
   {
@@ -519,7 +595,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Damage 18 & putaran lebih cepat.',
       '3 obor keliling, damage 22.',
       '4 obor keliling, damage 28.',
-      'MAX: 5 obor penuh, damage 36. Bisa hancurkan pohon!',
+      '5 obor, damage 36. Hancurkan pohon & buka Evolusi!',
+      '6 obor keliling, damage 46 & radius lebih luas.',
+      '6 obor cepat, damage 57 & jangkauan 3.85m.',
+      'MAX: 7 obor membara, damage 70 & radius 4.05m!',
     ],
   },
   {
@@ -533,7 +612,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Radius 10.5m & damage 20.',
       'Radius 12m & jeda 4.3 dtk.',
       'Radius 14m & damage 38.',
-      'MAX: Radius 16.5m & jeda 3.0 dtk!',
+      'Radius 16.5m & jeda 3.0 dtk. Buka Evolusi!',
+      'Radius 18m, damage 68 & jeda 2.6 dtk.',
+      'Radius 19.5m, damage 86 & jeda 2.25 dtk.',
+      'MAX: Radius 21.5m, damage 108 & jeda 1.9 dtk!',
     ],
   },
   {
@@ -547,7 +629,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Radius 3.2m & slow 64%.',
       'Radius 3.6m & durasi 3.4 dtk.',
       'Radius 4.1m & slow 75%.',
-      'MAX: Radius 4.7m, slow 80% & DPS 25!',
+      'Radius 4.7m, slow 80% & DPS 25. Buka Evolusi!',
+      'Radius 5.1m, slow 83% & DPS 33.',
+      'Radius 5.6m, slow 86% & DPS 42.',
+      'MAX: Radius 6.1m, slow 88% & DPS 54!',
     ],
   },
   {
@@ -561,7 +646,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'DPS 25 & radius 2.75m.',
       'DPS 33 & durasi 3.5 dtk.',
       'DPS 43 & jeda 2.25 dtk.',
-      'MAX: DPS 56 & kolam api 4.0m!',
+      'DPS 56 & kolam 4.0m. Hancurkan pohon!',
+      'DPS 72, radius 4.45m & jeda 1.55 dtk.',
+      'DPS 90, radius 4.95m & durasi 5.5 dtk.',
+      'MAX: DPS 112 & lautan api 5.45m!',
     ],
   },
   {
@@ -575,7 +663,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Radius 7m & dorongan makin keras.',
       'Radius 8m & damage 30.',
       'Radius 9.2m & jeda 3.0 dtk.',
-      'MAX: Radius 10.8m & hempasan masif!',
+      'Radius 10.8m & damage 54!',
+      'Radius 11.8m, damage 70 & jeda 2.05 dtk.',
+      'Radius 13m, damage 88 & jeda 1.75 dtk.',
+      'MAX: Radius 14.2m, damage 110 & hempasan masif!',
     ],
   },
   {
@@ -589,7 +680,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Damage 30 & jangkauan 6.2m.',
       'Damage 40 & jangkauan 7.0m.',
       'Damage 54 & jeda 1.18 dtk.',
-      'MAX: Damage 72 & jangkauan 9.0m!',
+      'Damage 72 & jangkauan 9.0m!',
+      'Damage 92, jangkauan 9.9m & jeda 0.82 dtk.',
+      'Damage 115, jangkauan 10.8m & jeda 0.70 dtk.',
+      'MAX: Damage 142, jangkauan 11.8m & sabetan kilat!',
     ],
   },
   {
@@ -603,7 +697,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'Damage 30 & tembus 4 musuh.',
       'Damage 40 & tembus 5 musuh.',
       'Damage 52 & jeda 1.5 dtk.',
-      'MAX: Damage 68 & tembus 8 musuh!',
+      'Damage 68 & tembus 8 musuh. Hancurkan pohon!',
+      'Damage 86, tembus 10 musuh & jeda 1.02 dtk.',
+      'Damage 108, tembus 12 musuh & jeda 0.86 dtk.',
+      'MAX: Damage 134, tembus 15 musuh & jeda 0.72 dtk!',
     ],
   },
   {
@@ -617,7 +714,10 @@ export const UPGRADE_CATALOG: readonly UpgradeCatalogEntry[] = [
       'DPS 16 & slow 42%.',
       'DPS 22 & radius 4.0m.',
       'DPS 30 & durasi 5.2 dtk.',
-      'MAX: DPS 40, radius 5.1m & slow 62%!',
+      'DPS 40, radius 5.1m & slow 62%!',
+      'DPS 52, radius 5.6m & slow 67%.',
+      'DPS 66, radius 6.1m & slow 72%.',
+      'MAX: DPS 82, radius 6.65m & slow 76%!',
     ],
   },
 
@@ -906,8 +1006,13 @@ export function getUpgradeStatDeltas(
   currentLevel: number,
   nextLevel: number,
 ): UpgradeStatDelta[] {
-  const prevIdx = currentLevel > 0 ? Math.min(currentLevel - 1, MAX_ITEM_LEVEL - 1) : -1;
-  const nextIdx = Math.max(0, Math.min(nextLevel - 1, MAX_ITEM_LEVEL - 1));
+  const maxLvl = isEvolutionId(id)
+    ? 1
+    : isPassiveModuleId(id)
+      ? MAX_PASSIVE_LEVEL
+      : MAX_WEAPON_LEVEL;
+  const prevIdx = currentLevel > 0 ? Math.min(currentLevel - 1, maxLvl - 1) : -1;
+  const nextIdx = Math.max(0, Math.min(nextLevel - 1, maxLvl - 1));
   const out: UpgradeStatDelta[] = [];
 
   if (isEvolutionId(id)) {

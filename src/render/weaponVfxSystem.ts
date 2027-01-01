@@ -13,6 +13,8 @@ const FIRE_PLUME_CAPACITY = 240;
 const THROW_BOTTLE_CAPACITY = 16;
 const NET_ANCHOR_CAPACITY = HAZARD_POOL_SIZE * 4;
 const BULLET_SUB_CAP = BULLET_POOL_SIZE;
+const SCORCH_CAPACITY = 36;
+const SCORCH_LIFETIME = 14.0;
 
 function setInstanceVec4(
   attr: THREE.InstancedBufferAttribute,
@@ -323,6 +325,20 @@ export class WeaponVfxSystem {
   private readonly arrowProjMesh: THREE.InstancedMesh;
   private readonly crackerProjMesh: THREE.InstancedMesh;
   private readonly waterProjMesh: THREE.InstancedMesh;
+
+  // 9. Persistent ground scorch crater decals stamped by explosions
+  private readonly scorchMesh: THREE.InstancedMesh;
+  private readonly scorchFx: THREE.InstancedBufferAttribute;
+  private readonly scorchActive = new Uint8Array(SCORCH_CAPACITY);
+  private readonly scorchX = new Float32Array(SCORCH_CAPACITY);
+  private readonly scorchY = new Float32Array(SCORCH_CAPACITY);
+  private readonly scorchZ = new Float32Array(SCORCH_CAPACITY);
+  private readonly scorchRad = new Float32Array(SCORCH_CAPACITY);
+  private readonly scorchAge = new Float32Array(SCORCH_CAPACITY);
+  private readonly scorchRot = new Float32Array(SCORCH_CAPACITY);
+  private scorchHead = 0;
+  private readonly prevWaveActive = new Uint8Array(SHOCKWAVE_POOL_SIZE);
+  private readonly prevWaveAge = new Float32Array(SHOCKWAVE_POOL_SIZE);
 
   constructor(scene: THREE.Scene) {
     const quadGeo = new THREE.PlaneGeometry(2, 2);
@@ -811,6 +827,50 @@ export class WeaponVfxSystem {
       }),
       BULLET_SUB_CAP,
     );
+
+    // 9. Explosion ground scorch decals (charred soot crater + fading ember cracks)
+    const scorchMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+      side: THREE.DoubleSide,
+      uniforms: {},
+      vertexShader: COMMON_INST_VERT,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec4 vFx;
+        varying vec3 vColor;
+        ${NOISE_GLSL}
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+          float ageNorm = vFx.x;
+          float seed = vFx.y;
+          float n = fbm3(p * 3.1 + vec2(seed, -seed * 0.7));
+          float edge = 0.78 + n * 0.34;
+          float soot = smoothstep(edge, edge * 0.42, r);
+          if (soot < 0.02) discard;
+          float fade = 1.0 - smoothstep(0.62, 1.0, ageNorm);
+          // Brief cooling orange embers inside blast cracks right after detonation
+          float emberMask = smoothstep(0.18, 0.0, ageNorm) * smoothstep(0.55, 0.78, n) * smoothstep(0.72, 0.15, r);
+          vec3 col = mix(vec3(0.035, 0.028, 0.022), vec3(1.15, 0.36, 0.06), emberMask);
+          gl_FragColor = vec4(col, soot * fade * 0.72);
+        }
+      `,
+    });
+    const sc = makePool(quadGeo, scorchMat, SCORCH_CAPACITY, 1);
+    this.scorchMesh = sc.mesh;
+    this.scorchFx = sc.fx;
+  }
+
+  public clearDecals(): void {
+    this.scorchActive.fill(0);
+    this.scorchHead = 0;
+    this.prevWaveActive.fill(0);
+    this.prevWaveAge.fill(0);
+    this.scorchMesh.count = 0;
+    this.scorchMesh.instanceMatrix.needsUpdate = true;
   }
 
   public setMineGeometry(blenderGeo: THREE.BufferGeometry): void {
@@ -1089,6 +1149,19 @@ export class WeaponVfxSystem {
       const wgy = Math.max(getTerrainHeight(sw.x, sw.z, seed), TERRAIN_WATER_LEVEL);
 
       if (sw.kind === 'explosion') {
+        const isFreshExplosion =
+          !this.prevWaveActive[i] || sw.age < this.prevWaveAge[i];
+        if (isFreshExplosion) {
+          const sIdx = this.scorchHead;
+          this.scorchHead = (this.scorchHead + 1) % SCORCH_CAPACITY;
+          this.scorchActive[sIdx] = 1;
+          this.scorchX[sIdx] = sw.x;
+          this.scorchY[sIdx] = wgy + 0.06;
+          this.scorchZ[sIdx] = sw.z;
+          this.scorchRad[sIdx] = Math.min(5.2, Math.max(1.5, sw.radius * 0.72));
+          this.scorchAge[sIdx] = 0;
+          this.scorchRot[sIdx] = (sw.x * 1.37 + sw.z * 2.13) % (Math.PI * 2);
+        }
         if (bdWrite < SHOCKWAVE_POOL_SIZE) {
           const ease = 1 - Math.pow(1 - p, 2.2);
           const rad = Math.max(0.35, sw.radius * ease * 0.85);
@@ -1166,6 +1239,42 @@ export class WeaponVfxSystem {
 
     this.revivePillarMesh.count = rpWrite;
     this.revivePillarMesh.instanceMatrix.needsUpdate = true;
+
+    for (let i = 0; i < SHOCKWAVE_POOL_SIZE; i += 1) {
+      const sw = waves[i];
+      if (sw && sw.active) {
+        this.prevWaveActive[i] = 1;
+        this.prevWaveAge[i] = sw.age;
+      } else {
+        this.prevWaveActive[i] = 0;
+        this.prevWaveAge[i] = 0;
+      }
+    }
+
+    // ---- Ground Scorch Decals ----
+    let scWrite = 0;
+    for (let i = 0; i < SCORCH_CAPACITY; i += 1) {
+      if (!this.scorchActive[i]) continue;
+      if (dt > 0) {
+        this.scorchAge[i] += dt;
+      }
+      const age = this.scorchAge[i];
+      if (age >= SCORCH_LIFETIME) {
+        this.scorchActive[i] = 0;
+        continue;
+      }
+      const rad = this.scorchRad[i];
+      this.dummy.position.set(this.scorchX[i], this.scorchY[i], this.scorchZ[i]);
+      this.dummy.rotation.set(0, this.scorchRot[i], 0);
+      this.dummy.scale.set(rad, 1, rad);
+      this.dummy.updateMatrix();
+      this.scorchMesh.setMatrixAt(scWrite, this.dummy.matrix);
+      setInstanceVec4(this.scorchFx, scWrite, age / SCORCH_LIFETIME, i * 3.17, rad, 0);
+      scWrite += 1;
+    }
+    this.scorchMesh.count = scWrite;
+    this.scorchMesh.instanceMatrix.needsUpdate = true;
+    this.scorchFx.needsUpdate = true;
 
     // ---- Distinct 3D Weapon Projectiles ----
     let bCnt = 0;
@@ -1281,6 +1390,7 @@ export class WeaponVfxSystem {
       this.arrowProjMesh,
       this.crackerProjMesh,
       this.waterProjMesh,
+      this.scorchMesh,
     ];
     for (let i = 0; i < meshes.length; i += 1) {
       meshes[i].removeFromParent();

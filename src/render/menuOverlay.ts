@@ -8,6 +8,14 @@ import {
   type GamePhase,
 } from '../data/gameConfig';
 import {
+  JOYSTICK_SCALES,
+  QUALITY_META,
+  QUALITY_ORDER,
+  type GameSettings,
+  type JoystickScale,
+  type QualityPreset,
+} from '../data/settings';
+import {
   DEFAULT_VEHICLE,
   VEHICLES,
   VEHICLE_ORDER,
@@ -82,7 +90,9 @@ export interface MenuOverlayCallbacks {
   onResume: () => void;
   onRestart: () => void;
   onReturnToMenu: () => void;
-  onToggleVfx: () => boolean;
+  onSelectQuality: (preset: QualityPreset) => void;
+  onToggleAutoQuality: () => boolean;
+  onSelectJoystickScale: (scale: JoystickScale) => void;
   onToggleAudio: () => boolean;
   onUiClick?: () => void;
 }
@@ -237,8 +247,10 @@ export class MenuOverlay {
 
   private readonly pauseStatusEl: HTMLDivElement;
   private readonly pauseAudioBtn: HTMLButtonElement;
-  private readonly pauseVfxTitleEl: HTMLSpanElement;
-  private readonly pauseVfxDescEl: HTMLSpanElement;
+  private readonly pauseQualityBtns = new Map<QualityPreset, HTMLButtonElement>();
+  private readonly pauseAutoQualityBtn: HTMLButtonElement;
+  private readonly pauseQualityHintEl: HTMLDivElement;
+  private readonly pauseJoystickBtns = new Map<JoystickScale, HTMLButtonElement>();
 
   private readonly resultCardEl: HTMLDivElement;
   private readonly resultStampEl: HTMLDivElement;
@@ -261,8 +273,7 @@ export class MenuOverlay {
   constructor(
     container: HTMLElement,
     callbacks: MenuOverlayCallbacks,
-    initialHighVfx = true,
-    initialAudioEnabled = true,
+    initialSettings: GameSettings,
   ) {
     // -------- HOME MENU (COMIC SPLIT: BOXY MENU + ACTION-MOVIE POSTER) --------
     this.menuEl = document.createElement('div');
@@ -646,23 +657,78 @@ export class MenuOverlay {
       onClick: () => callbacks.onResume(),
     });
 
-    const vfxBtn = document.createElement('button');
-    vfxBtn.type = 'button';
-    vfxBtn.className = 'comic-action-btn is-gold tilt-b comic-slam-item';
-    vfxBtn.style.setProperty('--stagger', '1');
-    vfxBtn.innerHTML =
-      `<span class="comic-btn-icon">${ICONS.gear}</span>` +
-      `<span class="comic-btn-body">` +
-      `<span class="comic-btn-title"></span>` +
-      `<span class="comic-btn-caption"></span>` +
-      `</span>`;
-    this.pauseVfxTitleEl = vfxBtn.querySelector('.comic-btn-title')!;
-    this.pauseVfxDescEl = vfxBtn.querySelector('.comic-btn-caption')!;
-    vfxBtn.addEventListener('click', () => {
-      const next = callbacks.onToggleVfx();
-      this.setVfxEnabled(next);
-      vfxBtn.blur();
+    const settingsBox = document.createElement('div');
+    settingsBox.className = 'comic-box-panel is-gold tilt-b is-pause-settings comic-slam-item';
+    settingsBox.style.setProperty('--stagger', '1');
+
+    const settingsHead = document.createElement('div');
+    settingsHead.className = 'comic-panel-head';
+    settingsHead.innerHTML = `<span class="comic-btn-icon">${ICONS.gear}</span><span class="comic-panel-title">PENGATURAN</span>`;
+    this.pauseAutoQualityBtn = document.createElement('button');
+    this.pauseAutoQualityBtn.type = 'button';
+    this.pauseAutoQualityBtn.className = 'comic-mini-toggle is-auto-fps';
+    this.pauseAutoQualityBtn.addEventListener('click', () => {
+      const enabled = callbacks.onToggleAutoQuality();
+      this.setAutoQuality(enabled);
+      callbacks.onUiClick?.();
+      this.pauseAutoQualityBtn.blur();
     });
+    settingsHead.appendChild(this.pauseAutoQualityBtn);
+
+    const gfxRow = document.createElement('div');
+    gfxRow.className = 'comic-setting-row';
+    const gfxLabel = document.createElement('span');
+    gfxLabel.className = 'comic-setting-label';
+    gfxLabel.textContent = 'GRAFIS';
+    const gfxPills = document.createElement('div');
+    gfxPills.className = 'comic-setting-pills';
+    for (const preset of QUALITY_ORDER) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'comic-setting-pill';
+      btn.textContent = QUALITY_META[preset].label;
+      btn.addEventListener('click', () => {
+        callbacks.onSelectQuality(preset);
+        this.setQualityPreset(preset);
+        btn.blur();
+      });
+      this.pauseQualityBtns.set(preset, btn);
+      gfxPills.appendChild(btn);
+    }
+    gfxRow.appendChild(gfxLabel);
+    gfxRow.appendChild(gfxPills);
+
+    this.pauseQualityHintEl = document.createElement('div');
+    this.pauseQualityHintEl.className = 'comic-setting-hint';
+
+    const joyRow = document.createElement('div');
+    joyRow.className = 'comic-setting-row';
+    const joyLabel = document.createElement('span');
+    joyLabel.className = 'comic-setting-label';
+    joyLabel.textContent = 'JOYSTICK';
+    const joyPills = document.createElement('div');
+    joyPills.className = 'comic-setting-pills';
+    for (const entry of JOYSTICK_SCALES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'comic-setting-pill';
+      btn.textContent = entry.label;
+      btn.title = `Ukuran joystick ${Math.round(entry.scale * 100)}%`;
+      btn.addEventListener('click', () => {
+        callbacks.onSelectJoystickScale(entry.scale);
+        this.setJoystickScale(entry.scale);
+        btn.blur();
+      });
+      this.pauseJoystickBtns.set(entry.scale, btn);
+      joyPills.appendChild(btn);
+    }
+    joyRow.appendChild(joyLabel);
+    joyRow.appendChild(joyPills);
+
+    settingsBox.appendChild(settingsHead);
+    settingsBox.appendChild(gfxRow);
+    settingsBox.appendChild(this.pauseQualityHintEl);
+    settingsBox.appendChild(joyRow);
 
     const restartBtn = this.createComicButton({
       variant: 'is-gold',
@@ -685,7 +751,7 @@ export class MenuOverlay {
     });
 
     pauseStack.appendChild(resumeBtn);
-    pauseStack.appendChild(vfxBtn);
+    pauseStack.appendChild(settingsBox);
     pauseStack.appendChild(restartBtn);
     pauseStack.appendChild(exitBtn);
     pauseLeft.appendChild(pauseBrand);
@@ -785,8 +851,10 @@ export class MenuOverlay {
     this.resultEl.appendChild(this.resultCardEl);
     container.appendChild(this.resultEl);
 
-    this.setVfxEnabled(initialHighVfx);
-    this.setAudioEnabled(initialAudioEnabled);
+    this.setQualityPreset(initialSettings.quality);
+    this.setAutoQuality(initialSettings.autoQuality);
+    this.setJoystickScale(initialSettings.joystickScale);
+    this.setAudioEnabled(initialSettings.audioEnabled);
     this.syncSelectors();
   }
 
@@ -818,13 +886,29 @@ export class MenuOverlay {
     }
   }
 
+  public setQualityPreset(preset: QualityPreset): void {
+    for (const [id, btn] of this.pauseQualityBtns) {
+      btn.classList.toggle('is-active', id === preset);
+    }
+    this.pauseQualityHintEl.textContent = QUALITY_META[preset].description;
+  }
+
+  public setAutoQuality(enabled: boolean): void {
+    this.pauseAutoQualityBtn.textContent = enabled ? 'AUTO: ON' : 'AUTO: OFF';
+    this.pauseAutoQualityBtn.classList.toggle('is-muted', !enabled);
+    this.pauseAutoQualityBtn.title = enabled
+      ? 'Otomatis turunkan kualitas grafik jika FPS < 28'
+      : 'Kualitas grafik dikunci manual';
+  }
+
+  public setJoystickScale(scale: JoystickScale): void {
+    for (const [s, btn] of this.pauseJoystickBtns) {
+      btn.classList.toggle('is-active', s === scale);
+    }
+  }
+
   public setVfxEnabled(enabled: boolean): void {
-    this.pauseVfxTitleEl.textContent = enabled
-      ? 'GRAFIK VFX: ON'
-      : 'GRAFIK VFX: OFF';
-    this.pauseVfxDescEl.textContent = enabled
-      ? 'Bloom & kilau aktif — matikan biar makin ngebut!'
-      : 'Mode hemat aktif — FPS maksimal untuk HP/PC ringan!';
+    this.setQualityPreset(enabled ? 'tinggi' : 'rendah');
   }
 
   public getSelectedDifficulty(): DifficultyId {

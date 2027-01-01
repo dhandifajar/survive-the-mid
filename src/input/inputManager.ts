@@ -156,6 +156,10 @@ export class InputManager {
     }
   }
 
+  public setJoystickScale(scale: number): void {
+    this.touchControls.setJoystickScale(scale);
+  }
+
   public setPaused(paused: boolean): void {
     if (this.paused === paused) {
       return;

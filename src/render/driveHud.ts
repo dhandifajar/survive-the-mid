@@ -22,6 +22,11 @@ export class DriveHud {
   private readonly bossHpText: HTMLSpanElement;
   private readonly bossHpFill: HTMLDivElement;
   private readonly poiToastEl: HTMLDivElement;
+  private readonly noticeToastEl: HTMLDivElement;
+  private noticeText = '';
+  private noticeTimer = 0;
+  private lastNoticeVisible = false;
+  private lastNoticeText = '';
   private readonly pauseButton: HTMLButtonElement;
   private readonly onPausePointerDownBound: (event: PointerEvent) => void;
   private readonly onPauseClickBound: () => void;
@@ -114,6 +119,9 @@ export class DriveHud {
     this.poiToastEl = document.createElement('div');
     this.poiToastEl.id = 'poi-toast-banner';
     this.topCenterDock.appendChild(this.poiToastEl);
+    this.noticeToastEl = document.createElement('div');
+    this.noticeToastEl.id = 'sys-notice-toast';
+    this.topCenterDock.appendChild(this.noticeToastEl);
     container.appendChild(this.topCenterDock);
 
     // Top-right Vehicle status card (Nusantara theme)
@@ -241,6 +249,26 @@ export class DriveHud {
     this.hint.textContent =
       'WASD: Setir · Klik: Tembak · R: Reload · Spasi: Boost · T: Auto · Esc: Jeda';
     container.appendChild(this.hint);
+  }
+
+  public showNotice(text: string, durationSec = 4.5): void {
+    this.noticeText = text;
+    this.noticeTimer = durationSec;
+  }
+
+  public tickNotice(dt: number): void {
+    if (this.noticeTimer > 0) {
+      this.noticeTimer = Math.max(0, this.noticeTimer - dt);
+    }
+    const visible = this.noticeTimer > 0 && this.noticeText.length > 0;
+    if (visible !== this.lastNoticeVisible) {
+      this.lastNoticeVisible = visible;
+      this.noticeToastEl.classList.toggle('is-visible', visible);
+    }
+    if (visible && this.noticeText !== this.lastNoticeText) {
+      this.lastNoticeText = this.noticeText;
+      this.noticeToastEl.textContent = this.noticeText;
+    }
   }
 
   public update(

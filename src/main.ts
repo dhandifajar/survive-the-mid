@@ -1,5 +1,13 @@
 import './style.css';
 import type { DifficultyId } from './data/gameConfig';
+import {
+  QUALITY_META,
+  QUALITY_ORDER,
+  loadSettings,
+  saveSettings,
+  type JoystickScale,
+  type QualityPreset,
+} from './data/settings';
 import { VEHICLES, type VehicleTypeId } from './data/vehicles';
 import type { PrimaryWeaponId } from './data/weapons';
 import { InputManager } from './input/inputManager';
@@ -66,17 +74,51 @@ const isSoftwareGpu =
   /swiftshader|llvmpipe|softpipe|microsoft basic render|software/i.test(
     rendererInfo,
   );
-if (isSoftwareGpu) {
-  gameRenderer.setHighVfx(false);
-}
+const settings = loadSettings(isSoftwareGpu);
+gameRenderer.setQualityPreset(settings.quality);
+container.dataset.quality = settings.quality;
 
 const fpsCounter = new FpsCounter(container);
 const soundSystem = new SoundSystem();
+if (!settings.audioEnabled && !soundSystem.isMuted()) {
+  soundSystem.toggleMuted();
+}
 let stressControls: StressControls | null = null;
 let menuOverlay: MenuOverlay | null = null;
 let inputManager: InputManager | null = null;
+let driveHudRef: DriveHud | null = null;
 let coopConnecting = false;
 let lastCoopBannerKey = '';
+
+// Auto-FPS downgrade watchdog state
+let emaFps = 60;
+let fpsWarmupTimer = 4.0;
+let fpsLowDuration = 0;
+
+function resetFpsWatchdog(warmupSec = 4.0): void {
+  fpsWarmupTimer = warmupSec;
+  fpsLowDuration = 0;
+}
+
+function applyQualityPreset(
+  preset: QualityPreset,
+  options?: { persist?: boolean; resetWatchdog?: boolean; notice?: string },
+): void {
+  settings.quality = preset;
+  gameRenderer.setQualityPreset(preset);
+  container!.dataset.quality = preset;
+  stressControls?.setQualityPreset(preset);
+  menuOverlay?.setQualityPreset(preset);
+  if (options?.persist !== false) {
+    saveSettings(settings);
+  }
+  if (options?.resetWatchdog !== false) {
+    resetFpsWatchdog(6.0);
+  }
+  if (options?.notice) {
+    driveHudRef?.showNotice(options.notice, 5.0);
+  }
+}
 
 function findLocalVehicle(): VehicleState | undefined {
   return (
@@ -156,6 +198,8 @@ const handleStartCoopSpike = async () => {
 
 const handleToggleAudio = () => {
   const enabled = soundSystem.toggleMuted();
+  settings.audioEnabled = enabled;
+  saveSettings(settings);
   stressControls?.setAudioEnabled(enabled);
   menuOverlay?.setAudioEnabled(enabled);
   if (enabled) {
@@ -164,13 +208,28 @@ const handleToggleAudio = () => {
   }
   return enabled;
 };
-const handleToggleVfx = () => {
-  const next = !gameRenderer.isHighVfx();
-  gameRenderer.setHighVfx(next);
-  stressControls?.setVfxEnabled(next);
-  menuOverlay?.setVfxEnabled(next);
+const handleSelectQuality = (preset: QualityPreset) => {
+  applyQualityPreset(preset, { persist: true, resetWatchdog: true });
+  soundSystem.playUiClick();
+};
+const handleCycleQuality = (): QualityPreset => {
+  const curIdx = QUALITY_ORDER.indexOf(settings.quality);
+  const next = QUALITY_ORDER[(curIdx + 1) % QUALITY_ORDER.length];
+  applyQualityPreset(next, { persist: true, resetWatchdog: true });
   soundSystem.playUiClick();
   return next;
+};
+const handleToggleAutoQuality = (): boolean => {
+  settings.autoQuality = !settings.autoQuality;
+  saveSettings(settings);
+  resetFpsWatchdog(4.0);
+  return settings.autoQuality;
+};
+const handleSelectJoystickScale = (scale: JoystickScale) => {
+  settings.joystickScale = scale;
+  saveSettings(settings);
+  inputManager?.setJoystickScale(scale);
+  soundSystem.playUiClick();
 };
 const handleStart = (
   difficulty: DifficultyId,
@@ -186,6 +245,7 @@ const handleStart = (
   }
   menuOverlay?.setCoopStatus(null);
   startRun(state, difficulty, durationMinutes, vehicleType, weaponId);
+  resetFpsWatchdog(4.0);
   stressControls?.setActiveCount(state.targetEnemyCount);
 };
 const handleRestart = () => {
@@ -195,6 +255,7 @@ const handleRestart = () => {
     return;
   }
   resetPrototypeRun(state);
+  resetFpsWatchdog(4.0);
   stressControls?.setActiveCount(state.targetEnemyCount);
 };
 const handleTogglePause = () => {
@@ -204,6 +265,9 @@ const handleTogglePause = () => {
   }
   soundSystem.playUiClick();
   togglePauseRun(state);
+  if (state.phase === 'playing') {
+    resetFpsWatchdog(4.0);
+  }
 };
 const handleReturnToMenu = () => {
   soundSystem.playUiClick();
@@ -218,6 +282,7 @@ const handleReturnToMenu = () => {
 };
 
 const driveHud = new DriveHud(container, handleTogglePause);
+driveHudRef = driveHud;
 const edgeIndicators = new EdgeIndicators(container);
 const projectWorld = (
   x: number,
@@ -244,16 +309,18 @@ menuOverlay = new MenuOverlay(
       if (state.phase === 'paused') {
         soundSystem.playUiClick();
         setGamePhase(state, 'playing');
+        resetFpsWatchdog(4.0);
       }
     },
     onRestart: handleRestart,
     onReturnToMenu: handleReturnToMenu,
-    onToggleVfx: handleToggleVfx,
+    onSelectQuality: handleSelectQuality,
+    onToggleAutoQuality: handleToggleAutoQuality,
+    onSelectJoystickScale: handleSelectJoystickScale,
     onToggleAudio: handleToggleAudio,
     onUiClick: () => soundSystem.playUiClick(),
   },
-  gameRenderer.isHighVfx(),
-  !soundSystem.isMuted(),
+  settings,
 );
 menuOverlay.update(state);
 new GpuWarning(container, rendererInfo);
@@ -266,19 +333,20 @@ inputManager = new InputManager(
     autoToggle?.setAutoMode(enabled);
   },
 );
+inputManager.setJoystickScale(settings.joystickScale);
 autoToggle = new AutoToggle(container, inputManager.getAutoMode(), () =>
   inputManager!.toggleAutoMode(),
 );
 stressControls = new StressControls(
   container,
   state.targetEnemyCount,
-  gameRenderer.isHighVfx(),
+  settings.quality,
   !soundSystem.isMuted(),
   (count) => setTargetEnemyCount(state, count),
   () => {
     spawnMiniBossNow(state);
   },
-  handleToggleVfx,
+  handleCycleQuality,
   handleToggleAudio,
   handleRestart,
 );
@@ -402,6 +470,35 @@ function loop(now: number): void {
     gameRenderer.getDrawCalls(),
     appMode === 'coop-spike' ? coopClient.getPlayerCount() : state.activeEnemyCount,
   );
+  driveHud.tickNotice(rawDt > 0 && rawDt < 0.25 ? rawDt : 0);
+
+  // Automatic FPS < 28 quality step-down watchdog
+  if (
+    state.phase === 'playing' &&
+    !state.isPausedForLevelUp &&
+    rawDt > 0.001 &&
+    rawDt < 0.25
+  ) {
+    emaFps = emaFps * 0.92 + (1 / rawDt) * 0.08;
+    if (fpsWarmupTimer > 0) {
+      fpsWarmupTimer = Math.max(0, fpsWarmupTimer - rawDt);
+    } else if (settings.autoQuality && settings.quality !== 'rendah') {
+      if (emaFps < 28) {
+        fpsLowDuration += rawDt;
+        if (fpsLowDuration >= 4.5) {
+          const nextQuality: QualityPreset =
+            settings.quality === 'tinggi' ? 'sedang' : 'rendah';
+          applyQualityPreset(nextQuality, {
+            persist: true,
+            resetWatchdog: true,
+            notice: `Auto-FPS: Grafik diturunkan ke ${QUALITY_META[nextQuality].label} agar tetap lancar.`,
+          });
+        }
+      } else {
+        fpsLowDuration = Math.max(0, fpsLowDuration - rawDt * 1.5);
+      }
+    }
+  }
   levelUpModal.update(state);
   edgeIndicators.update(state, localVehicleId, projectWorld);
   menuOverlay?.update(state);

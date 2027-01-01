@@ -35,19 +35,23 @@ import {
 } from '../data/monsters';
 import {
   AUTO_WEAPON_ORDER,
+  EVOLUTION_UNLOCK_LEVEL,
   HAZARD_POOL_SIZE,
   INITIAL_REROLLS,
   LIGHTNING_POOL_SIZE,
-  MAX_ITEM_LEVEL,
+  MAX_PASSIVE_LEVEL,
   MAX_PASSIVE_MODULES,
+  MAX_WEAPON_LEVEL,
   MINE_POOL_SIZE,
   PASSIVE_MODULE_ORDER,
   PASSIVE_STATS,
   PRIMARY_LEVEL_STATS,
   SHOCKWAVE_POOL_SIZE,
+  TREE_BREAK_LEVEL,
   UPGRADE_CATALOG,
   XP_ORB_POOL_SIZE,
   findUpgradeEntry,
+  getMaxUpgradeLevel,
   getXpToNextLevel,
   type AutoWeaponId,
   type PassiveModuleId,
@@ -434,7 +438,9 @@ function createZeroEvolutions(): Record<EvolutionId, boolean> {
 function computeVehicleMaxAmmo(v: Readonly<VehicleState>): number {
   const wCfg = PRIMARY_WEAPONS[v.weaponId];
   const baseBonus =
-    PRIMARY_LEVEL_STATS[v.weaponId].magazineBonus[Math.max(0, v.weaponLevel - 1)];
+    PRIMARY_LEVEL_STATS[v.weaponId].magazineBonus[
+      Math.max(0, Math.min(v.weaponLevel - 1, MAX_WEAPON_LEVEL - 1))
+    ];
   const extLvl = v.passiveLevels.extended_mag;
   const mul =
     extLvl > 0 ? 1 + PASSIVE_STATS.extended_mag.ammoBonusRatio[extLvl - 1] : 1;
@@ -567,7 +573,7 @@ export function getEligibleEvolutions(vehicle: Readonly<VehicleState>): Evolutio
           : 0
         : vehicle.autoWeaponLevels[evo.weaponId as AutoWeaponId];
     const passiveLvl = vehicle.passiveLevels[evo.passiveId];
-    if (weaponLvl >= MAX_ITEM_LEVEL && passiveLvl >= 1) {
+    if (weaponLvl >= EVOLUTION_UNLOCK_LEVEL && passiveLvl >= 1) {
       ready.push(evoId);
     }
   }
@@ -617,7 +623,7 @@ function buildLevelUpChoices(
       continue;
     }
     const curLvl = getCurrentUpgradeLevel(vehicle, entry.id);
-    if (curLvl >= MAX_ITEM_LEVEL) {
+    if (curLvl >= getMaxUpgradeLevel(entry.category)) {
       continue;
     }
     if (entry.category === 'auto' && curLvl === 0 && ownedAuto >= maxAuto) {
@@ -639,7 +645,10 @@ function buildLevelUpChoices(
       name: entry.name,
       currentLevel: curLvl,
       nextLevel: nextLvl,
-      description: entry.levelDescriptions[nextLvl - 1],
+      description:
+        entry.levelDescriptions[
+          Math.min(nextLvl - 1, entry.levelDescriptions.length - 1)
+        ] ?? '',
     });
   }
 
@@ -731,7 +740,7 @@ export function chooseLevelUpUpgrade(
       emitVfx(state, 'revive', v.position.x, 1.1, v.position.z, 1.5);
       spawnShockwave(state, 'revive', v.position.x, v.position.z, 7.5, 0.45, 0xf5be3b);
     } else if (choice.category === 'primary' && choice.id === v.weaponId) {
-      v.weaponLevel = Math.min(MAX_ITEM_LEVEL, v.weaponLevel + 1);
+      v.weaponLevel = Math.min(MAX_WEAPON_LEVEL, v.weaponLevel + 1);
       const nextMax = computeVehicleMaxAmmo(v);
       const diff = nextMax - v.maxAmmo;
       v.maxAmmo = nextMax;
@@ -740,10 +749,10 @@ export function chooseLevelUpUpgrade(
       }
     } else if (choice.category === 'auto') {
       const id = choice.id as AutoWeaponId;
-      v.autoWeaponLevels[id] = Math.min(MAX_ITEM_LEVEL, v.autoWeaponLevels[id] + 1);
+      v.autoWeaponLevels[id] = Math.min(MAX_WEAPON_LEVEL, v.autoWeaponLevels[id] + 1);
     } else if (choice.category === 'passive') {
       const id = choice.id as PassiveModuleId;
-      v.passiveLevels[id] = Math.min(MAX_ITEM_LEVEL, v.passiveLevels[id] + 1);
+      v.passiveLevels[id] = Math.min(MAX_PASSIVE_LEVEL, v.passiveLevels[id] + 1);
       if (id === 'armor_plate') {
         const hpBonus =
           PASSIVE_STATS.armor_plate.maxHpBonus[v.passiveLevels.armor_plate - 1];
@@ -2606,7 +2615,7 @@ export function stepSimulation(
     const cmd = findCommand(commands, vehicle.id);
     const config = VEHICLES[vehicle.typeId];
     const weapon = PRIMARY_WEAPONS[vehicle.weaponId];
-    const lvlIdx = vehicle.weaponLevel - 1;
+    const lvlIdx = Math.max(0, Math.min(vehicle.weaponLevel - 1, MAX_WEAPON_LEVEL - 1));
     const pStats = PRIMARY_LEVEL_STATS[vehicle.weaponId];
     const turboLvl = vehicle.passiveLevels.turbo_engine;
     const speedMul =
@@ -3068,7 +3077,7 @@ export function stepSimulation(
         weapon.damage *
         pStats.damageMul[lvlIdx] *
         (vehicle.autoMode ? 1 : weapon.manualDamageBonus);
-      const isMax = vehicle.weaponLevel >= MAX_ITEM_LEVEL;
+      const isMax = vehicle.weaponLevel >= TREE_BREAK_LEVEL;
       const pellets = Math.max(1, weapon.pellets);
       const isTombak = vehicle.evolutions.tombak_rantai && vehicle.weaponId === 'harpoon';
       const isPetasanRenteng =
@@ -3182,7 +3191,7 @@ export function stepSimulation(
             weapon.bulletRadius * 0.92,
             config.auxTurretDamage * pStats.damageMul[lvlIdx],
             config.auxTurretRange + 2,
-            vehicle.weaponLevel >= MAX_ITEM_LEVEL,
+            vehicle.weaponLevel >= TREE_BREAK_LEVEL,
           );
           vehicle.auxTurretCooldown =
             config.auxTurretCooldown / pStats.fireRateMul[lvlIdx];

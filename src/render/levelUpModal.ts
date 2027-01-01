@@ -1,15 +1,15 @@
 import {
   AUTO_WEAPON_ORDER,
-  MAX_ITEM_LEVEL,
   MAX_PASSIVE_MODULES,
   PASSIVE_MODULE_ORDER,
+  getMaxUpgradeLevel,
   getUpgradeStatDeltas,
 } from '../data/upgrades';
 import { VEHICLES } from '../data/vehicles';
 import type { SimulationState } from '../simulation/types';
 import { hasBlenderCardPng, renderCardEmblemSvg } from './cardEmblems';
 
-const ROMAN_LEVELS = ['', 'I', 'II', 'III', 'IV', 'V'];
+const ROMAN_LEVELS = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
 const DICE_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1" fill="currentColor"/></svg>';
@@ -156,8 +156,9 @@ export class LevelUpModal {
     for (let i = 0; i < state.levelUpChoices.length; i += 1) {
       const choice = state.levelUpChoices[i];
       const isEvo = choice.category === 'evolution';
+      const maxLvl = getMaxUpgradeLevel(choice.category);
       const isNew = choice.currentLevel === 0 && !isEvo;
-      const isMax = !isEvo && choice.nextLevel >= MAX_ITEM_LEVEL;
+      const isMax = !isEvo && choice.nextLevel >= maxLvl;
 
       const card = document.createElement('button');
       card.type = 'button';
@@ -241,13 +242,16 @@ export class LevelUpModal {
         comboEl.textContent = choice.comboLabel;
         pips.appendChild(comboEl);
       } else {
-        for (let p = 1; p <= MAX_ITEM_LEVEL; p += 1) {
+        if (maxLvl > 5) {
+          pips.classList.add('is-many');
+        }
+        for (let p = 1; p <= maxLvl; p += 1) {
           const pip = document.createElement('span');
           pip.className = 'tarot-sigil';
           if (p <= choice.currentLevel) {
             pip.classList.add('is-filled');
           } else if (p === choice.nextLevel) {
-            pip.classList.add('is-next');
+            pip.className = 'tarot-sigil is-next';
           }
           pips.appendChild(pip);
         }

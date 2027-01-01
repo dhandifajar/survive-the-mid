@@ -7,14 +7,30 @@ export interface StylizedMaterialFXOptions {
   sssColor?: number;
   sssScale?: number;
   sssPower?: number;
+  windStrength?: number;
+  windSpeed?: number;
+  windMinY?: number;
 }
 
 const WORLD_MOON_DIR = new THREE.Vector3(14, 28, 12).normalize();
+const sharedWindTime = { value: 0 };
+const sharedWindEnabled = { value: 1 };
+const sharedSssStrength = { value: 1 };
+
+export function updateStylizedFxUniforms(
+  time: number,
+  windEnabled: boolean,
+  sssMultiplier: number,
+): void {
+  sharedWindTime.value = time;
+  sharedWindEnabled.value = windEnabled ? 1 : 0;
+  sharedSssStrength.value = sssMultiplier;
+}
 
 /**
- * Unified onBeforeCompile shader hook combining Fresnel rim lighting and
- * lightweight view-dependent Subsurface Scattering (SSS) so they never
- * overwrite each other on foliage or ghostly monster fabrics.
+ * Unified onBeforeCompile shader hook combining Fresnel rim lighting,
+ * view-dependent Subsurface Scattering (SSS), and GPU vertex wind sway
+ * so foliage and ghostly fabrics share one clean hook without clobbering.
  */
 export function applyStylizedMaterialFX(
   material: THREE.MeshStandardMaterial,
@@ -22,7 +38,10 @@ export function applyStylizedMaterialFX(
 ): void {
   const rimStrength = opts.rimStrength ?? 0;
   const sssScale = opts.sssScale ?? 0;
-  if (rimStrength <= 0 && sssScale <= 0) {
+  const windStrength = opts.windStrength ?? 0;
+  const windSpeed = opts.windSpeed ?? 1.85;
+  const windMinY = opts.windMinY ?? 1.0;
+  if (rimStrength <= 0 && sssScale <= 0 && windStrength <= 0) {
     return;
   }
 
@@ -30,7 +49,7 @@ export function applyStylizedMaterialFX(
   const sssColor = new THREE.Color(opts.sssColor ?? 0x2f854b);
   const sssPower = opts.sssPower ?? 2.3;
 
-  const key = `fx-r${opts.rimColor ?? 0}-${rimStrength.toFixed(2)}-s${opts.sssColor ?? 0}-${sssScale.toFixed(2)}-${sssPower.toFixed(1)}`;
+  const key = `fx-r${opts.rimColor ?? 0}-${rimStrength.toFixed(2)}-s${opts.sssColor ?? 0}-${sssScale.toFixed(2)}-${sssPower.toFixed(1)}-w${windStrength.toFixed(2)}-${windSpeed.toFixed(2)}-${windMinY.toFixed(2)}`;
   material.customProgramCacheKey = () => key;
 
   material.onBeforeCompile = (shader) => {
@@ -39,15 +58,32 @@ export function applyStylizedMaterialFX(
     shader.uniforms.uSssColor = { value: sssColor };
     shader.uniforms.uSssScale = { value: sssScale };
     shader.uniforms.uSssPower = { value: sssPower };
+    shader.uniforms.uSssGlobal = sharedSssStrength;
     shader.uniforms.uMoonDirWorld = { value: WORLD_MOON_DIR };
+    shader.uniforms.uWindTime = sharedWindTime;
+    shader.uniforms.uWindEnabled = sharedWindEnabled;
+    shader.uniforms.uWindStrength = { value: windStrength };
+    shader.uniforms.uWindSpeed = { value: windSpeed };
+    shader.uniforms.uWindMinY = { value: windMinY };
 
-    // Transform fixed world-space moonlight direction into view space in the vertex shader
+    // Transform fixed world-space moonlight direction into view space + apply lightweight wind sway
     shader.vertexShader =
-      `uniform vec3 uMoonDirWorld;\nvarying vec3 vMoonDirView;\n` +
+      `uniform vec3 uMoonDirWorld;\nuniform float uWindTime;\nuniform float uWindEnabled;\nuniform float uWindStrength;\nuniform float uWindSpeed;\nuniform float uWindMinY;\nvarying vec3 vMoonDirView;\n` +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vMoonDirView = normalize((viewMatrix * vec4(uMoonDirWorld, 0.0)).xyz);`,
+        vMoonDirView = normalize((viewMatrix * vec4(uMoonDirWorld, 0.0)).xyz);
+        if (uWindStrength > 0.001 && uWindEnabled > 0.5) {
+          vec2 _windSeed = vec2(0.0);
+          #ifdef USE_INSTANCING
+            _windSeed = instanceMatrix[3].xz;
+          #endif
+          float _hMask = smoothstep(uWindMinY, uWindMinY + 2.4, position.y);
+          float _phase = _windSeed.x * 0.23 + _windSeed.y * 0.19 + position.y * 0.35;
+          float _sway = sin(uWindTime * uWindSpeed + _phase) + 0.38 * sin(uWindTime * (uWindSpeed * 1.93) + _phase * 1.7);
+          transformed.x += _sway * uWindStrength * _hMask;
+          transformed.z += cos(uWindTime * (uWindSpeed * 0.87) + _phase * 1.3) * uWindStrength * 0.55 * _hMask;
+        }`,
       );
 
     shader.fragmentShader =
@@ -56,6 +92,7 @@ uniform float uRimStrength;
 uniform vec3 uSssColor;
 uniform float uSssScale;
 uniform float uSssPower;
+uniform float uSssGlobal;
 varying vec3 vMoonDirView;
 ` +
       shader.fragmentShader.replace(
@@ -67,12 +104,13 @@ varying vec3 vMoonDirView;
           float _fresnel = pow(1.0 - clamp(abs(dot(_fxN, _fxV)), 0.0, 1.0), 2.6);
           totalEmissiveRadiance += uRimColor * (_fresnel * uRimStrength);
         }
-        if (uSssScale > 0.001) {
+        float _effSss = uSssScale * uSssGlobal;
+        if (_effSss > 0.001) {
           vec3 _fxL = normalize(vMoonDirView);
           float _wrapDiff = clamp((dot(_fxN, _fxL) + 0.55) / 1.55, 0.0, 1.0);
           vec3 _halfBack = -normalize(_fxL + _fxN * 0.45);
           float _backScatter = pow(clamp(dot(_fxV, _halfBack), 0.0, 1.0), uSssPower);
-          totalEmissiveRadiance += uSssColor * ((_backScatter + _wrapDiff * 0.25) * uSssScale);
+          totalEmissiveRadiance += uSssColor * ((_backScatter + _wrapDiff * 0.25) * _effSss);
         }`,
       );
   };

@@ -33,6 +33,7 @@ export class TouchControls {
 
   private lastBoostStateKey = '';
   private lastWeaponStateKey = '';
+  private joyScale = 1;
 
   private readonly onJoystickDownBound: (event: PointerEvent) => void;
   private readonly onJoystickMoveBound: (event: PointerEvent) => void;
@@ -138,6 +139,12 @@ export class TouchControls {
     window.addEventListener('pointerdown', this.onAnyTouchBound, {
       passive: true,
     });
+  }
+
+  public setJoystickScale(scale: number): void {
+    const clamped = Math.max(0.7, Math.min(1.55, scale));
+    this.joyScale = clamped;
+    this.root.style.setProperty('--joy-scale', String(clamped));
   }
 
   public get moveX(): number {
@@ -262,20 +269,20 @@ export class TouchControls {
     const dx = clientX - this.joystickCenterX;
     const dy = clientY - this.joystickCenterY;
     const dist = Math.hypot(dx, dy);
+    const deadzone = JOYSTICK_DEADZONE * this.joyScale;
+    const maxRadius = JOYSTICK_MAX_RADIUS * this.joyScale;
 
-    if (dist <= JOYSTICK_DEADZONE) {
+    if (dist <= deadzone) {
       this._moveX = 0;
       this._moveZ = 0;
       this.joystickKnob.style.transform = `translate3d(${dx}px, ${dy}px, 0px)`;
       return;
     }
 
-    const clampedDist = Math.min(dist, JOYSTICK_MAX_RADIUS);
+    const clampedDist = Math.min(dist, maxRadius);
     const nx = dx / dist;
     const ny = dy / dist;
-    const magnitude =
-      (clampedDist - JOYSTICK_DEADZONE) /
-      (JOYSTICK_MAX_RADIUS - JOYSTICK_DEADZONE);
+    const magnitude = (clampedDist - deadzone) / (maxRadius - deadzone);
 
     this._moveX = nx * magnitude;
     this._moveZ = ny * magnitude;
@@ -321,14 +328,16 @@ export class TouchControls {
     const dx = clientX - this.aimCenterX;
     const dy = clientY - this.aimCenterY;
     const dist = Math.hypot(dx, dy);
+    const deadzone = JOYSTICK_DEADZONE * this.joyScale;
+    const maxRadius = AIM_MAX_RADIUS * this.joyScale;
 
-    if (dist <= JOYSTICK_DEADZONE) {
+    if (dist <= deadzone) {
       this._aimFiring = false;
       this.aimKnob.style.transform = `translate3d(${dx}px, ${dy}px, 0px)`;
       return;
     }
 
-    const clampedDist = Math.min(dist, AIM_MAX_RADIUS);
+    const clampedDist = Math.min(dist, maxRadius);
     const nx = dx / dist;
     const ny = dy / dist;
 

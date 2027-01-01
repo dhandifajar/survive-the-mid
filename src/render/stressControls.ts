@@ -1,4 +1,5 @@
 import { SPAWN_CONFIG } from '../data/monsters';
+import { QUALITY_META, type QualityPreset } from '../data/settings';
 
 export class StressControls {
   private readonly element: HTMLDivElement;
@@ -12,11 +13,11 @@ export class StressControls {
   constructor(
     container: HTMLElement,
     initialTarget: number,
-    initialVfx: boolean,
+    initialQuality: QualityPreset,
     initialAudio: boolean,
     onSelectCount: (count: number) => void,
     onSpawnBoss: () => void,
-    onToggleVfx: () => boolean,
+    onCycleQuality: () => QualityPreset,
     onToggleAudio: () => boolean,
     onReset: () => void,
   ) {
@@ -95,10 +96,10 @@ export class StressControls {
     this.vfxButton = document.createElement('button');
     this.vfxButton.type = 'button';
     this.vfxButton.className = 'stress-btn is-vfx';
-    this.setVfxEnabled(initialVfx);
+    this.setQualityPreset(initialQuality);
     const onVfxClick = () => {
-      const next = onToggleVfx();
-      this.setVfxEnabled(next);
+      const next = onCycleQuality();
+      this.setQualityPreset(next);
       this.vfxButton.blur();
     };
     this.vfxButton.addEventListener('pointerdown', preventMouseFire);
@@ -138,9 +139,14 @@ export class StressControls {
     }
   }
 
+  public setQualityPreset(preset: QualityPreset): void {
+    this.vfxButton.textContent = `GFX: ${QUALITY_META[preset].shortLabel}`;
+    this.vfxButton.title = `Kualitas Grafik: ${QUALITY_META[preset].label}`;
+    this.vfxButton.classList.toggle('is-active', preset !== 'rendah');
+  }
+
   public setVfxEnabled(enabled: boolean): void {
-    this.vfxButton.textContent = enabled ? 'VFX ON' : 'VFX OFF';
-    this.vfxButton.classList.toggle('is-active', enabled);
+    this.setQualityPreset(enabled ? 'tinggi' : 'rendah');
   }
 
   public setAudioEnabled(enabled: boolean): void {
