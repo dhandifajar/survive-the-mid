@@ -47,6 +47,8 @@ export interface HazardZoneState {
   kind: HazardKind;
   x: number;
   z: number;
+  originX: number;
+  originZ: number;
   radius: number;
   dps: number;
   slowFactor: number;
@@ -84,6 +86,7 @@ export interface ShockwaveFx {
   age: number;
   duration: number;
   colorHex: number;
+  angle: number;
 }
 
 export interface GroundTelegraph {
@@ -227,6 +230,14 @@ export interface VehicleState {
   auxTurretFlashTimer: number;
 }
 
+export type BulletVisualKind =
+  | 'bullet'
+  | 'flame'
+  | 'spear'
+  | 'arrow'
+  | 'cracker'
+  | 'water';
+
 export interface BulletExtras {
   pierceLeft?: number;
   explosionRadius?: number;
@@ -238,6 +249,7 @@ export interface BulletExtras {
   healsOwner?: boolean;
   dragsEnemies?: boolean;
   clusterCount?: number;
+  visualKind?: BulletVisualKind;
 }
 
 export interface BulletState {
@@ -260,6 +272,7 @@ export interface BulletState {
   healsOwner: boolean;
   dragsEnemies: boolean;
   clusterCount: number;
+  visualKind: BulletVisualKind;
   lastHitEnemyUid: number;
 }
 

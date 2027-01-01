@@ -23,6 +23,7 @@ export function createBulletPool(capacity: number): BulletState[] {
       healsOwner: false,
       dragsEnemies: false,
       clusterCount: 0,
+      visualKind: 'bullet',
       lastHitEnemyUid: -1,
     };
   }
@@ -68,6 +69,7 @@ export function spawnBullet(
       bullet.healsOwner = Boolean(extras?.healsOwner);
       bullet.dragsEnemies = Boolean(extras?.dragsEnemies);
       bullet.clusterCount = extras?.clusterCount ?? 0;
+      bullet.visualKind = extras?.visualKind ?? 'bullet';
       bullet.lastHitEnemyUid = -1;
       return true;
     }

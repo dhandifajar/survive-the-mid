@@ -29,16 +29,12 @@ import {
   type MonsterTypeId,
 } from '../data/monsters';
 import {
-  HAZARD_POOL_SIZE,
   LIGHTNING_POOL_SIZE,
   MAX_ORBIT_TORCHES,
-  MINE_POOL_SIZE,
-  SHOCKWAVE_POOL_SIZE,
   XP_ORB_POOL_SIZE,
 } from '../data/upgrades';
 import { VEHICLE_ORDER, VEHICLES, type VehicleTypeId } from '../data/vehicles';
 import {
-  BULLET_POOL_SIZE,
   PRIMARY_WEAPONS,
   PRIMARY_WEAPON_ORDER,
   type PrimaryWeaponId,
@@ -59,6 +55,7 @@ import {
 } from './shaderEffects';
 import { TireTrackSystem } from './tireTrackSystem';
 import { VolumetricFogSystem } from './volumetricFog';
+import { WeaponVfxSystem } from './weaponVfxSystem';
 
 const CAMERA_PITCH_RAD = (CAMERA_CONFIG.pitchDeg * Math.PI) / 180;
 const CAMERA_SIN_PITCH = Math.sin(CAMERA_PITCH_RAD);
@@ -294,6 +291,7 @@ export class GameRenderer {
   private readonly envRT: THREE.WebGLRenderTarget;
   private readonly particles: ParticleSystem;
   private readonly volumetricFog: VolumetricFogSystem;
+  private readonly weaponVfx: WeaponVfxSystem;
   private readonly tireTracks: TireTrackSystem;
   private readonly sceneFog: THREE.FogExp2;
   private readonly baseBgColor = new THREE.Color(0x0b1220);
@@ -319,7 +317,6 @@ export class GameRenderer {
     -MUZZLE_PLANE_Y,
   );
   private readonly rayHit = new THREE.Vector3();
-  private readonly bulletDummy = new THREE.Object3D();
   private readonly enemyDummy = new THREE.Object3D();
   private readonly shadowDummy = new THREE.Object3D();
   private readonly orbDummy = new THREE.Object3D();
@@ -332,11 +329,6 @@ export class GameRenderer {
   private torchTemplate: THREE.Object3D | null = null;
   private readonly primaryWeaponTemplates = new Map<PrimaryWeaponId, THREE.Object3D>();
   private readonly autoWeaponTemplates = new Map<string, THREE.Object3D>();
-  private hazardInstances!: THREE.InstancedMesh;
-  private mineInstances!: THREE.InstancedMesh;
-  private shockwaveInstances!: THREE.InstancedMesh;
-  private readonly fxColorTmp = new THREE.Color();
-  private readonly fxDummy = new THREE.Object3D();
   private propShadowInstances!: THREE.InstancedMesh;
   private lastChunkVersion = -1;
   private lastOccludedKey = '';
@@ -364,8 +356,6 @@ export class GameRenderer {
     slopeX: 0,
     slopeZ: 0,
   };
-  private bulletInstances!: THREE.InstancedMesh;
-  private bulletMaterial!: THREE.MeshBasicMaterial;
   private enemyProjectileInstances!: THREE.InstancedMesh;
   private enemyShadowInstances!: THREE.InstancedMesh;
   private enemyFallbackInstances!: THREE.InstancedMesh;
@@ -470,14 +460,14 @@ export class GameRenderer {
 
     this.particles = new ParticleSystem(this.scene);
     this.volumetricFog = new VolumetricFogSystem(this.scene);
+    this.weaponVfx = new WeaponVfxSystem(this.scene);
     this.tireTracks = new TireTrackSystem(this.scene);
 
     this.setupLights();
     this.setupFloor();
     this.setupHealthPickups();
     this.setupPropShadows();
-    this.setupBullets();
-    this.setupWeaponPools();
+    this.setupEnemyProjectiles();
     this.setupEnemies();
     this.setupTelegraphs();
     this.setupXpOrbs();
@@ -997,28 +987,7 @@ export class GameRenderer {
     }
   }
 
-  private setupBullets(): void {
-    const bulletGeometry = new THREE.BoxGeometry(0.18, 0.18, 0.95);
-    this.bulletMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      toneMapped: false,
-    });
-    this.bulletInstances = new THREE.InstancedMesh(
-      bulletGeometry,
-      this.bulletMaterial,
-      BULLET_POOL_SIZE,
-    );
-    this.bulletInstances.count = 0;
-    this.bulletInstances.frustumCulled = false;
-    this.bulletInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    for (let i = 0; i < BULLET_POOL_SIZE; i += 1) {
-      this.bulletInstances.setColorAt(i, this.fxColorTmp.setRGB(1.8, 1.5, 0.4));
-    }
-    if (this.bulletInstances.instanceColor) {
-      this.bulletInstances.instanceColor.setUsage(THREE.DynamicDrawUsage);
-    }
-    this.scene.add(this.bulletInstances);
-
+  private setupEnemyProjectiles(): void {
     const eProjGeo = new THREE.OctahedronGeometry(1, 1);
     const eProjMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(2.4, 0.35, 0.9),
@@ -1034,7 +1003,7 @@ export class GameRenderer {
     this.enemyProjectileInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(this.enemyProjectileInstances);
 
-    this.disposables.push(bulletGeometry, this.bulletMaterial, eProjGeo, eProjMat);
+    this.disposables.push(eProjGeo, eProjMat);
   }
 
   private setupEnemies(): void {
@@ -1428,68 +1397,6 @@ export class GameRenderer {
     this.disposables.push(ribbonGeo, ribbonMat, geo, mat, ringGeo, ringMat, orbGeo, orbMat);
   }
 
-  private setupWeaponPools(): void {
-    const hzGeo = new THREE.CircleGeometry(1, 24);
-    hzGeo.rotateX(-Math.PI / 2);
-    const hzMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.48,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    });
-    this.hazardInstances = new THREE.InstancedMesh(hzGeo, hzMat, HAZARD_POOL_SIZE);
-    this.hazardInstances.count = 0;
-    this.hazardInstances.frustumCulled = false;
-    this.hazardInstances.renderOrder = 2;
-    this.hazardInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    for (let i = 0; i < HAZARD_POOL_SIZE; i += 1) {
-      this.hazardInstances.setColorAt(i, this.fxColorTmp.setHex(0xf97316));
-    }
-    this.scene.add(this.hazardInstances);
-
-    const mineGeo = new THREE.CylinderGeometry(0.45, 0.55, 0.22, 10);
-    const mineMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      emissive: 0xef4444,
-      emissiveIntensity: 1.4,
-      roughness: 0.4,
-      metalness: 0.6,
-    });
-    this.mineInstances = new THREE.InstancedMesh(mineGeo, mineMat, MINE_POOL_SIZE);
-    this.mineInstances.count = 0;
-    this.mineInstances.frustumCulled = false;
-    this.mineInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    for (let i = 0; i < MINE_POOL_SIZE; i += 1) {
-      this.mineInstances.setColorAt(i, this.fxColorTmp.setHex(0xf97316));
-    }
-    this.scene.add(this.mineInstances);
-
-    const swGeo = new THREE.RingGeometry(0.84, 1.0, 32);
-    swGeo.rotateX(-Math.PI / 2);
-    const swMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.78,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      toneMapped: false,
-    });
-    this.shockwaveInstances = new THREE.InstancedMesh(swGeo, swMat, SHOCKWAVE_POOL_SIZE);
-    this.shockwaveInstances.count = 0;
-    this.shockwaveInstances.frustumCulled = false;
-    this.shockwaveInstances.renderOrder = 3;
-    this.shockwaveInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    for (let i = 0; i < SHOCKWAVE_POOL_SIZE; i += 1) {
-      this.shockwaveInstances.setColorAt(i, this.fxColorTmp.setHex(0x38bdf8));
-    }
-    this.scene.add(this.shockwaveInstances);
-
-    this.disposables.push(hzGeo, hzMat, mineGeo, mineMat, swGeo, swMat);
-  }
-
   private loadAutoWeaponsModel(): void {
     const loader = new GLTFLoader();
     loader.load(
@@ -1500,6 +1407,11 @@ export class GameRenderer {
         }
         this.teslaTemplate = gltf.scene.getObjectByName('Auto_TeslaCoil') ?? null;
         this.torchTemplate = gltf.scene.getObjectByName('Auto_Torch') ?? null;
+        const mineBodyObj = gltf.scene.getObjectByName('Auto_RearMineBody');
+        if (mineBodyObj instanceof THREE.Mesh) {
+          const mineGeo = mineBodyObj.geometry.clone();
+          this.weaponVfx.setMineGeometry(mineGeo);
+        }
         const mountNames = [
           'Auto_RoofTurret',
           'Auto_RearMine',
@@ -1703,19 +1615,81 @@ export class GameRenderer {
         visual.lampDroneObj.add(new THREE.Mesh(dGeo, dMat));
         this.disposables.push(dGeo, dMat);
       }
-      const spotGeo = new THREE.CircleGeometry(3.0, 24);
-      spotGeo.rotateX(-Math.PI / 2);
-      const spotMat = new THREE.MeshBasicMaterial({
-        color: 0xfde047,
+      // Volumetric downward spotlight cone beam + soft radial ground halo
+      const coneGeo = new THREE.CylinderGeometry(0.22, 2.85, 2.35, 20, 1, true);
+      const coneMat = new THREE.ShaderMaterial({
         transparent: true,
-        opacity: 0.22,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uColor: { value: new THREE.Color(0xfde047) },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          varying vec3 vNormalView;
+          varying vec3 vViewPos;
+          void main() {
+            vUv = uv;
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            vViewPos = -mvPos.xyz;
+            vNormalView = normalize(normalMatrix * normal);
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uColor;
+          varying vec2 vUv;
+          varying vec3 vNormalView;
+          varying vec3 vViewPos;
+          void main() {
+            float ndv = abs(dot(normalize(vNormalView), normalize(vViewPos)));
+            float softEdge = pow(ndv, 1.65);
+            float vFade = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.85, vUv.y);
+            float topBright = mix(0.14, 0.34, vUv.y);
+            float alpha = softEdge * vFade * topBright;
+            if (alpha <= 0.002) discard;
+            gl_FragColor = vec4(uColor * 1.25, alpha);
+          }
+        `,
+      });
+      const cone = new THREE.Mesh(coneGeo, coneMat);
+      cone.position.y = -1.18;
+      cone.renderOrder = 4;
+      visual.lampDroneObj.add(cone);
+
+      const spotGeo = new THREE.CircleGeometry(2.95, 28);
+      spotGeo.rotateX(-Math.PI / 2);
+      const spotMat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        uniforms: {
+          uColor: { value: new THREE.Color(0xfef08a) },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uColor;
+          varying vec2 vUv;
+          void main() {
+            float r = length(vUv * 2.0 - 1.0);
+            float alpha = smoothstep(1.0, 0.12, r) * 0.28;
+            if (alpha <= 0.003) discard;
+            gl_FragColor = vec4(uColor, alpha);
+          }
+        `,
       });
       const spot = new THREE.Mesh(spotGeo, spotMat);
       spot.position.y = -2.25;
+      spot.renderOrder = 2;
       visual.lampDroneObj.add(spot);
-      this.disposables.push(spotGeo, spotMat);
+      this.disposables.push(coneGeo, coneMat, spotGeo, spotMat);
     }
     this.attachPrimaryWeaponOverlay(visual);
   }
@@ -2675,108 +2649,7 @@ export class GameRenderer {
       }
     }
 
-    let writeIdx = 0;
-    const bullets = state.bullets;
-    for (let i = 0; i < bullets.length; i += 1) {
-      const bullet = bullets[i];
-      if (!bullet.active) continue;
-      const bgy = Math.max(getTerrainHeight(bullet.position.x, bullet.position.z, seed), TERRAIN_WATER_LEVEL);
-      this.bulletDummy.position.set(
-        bullet.position.x,
-        bgy + MUZZLE_PLANE_Y,
-        bullet.position.z,
-      );
-      this.bulletDummy.rotation.set(0, bullet.heading, 0);
-      this.bulletDummy.scale.setScalar(bullet.scale);
-      this.bulletDummy.updateMatrix();
-      this.bulletInstances.setMatrixAt(writeIdx, this.bulletDummy.matrix);
-      this.fxColorTmp.setHex(bullet.colorHex).multiplyScalar(1.35);
-      this.bulletInstances.setColorAt(writeIdx, this.fxColorTmp);
-      writeIdx += 1;
-    }
-    this.bulletInstances.count = writeIdx;
-    this.bulletInstances.instanceMatrix.needsUpdate = true;
-    if (this.bulletInstances.instanceColor) {
-      this.bulletInstances.instanceColor.needsUpdate = true;
-    }
-
-    // Update ground hazard zones (fire exhaust, molotov, net, shock_net, salt)
-    let hzWrite = 0;
-    const hazards = state.hazardZones;
-    for (let i = 0; i < hazards.length; i += 1) {
-      const hz = hazards[i];
-      if (!hz.active) continue;
-      const hgy = Math.max(getTerrainHeight(hz.x, hz.z, seed), TERRAIN_WATER_LEVEL);
-      this.fxDummy.position.set(hz.x, hgy + 0.06, hz.z);
-      this.fxDummy.rotation.set(0, 0, 0);
-      const pulse = 0.94 + Math.sin(this.flamePulseTime * 10 + i) * 0.06;
-      this.fxDummy.scale.set(hz.radius * pulse, 1, hz.radius * pulse);
-      this.fxDummy.updateMatrix();
-      this.hazardInstances.setMatrixAt(hzWrite, this.fxDummy.matrix);
-      if (hz.kind === 'fire' || hz.kind === 'molotov') {
-        this.fxColorTmp.setHex(0xef4444);
-      } else if (hz.kind === 'shock_net') {
-        this.fxColorTmp.setHex(0x38bdf8);
-      } else if (hz.kind === 'net') {
-        this.fxColorTmp.setHex(0xa3e635);
-      } else {
-        this.fxColorTmp.setHex(0xe2e8f0);
-      }
-      this.hazardInstances.setColorAt(hzWrite, this.fxColorTmp);
-      hzWrite += 1;
-    }
-    this.hazardInstances.count = hzWrite;
-    this.hazardInstances.instanceMatrix.needsUpdate = true;
-    if (this.hazardInstances.instanceColor) {
-      this.hazardInstances.instanceColor.needsUpdate = true;
-    }
-
-    // Update armed rear mines
-    let mWrite = 0;
-    const mines = state.mines;
-    for (let i = 0; i < mines.length; i += 1) {
-      const m = mines[i];
-      if (!m.active) continue;
-      const mgy = Math.max(getTerrainHeight(m.x, m.z, seed), TERRAIN_WATER_LEVEL);
-      const pulse = 0.95 + Math.sin(this.flamePulseTime * 14 + i) * 0.12;
-      this.fxDummy.position.set(m.x, mgy + 0.12, m.z);
-      this.fxDummy.rotation.set(0, this.flamePulseTime * (m.vortex ? 4 : 0.6), 0);
-      this.fxDummy.scale.setScalar(pulse * (m.vortex ? 1.35 : 1.0));
-      this.fxDummy.updateMatrix();
-      this.mineInstances.setMatrixAt(mWrite, this.fxDummy.matrix);
-      this.fxColorTmp.setHex(m.vortex ? 0xa855f7 : 0xf97316);
-      this.mineInstances.setColorAt(mWrite, this.fxColorTmp);
-      mWrite += 1;
-    }
-    this.mineInstances.count = mWrite;
-    this.mineInstances.instanceMatrix.needsUpdate = true;
-    if (this.mineInstances.instanceColor) {
-      this.mineInstances.instanceColor.needsUpdate = true;
-    }
-
-    // Update expanding shockwave rings
-    let swWrite = 0;
-    const waves = state.shockwaves;
-    for (let i = 0; i < waves.length; i += 1) {
-      const sw = waves[i];
-      if (!sw.active) continue;
-      const p = Math.min(1, sw.age / Math.max(0.01, sw.duration));
-      const wgy = Math.max(getTerrainHeight(sw.x, sw.z, seed), TERRAIN_WATER_LEVEL);
-      const rad = Math.max(0.25, sw.radius * p);
-      this.fxDummy.position.set(sw.x, wgy + 0.12, sw.z);
-      this.fxDummy.rotation.set(0, 0, 0);
-      this.fxDummy.scale.set(rad, 1, rad);
-      this.fxDummy.updateMatrix();
-      this.shockwaveInstances.setMatrixAt(swWrite, this.fxDummy.matrix);
-      this.fxColorTmp.setHex(sw.colorHex).multiplyScalar((1 - p) * 1.45);
-      this.shockwaveInstances.setColorAt(swWrite, this.fxColorTmp);
-      swWrite += 1;
-    }
-    this.shockwaveInstances.count = swWrite;
-    this.shockwaveInstances.instanceMatrix.needsUpdate = true;
-    if (this.shockwaveInstances.instanceColor) {
-      this.shockwaveInstances.instanceColor.needsUpdate = true;
-    }
+    this.weaponVfx.update(state, dt, this.flamePulseTime, seed, this.particles);
 
     const elapsed = state.elapsedTime;
     let eProjWrite = 0;
@@ -3518,6 +3391,7 @@ export class GameRenderer {
     window.removeEventListener('resize', this.onResizeBound);
     this.particles.dispose();
     this.volumetricFog.dispose();
+    this.weaponVfx.dispose();
     this.tireTracks.dispose();
     for (let i = 0; i < this.disposables.length; i += 1) {
       this.disposables[i].dispose();

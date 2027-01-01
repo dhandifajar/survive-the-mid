@@ -63,6 +63,8 @@ export function createHazardPool(capacity = HAZARD_POOL_SIZE): HazardZoneState[]
       kind: 'fire',
       x: 0,
       z: 0,
+      originX: 0,
+      originZ: 0,
       radius: 1,
       dps: 10,
       slowFactor: 1,
@@ -106,6 +108,7 @@ export function createShockwavePool(
       age: 0,
       duration: 0.4,
       colorHex: 0x38bdf8,
+      angle: 0,
     };
   }
   return pool;
@@ -148,6 +151,7 @@ export function spawnShockwave(
   radius: number,
   duration: number,
   colorHex: number,
+  angle = 0,
 ): void {
   const pool = state.shockwaves;
   for (let i = 0; i < pool.length; i += 1) {
@@ -161,6 +165,7 @@ export function spawnShockwave(
       sw.age = 0;
       sw.duration = duration;
       sw.colorHex = colorHex;
+      sw.angle = angle;
       return;
     }
   }
@@ -176,6 +181,8 @@ export function spawnHazardZone(
   slowFactor: number,
   duration: number,
   canDestroyTrees = false,
+  originX = x,
+  originZ = z,
 ): void {
   const pool = state.hazardZones;
   let oldestIdx = 0;
@@ -187,6 +194,8 @@ export function spawnHazardZone(
       hz.kind = kind;
       hz.x = x;
       hz.z = z;
+      hz.originX = originX;
+      hz.originZ = originZ;
       hz.radius = radius;
       hz.dps = dps;
       hz.slowFactor = slowFactor;
@@ -205,6 +214,8 @@ export function spawnHazardZone(
   slot.kind = kind;
   slot.x = x;
   slot.z = z;
+  slot.originX = originX;
+  slot.originZ = originZ;
   slot.radius = radius;
   slot.dps = dps;
   slot.slowFactor = slowFactor;
@@ -951,6 +962,8 @@ export function stepAutoWeapons(
           shock ? 0.12 : nCfg.slowFactor[idx],
           nCfg.duration[idx] * (shock ? 1.25 : 1),
           false,
+          v.position.x,
+          v.position.z,
         );
         v.netTimer = nCfg.cooldown[idx] * cdr;
       }
@@ -976,6 +989,8 @@ export function stepAutoWeapons(
           0.9,
           moCfg.duration[idx],
           molLvl >= MAX_ITEM_LEVEL,
+          v.position.x,
+          v.position.z,
         );
         onExtraFx?.(state, 'explosion', tx, tz, 0.9);
         v.molotovTimer = moCfg.cooldown[idx] * cdr;
@@ -1026,7 +1041,16 @@ export function stepAutoWeapons(
         const reach = wCfg.range[idx] * rangeMul;
         const cx = v.position.x + rightX * side * (reach * 0.55);
         const cz = v.position.z + rightZ * side * (reach * 0.55);
-        spawnShockwave(state, 'whip', cx, cz, reach * 0.55, 0.24, 0xf43f5e);
+        spawnShockwave(
+          state,
+          'whip',
+          cx,
+          cz,
+          reach * 0.55,
+          0.24,
+          0xf43f5e,
+          Math.atan2(rightX * side, rightZ * side),
+        );
         const qCount = grid.query(cx, cz, reach * 0.65);
         for (let q = 0; q < qCount; q += 1) {
           const enemy = enemies[grid.queryResult[q]];
@@ -1076,6 +1100,7 @@ export function stepAutoWeapons(
               colorHex: 0xa3e635,
               scale: 1.45,
               knockback: 7,
+              visualKind: 'spear',
             },
           );
         }

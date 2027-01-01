@@ -2428,6 +2428,18 @@ export function stepSimulation(
         vehicle.evolutions.petasan_renteng && vehicle.weaponId === 'firecracker_cannon';
       const isAirTujuh =
         vehicle.evolutions.air_tujuh_sumur && vehicle.weaponId === 'flower_sprayer';
+      const bulletVisualKind =
+        vehicle.weaponId === 'flamethrower'
+          ? 'flame'
+          : vehicle.weaponId === 'harpoon'
+            ? 'spear'
+            : vehicle.weaponId === 'bamboo_bow'
+              ? 'arrow'
+              : vehicle.weaponId === 'firecracker_cannon'
+                ? 'cracker'
+                : vehicle.weaponId === 'flower_sprayer'
+                  ? 'water'
+                  : 'bullet';
 
       for (let p = 0; p < pellets; p += 1) {
         const fanOffset =
@@ -2463,6 +2475,7 @@ export function stepSimulation(
             healsOwner: isAirTujuh,
             dragsEnemies: isTombak,
             clusterCount: isPetasanRenteng ? 3 : 0,
+            visualKind: bulletVisualKind,
           },
         );
       }
