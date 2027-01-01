@@ -497,6 +497,7 @@ export class GameRenderer {
     this.setupReticle();
     this.headlightTex = createHeadlightConeTexture();
     this.disposables.push(this.headlightTex);
+    this.renderer.compile(this.scene, this.camera);
 
     this.loadVehicleModels();
     this.loadMonsterModels();
@@ -533,7 +534,9 @@ export class GameRenderer {
 
     this.volumetricFog.setVisible(!isLow);
     this.particles.setAmbientVisible(!isLow);
-    this.giBounceLight.visible = isHigh;
+    if (!isHigh) {
+      this.giBounceLight.intensity = 0;
+    }
     this.scene.environmentIntensity = isLow ? 0.45 : isHigh ? 0.72 : 0.62;
     this.handleResize();
   }
@@ -1716,7 +1719,6 @@ export class GameRenderer {
       });
       visual.teslaLight.position.set(0, mount.y + 0.55, mount.z);
       visual.teslaGroup.add(coil);
-      visual.teslaGroup.add(visual.teslaLight);
       visual.teslaCoilObj = coil;
       visual.teslaModelAttached = true;
     }
@@ -2171,7 +2173,9 @@ export class GameRenderer {
     const teslaLight = new THREE.PointLight(0x06b6d4, 0, 7.5, 1.6);
     teslaLight.position.set(0, config.roofMountPos.y + 0.6, config.roofMountPos.z);
     teslaGroup.add(teslaFallback);
-    teslaGroup.add(teslaLight);
+    // Keep teslaLight permanently attached to bodyGroup (intensity 0 when inactive)
+    // so toggling teslaGroup.visible never changes NUM_POINT_LIGHTS and recompiles scene shaders
+    bodyGroup.add(teslaLight);
     bodyGroup.add(teslaGroup);
 
     // Subtle ground ring shown only when multiple vehicles share the session (mabar spike)
@@ -3417,36 +3421,52 @@ export class GameRenderer {
       }
     }
 
-    const rPosAttr = this.lightningRibbonMesh.geometry.getAttribute(
-      'position',
-    ) as THREE.BufferAttribute;
-    const rColAttr = this.lightningRibbonMesh.geometry.getAttribute(
-      'color',
-    ) as THREE.BufferAttribute;
-    rPosAttr.needsUpdate = true;
-    rColAttr.needsUpdate = true;
+    if (ribbonVertCount > 0) {
+      const rPosAttr = this.lightningRibbonMesh.geometry.getAttribute(
+        'position',
+      ) as THREE.BufferAttribute;
+      const rColAttr = this.lightningRibbonMesh.geometry.getAttribute(
+        'color',
+      ) as THREE.BufferAttribute;
+      rPosAttr.clearUpdateRanges();
+      rPosAttr.addUpdateRange(0, ribbonVertCount * 3);
+      rPosAttr.needsUpdate = true;
+      rColAttr.clearUpdateRanges();
+      rColAttr.addUpdateRange(0, ribbonVertCount * 4);
+      rColAttr.needsUpdate = true;
+    }
     this.lightningRibbonMesh.geometry.setDrawRange(0, ribbonVertCount);
 
-    const linePosAttr = this.lightningLines.geometry.getAttribute(
-      'position',
-    ) as THREE.BufferAttribute;
-    const lineColAttr = this.lightningLines.geometry.getAttribute(
-      'color',
-    ) as THREE.BufferAttribute;
-    linePosAttr.needsUpdate = true;
-    lineColAttr.needsUpdate = true;
+    if (floatCursor > 0) {
+      const linePosAttr = this.lightningLines.geometry.getAttribute(
+        'position',
+      ) as THREE.BufferAttribute;
+      const lineColAttr = this.lightningLines.geometry.getAttribute(
+        'color',
+      ) as THREE.BufferAttribute;
+      linePosAttr.clearUpdateRanges();
+      linePosAttr.addUpdateRange(0, floatCursor);
+      linePosAttr.needsUpdate = true;
+      lineColAttr.clearUpdateRanges();
+      lineColAttr.addUpdateRange(0, floatCursor);
+      lineColAttr.needsUpdate = true;
+    }
     this.lightningLines.geometry.setDrawRange(0, floatCursor / 3);
 
     this.lightningRingInstances.count = ringIdx;
-    this.lightningRingInstances.instanceMatrix.needsUpdate = true;
-    if (this.lightningRingInstances.instanceColor) {
-      this.lightningRingInstances.instanceColor.needsUpdate = true;
+    if (ringIdx > 0) {
+      this.lightningRingInstances.instanceMatrix.needsUpdate = true;
+      if (this.lightningRingInstances.instanceColor) {
+        this.lightningRingInstances.instanceColor.needsUpdate = true;
+      }
     }
 
     this.lightningOrbInstances.count = orbIdx;
-    this.lightningOrbInstances.instanceMatrix.needsUpdate = true;
-    if (this.lightningOrbInstances.instanceColor) {
-      this.lightningOrbInstances.instanceColor.needsUpdate = true;
+    if (orbIdx > 0) {
+      this.lightningOrbInstances.instanceMatrix.needsUpdate = true;
+      if (this.lightningOrbInstances.instanceColor) {
+        this.lightningOrbInstances.instanceColor.needsUpdate = true;
+      }
     }
 
     if (bestFlashLife > 0.01) {
@@ -3683,13 +3703,15 @@ export class GameRenderer {
       isHard,
     );
 
-    // Position subtle GI bounce fill light near focus vehicle (warm shift while boosting/firing)
-    if (this.giBounceLight.visible) {
+    // Position subtle GI bounce fill light near focus vehicle (keep visible to avoid shader recompile)
+    if (this.qualityPreset === 'tinggi') {
       const groundAtFocus = Math.max(getTerrainHeight(focusX, focusZ, seed), TERRAIN_WATER_LEVEL);
       this.giBounceLight.position.set(focusX, groundAtFocus + 2.2, focusZ);
       const hotAction = primary && (primary.isBoosting || primary.muzzleFlashTimer > 0);
       this.giBounceLight.color.setHex(hotAction ? 0xf59e0b : 0x22c55e);
       this.giBounceLight.intensity = hotAction ? 3.1 : 2.1;
+    } else {
+      this.giBounceLight.intensity = 0;
     }
 
     // Speed-proportional radial motion blur + subtle drift/boost kick (exclusive to 'tinggi')
