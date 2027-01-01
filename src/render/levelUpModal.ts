@@ -87,7 +87,7 @@ export class LevelUpModal {
     container.appendChild(this.overlay);
 
     this.onKeyDownBound = (event) => {
-      if (!this.isOpen || event.repeat) {
+      if (!this.isOpen || event.repeat || event.ctrlKey || event.metaKey || event.altKey) {
         return;
       }
       if (event.code === 'Digit1') {

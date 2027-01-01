@@ -32,7 +32,7 @@ body {
   background-color: #0b1220;
   color: var(--text-ivory);
   font-family: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
-  touch-action: none;
+  touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -42,6 +42,11 @@ body {
   width: 100vw;
   height: 100dvh;
   overflow: hidden;
+}
+
+#app[data-phase='playing'],
+#app[data-phase='playing'] canvas {
+  touch-action: none;
 }
 
 #app canvas {

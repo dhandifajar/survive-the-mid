@@ -334,6 +334,7 @@ export class VehiclePreview3D {
     this.resizeObserver?.disconnect();
     if (this.renderer) {
       this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDownBound);
+      this.renderer.forceContextLoss();
       this.renderer.dispose();
       this.renderer.domElement.remove();
     }

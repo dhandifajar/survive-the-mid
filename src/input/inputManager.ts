@@ -74,7 +74,7 @@ export class InputManager {
     this.touchControls = new TouchControls(container);
 
     this.onKeyDownBound = (event) => {
-      if (this.paused) {
+      if (this.paused || event.ctrlKey || event.metaKey || event.altKey) {
         return;
       }
       if (PREVENT_DEFAULT_CODES.has(event.code)) {

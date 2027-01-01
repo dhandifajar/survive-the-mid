@@ -287,7 +287,7 @@ const levelUpModal = new LevelUpModal(
 );
 
 window.addEventListener('keydown', (event) => {
-  if (event.repeat) {
+  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) {
     return;
   }
   if (event.code === 'Escape' || event.code === 'KeyP') {
@@ -327,8 +327,26 @@ const projectAim = (clientX: number, clientY: number, out: Vec2): boolean =>
 
 let lastTime = performance.now();
 let lastPhase = state.phase;
+let rafId = 0;
+let unloading = false;
+
+window.addEventListener('pagehide', () => {
+  if (unloading) return;
+  unloading = true;
+  cancelAnimationFrame(rafId);
+  void coopClient.disconnect();
+  menuOverlay?.dispose();
+  levelUpModal.dispose();
+  driveHud.dispose();
+  inputManager?.dispose();
+  soundSystem.dispose();
+  gameRenderer.dispose();
+});
 
 function loop(now: number): void {
+  if (unloading) {
+    return;
+  }
   const rawDt = (now - lastTime) / 1000;
   lastTime = now;
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
@@ -398,7 +416,9 @@ function loop(now: number): void {
     );
   }
 
-  requestAnimationFrame(loop);
+  if (!unloading) {
+    rafId = requestAnimationFrame(loop);
+  }
 }
 
-requestAnimationFrame(loop);
+rafId = requestAnimationFrame(loop);

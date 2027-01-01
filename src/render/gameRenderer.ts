@@ -3407,6 +3407,7 @@ export class GameRenderer {
     this.envRT.dispose();
     this.pmremGenerator.dispose();
     this.composer.dispose();
+    this.renderer.forceContextLoss();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
