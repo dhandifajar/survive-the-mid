@@ -198,3 +198,21 @@ Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/bl
     * Tetap zero-GC dan hemat (*draw call* tambah ~3).
   * **Partikel & Audio (`src/render/particleSystem.ts`, `soundSystem.ts`):** menambahkan `emitLightningSparks()` & `emitCoilCrackle()` di pool partikel yang sudah ada (cyan/ungu/emas sesuai tier), serta melapisi `playLightning()` dengan *crackle bandpass noise* (`2400 Hz`) + hentakan *sub-thunder* (`135→46 Hz`).
   * **Verifikasi:** `npm run build` exit 0 (`401ms`, `dist/assets/index-DUqljWo-.js` `1.055,91 kB`), `npm run typecheck:server` exit 0, `SIM_ISOLATION_CLEAN`, dan uji headless **`LIGHTNING_VFX_TEST_PASSED`** (`Lv 1: bolts=2, hops=0,1, vfx=2, shake=0.040`; `Lv 5: bolts=3, hops=0,1,2, vfx=3, shake=0.100`).
+* **Animasi Poster Homepage + Tahap 2, Tugas 2.1 (Kendaraan lengkap: Pikap & Truk):**
+  * **Animasi Poster Homepage (`src/render/heroPosterAnimator.ts`, `menuOverlay.ts`, `style.css`):** melapisi `public/images/menu_hero.jpg` dengan *canvas overlay* 2D ringan (otomatis *pause* saat masuk gameplay — **0% beban saat main!**) ditambah *Ken Burns* halus & *recoil* pada gambar:
+    * Hujan miring hutan, kabut tipis bergerak di jalan, dan kilat jauh di puncak kanopi.
+    * Tembakan beruntun dari meriam atap Van lengkap dengan *muzzle flare* bintang multi-sudut, *tracer* diagonal, pantulan kilat pada kaca depan, dan sinkronisasi `.is-firing`.
+    * Sorot lampu depan berkedip lembut, mata monster berdenyut (Genderuwo, Pocong, Tuyul), serta percikan ban & bara api melayang.
+  * **Kendaraan Lengkap — Van, Pikap, & Truk (`src/data/vehicles.ts`, `world.ts`, `types.ts`, `gameRenderer.ts`, `tireTrackSystem.ts`, `soundSystem.ts`):**
+    * **Van:** HP `100`, `maxSpeed: 13.8`, `mass: 2.2`, *Magnet XP +25%*, `maxAutoWeapons: 4`.
+    * **Pikap:** HP `80`, `maxSpeed: 16.4`, `mass: 1.65`, **boost isi ulang +30% lebih cepat** (`2.45s` vs `3.5s`), `maxAutoWeapons: 4`.
+    * **Truk:** HP `150`, `maxSpeed: 11.4`, `mass: 4.5`, bodi besar (`visualScale: 1.22`, `collisionRadius: 1.75`, jejak ban lebih lebar), **damage tabrakan 2× (`36`)**, kapasitas **`5` slot senjata otomatis**, dan **turret atap otomatis kembar** yang menembak musuh terdekat tanpa menghabiskan peluru utama.
+    * **Mekanik tabrakan penuh berbasis massa & kecepatan:** monster kecil terpental jauh dengan perlambatan minimal; monster besar (Genderuwo/Boss) menahan laju kendaraan berbanding terbalik dengan massa (uji tabrak Genderuwo: Pikap melambat `42,0%` dmg `18,0`, Truk hanya melambat `18,0%` dmg `53,2` + *knockback* jauh).
+    * **Pemilih kendaraan di Home Menu (`KENDARAAN!`)** dengan *live preview* 3D langsung di belakang menu, label stiker poster dinamis (`VAN SURVIVOR` / `PIKAP TURBO` / `TRUK BAJA`), dan sinkronisasi pilihan kendaraan ke Spike Mabar Colyseus (`spikeProtocol.ts`, `ConvoySpikeRoom.ts`, `coopSpikeClient.ts`).
+  * **Verifikasi:**
+    * `npm run build` (`tsc --noEmit && vite build`): exit 0 (`403ms`, `dist/assets/index-NjIZudDI.css` `48.58 kB`, `dist/assets/index-BM1NwyrG.js` `1.070,40 kB`).
+    * `npm run typecheck:server`: exit 0.
+    * Audit isolasi `src/simulation/*.ts`: `SIM_ISOLATION_CLEAN`.
+    * Uji kendaraan `verify_vehicles_21.ts`: **`VEHICLES_21_TESTS_PASSED`** (`Truk aux turret OK | bullets=1, mainAmmo=30/30`; `Ram vs Genderuwo OK | Pikap dmg=18.0 loss=42.0% kb=2.5 | Truk dmg=53.2 loss=18.0% kb=7.4`).
+    * Uji E2E Colyseus `verify_colyseus_spike.ts`: **`COLYSEUS_SPIKE_E2E_PASSED`**.
+  * **Status:** Tahap 2 dimulai — **`2.1` selesai**. Berikutnya: **Tahap 2, Tugas `2.2` (Senjata, modul, & 12 kombo evolusi Pusaka)**.

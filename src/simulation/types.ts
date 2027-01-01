@@ -137,6 +137,9 @@ export interface VehicleState {
   fireCooldown: number;
   autoMode: boolean;
   muzzleFlashTimer: number;
+  auxTurretAngle: number;
+  auxTurretCooldown: number;
+  auxTurretFlashTimer: number;
 }
 
 export interface BulletState {
@@ -176,6 +179,7 @@ export interface EnemyState {
 
 export interface SimulationState {
   phase: GamePhase;
+  selectedVehicleType: VehicleTypeId;
   difficulty: DifficultyId;
   targetDurationSec: number;
   elapsedTime: number;

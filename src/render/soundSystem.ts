@@ -10,6 +10,7 @@ export class SoundSystem {
 
   private lastVfxSeq = 0;
   private lastMuzzleTimer = 0;
+  private lastAuxMuzzleTimer = 0;
   private lastBoosting = false;
   private lastBoltCount = 0;
   private lastLevelUpOpen = false;
@@ -478,6 +479,14 @@ export class SoundSystem {
         this.playShoot(primary.weaponLevel);
       }
       this.lastMuzzleTimer = primary.muzzleFlashTimer;
+
+      if (
+        primary.auxTurretFlashTimer > this.lastAuxMuzzleTimer &&
+        primary.auxTurretFlashTimer > 0
+      ) {
+        this.playShoot(Math.max(1, primary.weaponLevel - 1));
+      }
+      this.lastAuxMuzzleTimer = primary.auxTurretFlashTimer;
 
       if (primary.isBoosting && !this.lastBoosting) {
         this.playBoost();

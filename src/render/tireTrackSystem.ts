@@ -7,8 +7,6 @@ const VERTS_PER_SEG = 6;
 const TRACK_LIFE = 11.0;
 const TRACK_FADE_TAIL = 2.8;
 const TRACK_SPACING = 0.32;
-const REAR_OFFSET = -1.15;
-const HALF_TRACK_WIDTH = 0.78;
 const RIBBON_HALF_WIDTH = 0.17;
 const TELEPORT_BREAK_DIST = 6.0;
 
@@ -300,16 +298,21 @@ export class TireTrackSystem {
             hw = 0.2;
           }
 
-          const rx = v.position.x + fwdX * REAR_OFFSET;
-          const rz = v.position.z + fwdZ * REAR_OFFSET;
+          const isTruk = v.typeId === 'truk';
+          const rearOffset = -v.length * 0.32;
+          const halfTrack = v.width * 0.41;
+          const widthScale = isTruk ? 1.28 : 1.0;
+
+          const rx = v.position.x + fwdX * rearOffset;
+          const rz = v.position.z + fwdZ * rearOffset;
 
           this.pushWheelPoint(
             cur.left,
-            rx - rightX * HALF_TRACK_WIDTH,
-            rz - rightZ * HALF_TRACK_WIDTH,
+            rx - rightX * halfTrack,
+            rz - rightZ * halfTrack,
             rightX,
             rightZ,
-            hw,
+            hw * widthScale,
             terrainSeed,
             r,
             g,
@@ -318,11 +321,11 @@ export class TireTrackSystem {
           );
           this.pushWheelPoint(
             cur.right,
-            rx + rightX * HALF_TRACK_WIDTH,
-            rz + rightZ * HALF_TRACK_WIDTH,
+            rx + rightX * halfTrack,
+            rz + rightZ * halfTrack,
             rightX,
             rightZ,
-            hw,
+            hw * widthScale,
             terrainSeed,
             r,
             g,

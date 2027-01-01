@@ -1,6 +1,6 @@
 import './style.css';
 import type { DifficultyId } from './data/gameConfig';
-import { VEHICLES } from './data/vehicles';
+import { VEHICLES, type VehicleTypeId } from './data/vehicles';
 import { InputManager } from './input/inputManager';
 import { CoopSpikeClient } from './net/coopSpikeClient';
 import { AutoToggle } from './render/autoToggle';
@@ -20,6 +20,7 @@ import {
   rerollLevelUpChoices,
   resetPrototypeRun,
   setGamePhase,
+  setSelectedVehicleType,
   setTargetEnemyCount,
   spawnMiniBossNow,
   startRun,
@@ -81,10 +82,12 @@ function findLocalVehicle(): VehicleState | undefined {
 }
 
 function restoreSoloState(errorMsg?: string): void {
+  const chosenVehicle = menuOverlay?.getSelectedVehicle() ?? state.selectedVehicleType;
   appMode = 'solo';
   localVehicleId = 'local-1';
   container!.dataset.mode = appMode;
-  state.vehicles = [createVehicle('local-1', 'van', 0, 0, 'machine_gun')];
+  state.vehicles = [createVehicle('local-1', chosenVehicle, 0, 0, 'machine_gun')];
+  state.selectedVehicleType = chosenVehicle;
   inputManager?.setLocalVehicleId('local-1');
   gameRenderer.setFocusVehicleId(null);
   resetPrototypeRun(state);
@@ -116,11 +119,12 @@ const handleStartCoopSpike = async () => {
   menuOverlay?.setCoopStatus('Menghubungkan ke server Colyseus...');
 
   try {
+    const vehicleType = menuOverlay?.getSelectedVehicle() ?? state.selectedVehicleType;
     const sessionId = await coopClient.connect((reason) => {
       if (appMode === 'coop-spike') {
         restoreSoloState(reason);
       }
-    });
+    }, vehicleType);
     appMode = 'coop-spike';
     localVehicleId = sessionId;
     container!.dataset.mode = appMode;
@@ -163,7 +167,11 @@ const handleToggleVfx = () => {
   soundSystem.playUiClick();
   return next;
 };
-const handleStart = (difficulty: DifficultyId, durationMinutes: number) => {
+const handleStart = (
+  difficulty: DifficultyId,
+  durationMinutes: number,
+  vehicleType: VehicleTypeId,
+) => {
   soundSystem.unlock();
   soundSystem.playUiClick();
   if (appMode === 'coop-spike') {
@@ -171,7 +179,7 @@ const handleStart = (difficulty: DifficultyId, durationMinutes: number) => {
     restoreSoloState();
   }
   menuOverlay?.setCoopStatus(null);
-  startRun(state, difficulty, durationMinutes);
+  startRun(state, difficulty, durationMinutes, vehicleType);
   stressControls?.setActiveCount(state.targetEnemyCount);
 };
 const handleRestart = () => {
@@ -208,6 +216,10 @@ menuOverlay = new MenuOverlay(
   container,
   {
     onStart: handleStart,
+    onSelectVehicle: (vehicleType) => {
+      soundSystem.playUiClick();
+      setSelectedVehicleType(state, vehicleType);
+    },
     onStartCoopSpike: () => {
       void handleStartCoopSpike();
     },
@@ -283,6 +295,7 @@ window.addEventListener('keydown', (event) => {
       handleStart(
         menuOverlay.getSelectedDifficulty(),
         menuOverlay.getSelectedDuration(),
+        menuOverlay.getSelectedVehicle(),
       );
     } else if (
       appMode === 'solo' &&

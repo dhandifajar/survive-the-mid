@@ -1,3 +1,5 @@
+import type { VehicleTypeId } from '../data/vehicles';
+
 export const SPIKE_ROOM_NAME = 'convoy_spike';
 export const SPIKE_DEFAULT_PORT = 2567;
 export const SPIKE_MAX_CLIENTS = 4;
@@ -15,6 +17,7 @@ export interface SpikeInputPayload {
 
 export interface SpikeVehicleSnapshot {
   id: string;
+  typeId: VehicleTypeId;
   slot: number;
   x: number;
   z: number;
@@ -26,6 +29,8 @@ export interface SpikeVehicleSnapshot {
   aimAngle: number;
   aimX: number;
   aimZ: number;
+  auxTurretAngle: number;
+  auxTurretFlashTimer: number;
   isBoosting: boolean;
   boostRemaining: number;
   boostCooldown: number;

@@ -19,7 +19,6 @@ import {
 import {
   INITIAL_REROLLS,
   LIGHTNING_POOL_SIZE,
-  MAX_AUTO_WEAPONS,
   MAX_ITEM_LEVEL,
   MAX_PASSIVE_MODULES,
   PASSIVE_STATS,
@@ -32,7 +31,7 @@ import {
   type PassiveModuleId,
   type UpgradeId,
 } from '../data/upgrades';
-import { VEHICLES, type VehicleTypeId } from '../data/vehicles';
+import { DEFAULT_VEHICLE, VEHICLES, type VehicleTypeId } from '../data/vehicles';
 import {
   BULLET_POOL_SIZE,
   PRIMARY_WEAPONS,
@@ -361,7 +360,11 @@ function buildLevelUpChoices(
     if (curLvl >= MAX_ITEM_LEVEL) {
       continue;
     }
-    if (entry.category === 'auto' && curLvl === 0 && ownedAuto >= MAX_AUTO_WEAPONS) {
+    if (
+      entry.category === 'auto' &&
+      curLvl === 0 &&
+      ownedAuto >= VEHICLES[vehicle.typeId].maxAutoWeapons
+    ) {
       continue;
     }
     if (
@@ -696,17 +699,21 @@ export function createVehicle(
     fireCooldown: 0,
     autoMode: false,
     muzzleFlashTimer: 0,
+    auxTurretAngle: 0,
+    auxTurretCooldown: 0,
+    auxTurretFlashTimer: 0,
   };
 }
 
 export function createSimulationState(): SimulationState {
-  const vehicles = [createVehicle('local-1', 'van', 0, 0, 'machine_gun')];
+  const vehicles = [createVehicle('local-1', DEFAULT_VEHICLE, 0, 0, 'machine_gun')];
   const chunkMap = createChunkMap(MAP_CONFIG.defaultSeed);
   syncActiveChunks(chunkMap, vehicles);
   const defaultDiff = DIFFICULTIES[DEFAULT_DIFFICULTY];
 
   return {
     phase: 'menu',
+    selectedVehicleType: DEFAULT_VEHICLE,
     difficulty: DEFAULT_DIFFICULTY,
     targetDurationSec: DEFAULT_DURATION_MINUTES * 60,
     elapsedTime: 0,
@@ -829,6 +836,9 @@ export function resetPrototypeRun(state: SimulationState): void {
     v.reloadRemaining = 0;
     v.fireCooldown = 0;
     v.muzzleFlashTimer = 0;
+    v.auxTurretAngle = 0;
+    v.auxTurretCooldown = 0;
+    v.auxTurretFlashTimer = 0;
   }
 
   for (let i = 0; i < state.bullets.length; i += 1) {
@@ -866,11 +876,34 @@ export function resetPrototypeRun(state: SimulationState): void {
   state.phase = 'playing';
 }
 
+export function setSelectedVehicleType(
+  state: SimulationState,
+  typeId: VehicleTypeId,
+): void {
+  state.selectedVehicleType = typeId;
+  const primary = state.vehicles[0];
+  if (!primary) {
+    return;
+  }
+  const config = VEHICLES[typeId];
+  primary.typeId = typeId;
+  primary.width = config.width;
+  primary.height = config.height;
+  primary.length = config.length;
+  primary.collisionRadius = config.collisionRadius;
+  primary.maxHp = config.maxHp + primary.bonusMaxHp;
+  primary.hp = primary.maxHp;
+}
+
 export function startRun(
   state: SimulationState,
   difficulty: DifficultyId,
   durationMinutes: number,
+  vehicleTypeId?: VehicleTypeId,
 ): void {
+  if (vehicleTypeId) {
+    setSelectedVehicleType(state, vehicleTypeId);
+  }
   state.difficulty = difficulty;
   state.targetDurationSec = Math.max(60, Math.round(durationMinutes * 60));
   resetPrototypeRun(state);
@@ -1425,13 +1458,22 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
       const eCfg = MONSTERS[enemy.typeId];
 
       if ((v.speed >= vCfg.ramMinSpeed || v.isBoosting) && enemy.ramCooldown <= 0) {
+        const speedRatio = clamp(v.speed / vCfg.maxSpeed, 0, 1.8);
+        const massRatio = vCfg.mass / Math.max(0.5, eCfg.mass);
         const dmg =
-          vCfg.ramDamage * (v.isBoosting ? vCfg.boostRamDamageMultiplier : 1);
+          vCfg.ramDamage *
+          (0.75 + speedRatio * 0.45) *
+          (v.isBoosting ? vCfg.boostRamDamageMultiplier : 1);
         enemy.hp -= dmg;
         enemy.ramCooldown = SPAWN_CONFIG.ramCooldown;
         enemy.hitFlashTimer = 0.12;
-        enemy.knockbackVx += nx * vCfg.ramKnockback * (1 - eCfg.knockbackResist);
-        enemy.knockbackVz += nz * vCfg.ramKnockback * (1 - eCfg.knockbackResist);
+        const kbForce =
+          vCfg.ramKnockback *
+          clamp(massRatio, 0.75, 2.2) *
+          (v.isBoosting ? 1.35 : 1) *
+          (1 - eCfg.knockbackResist);
+        enemy.knockbackVx += nx * kbForce;
+        enemy.knockbackVz += nz * kbForce;
         emitVfx(
           state,
           'ram',
@@ -1441,18 +1483,33 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
           v.isBoosting ? 1.45 : 1.0,
         );
 
-        // PRD: heavy monsters (Genderuwo / Boss) slow the vehicle noticeably
+        // PRD §6 & Task 2.1: full mass-based ramming physics
         if (eCfg.mass >= 4) {
-          const drag = v.isBoosting ? 0.94 : 0.86;
+          const slowRatio = clamp(0.18 * (eCfg.mass / vCfg.mass), 0.06, 0.42);
+          const drag = 1 - (v.isBoosting ? slowRatio * 0.5 : slowRatio);
           v.velocity.x *= drag;
           v.velocity.z *= drag;
-          state.screenShake = Math.max(state.screenShake, 0.22);
-        } else if (!v.isBoosting) {
-          v.velocity.x *= 0.985;
-          v.velocity.z *= 0.985;
+          v.speed = Math.hypot(v.velocity.x, v.velocity.z);
+          if (eCfg.isBoss && !v.isBoosting) {
+            v.position.x -= nx * 0.16;
+            v.position.z -= nz * 0.16;
+          }
+          if (vCfg.mass >= 4.0) {
+            state.hitstopTimer = Math.max(state.hitstopTimer, 0.03);
+            state.screenShake = Math.max(state.screenShake, 0.26);
+          } else {
+            state.screenShake = Math.max(state.screenShake, 0.22);
+          }
         } else {
-          state.hitstopTimer = Math.max(state.hitstopTimer, 0.025);
-          state.screenShake = Math.max(state.screenShake, 0.18);
+          const drag = 1 - clamp(0.025 / massRatio, 0.005, 0.04);
+          if (!v.isBoosting) {
+            v.velocity.x *= drag;
+            v.velocity.z *= drag;
+            v.speed = Math.hypot(v.velocity.x, v.velocity.z);
+          } else {
+            state.hitstopTimer = Math.max(state.hitstopTimer, 0.025);
+            state.screenShake = Math.max(state.screenShake, 0.18);
+          }
         }
 
         if (enemy.hp <= 0) {
@@ -1916,6 +1973,66 @@ export function stepSimulation(
 
       if (vehicle.ammo <= 0) {
         vehicle.reloadRemaining = weapon.reloadDuration;
+      }
+    }
+
+    // Extra automated cab roof turret (e.g. Truk) — fires independently without draining main ammo
+    vehicle.auxTurretFlashTimer = Math.max(0, vehicle.auxTurretFlashTimer - dt);
+    vehicle.auxTurretCooldown = Math.max(0, vehicle.auxTurretCooldown - dt);
+    if (config.hasAuxRoofTurret) {
+      const auxRangeSq = config.auxTurretRange * config.auxTurretRange;
+      let bestDistSq = auxRangeSq;
+      let auxDirX = fwdX;
+      let auxDirZ = fwdZ;
+      let hasAuxTarget = false;
+      const mountX = vehicle.position.x + fwdX * (vehicle.length * 0.25);
+      const mountZ = vehicle.position.z + fwdZ * (vehicle.length * 0.25);
+
+      for (let e = 0; e < state.enemies.length; e += 1) {
+        const enemy = state.enemies[e];
+        if (!enemy.active) continue;
+        const ex = enemy.position.x - mountX;
+        const ez = enemy.position.z - mountZ;
+        const dSq = ex * ex + ez * ez;
+        if (dSq <= bestDistSq && dSq > 0.0001) {
+          bestDistSq = dSq;
+          const inv = 1 / Math.sqrt(dSq);
+          auxDirX = ex * inv;
+          auxDirZ = ez * inv;
+          hasAuxTarget = true;
+        }
+      }
+
+      if (hasAuxTarget) {
+        const targetAng = Math.atan2(-auxDirX, -auxDirZ);
+        const diff = shortestAngleDiff(vehicle.auxTurretAngle, targetAng);
+        vehicle.auxTurretAngle = normalizeAngle(
+          vehicle.auxTurretAngle + clamp(diff, -10 * dt, 10 * dt),
+        );
+        if (vehicle.auxTurretCooldown <= 0) {
+          spawnBullet(
+            state.bullets,
+            vehicle.id,
+            mountX + auxDirX * 1.15,
+            mountZ + auxDirZ * 1.15,
+            auxDirX,
+            auxDirZ,
+            Math.atan2(-auxDirX, -auxDirZ),
+            weapon.bulletSpeed * 0.96,
+            weapon.bulletRadius * 0.92,
+            config.auxTurretDamage * pStats.damageMul[lvlIdx],
+            config.auxTurretRange + 2,
+            vehicle.weaponLevel >= MAX_ITEM_LEVEL,
+          );
+          vehicle.auxTurretCooldown =
+            config.auxTurretCooldown / pStats.fireRateMul[lvlIdx];
+          vehicle.auxTurretFlashTimer = 0.055;
+        }
+      } else {
+        const diff = shortestAngleDiff(vehicle.auxTurretAngle, vehicle.heading);
+        vehicle.auxTurretAngle = normalizeAngle(
+          vehicle.auxTurretAngle + clamp(diff, -5 * dt, 5 * dt),
+        );
       }
     }
   }

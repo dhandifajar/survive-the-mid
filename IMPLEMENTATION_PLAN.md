@@ -32,7 +32,7 @@ Checklist pengerjaan bertahap dari Tahap 0 hingga Tahap 4. Kerjakan berurutan da
 ## Tahap 2: Solo Lengkap
 **Syarat selesai:** Semua konten solo tersedia, grafis dipoles sambil menjaga FPS, dan pemain uji coba mau main lagi.
 
-* [ ] **2.1 Kendaraan lengkap:** Tambahkan Pikap dan Truk (ukuran kendaraan lebih besar, slot senjata atap tambahan) dengan mekanik tabrakan penuh (monster kecil terpental, monster besar menahan laju).
+* [x] **2.1 Kendaraan lengkap:** Tambahkan Pikap dan Truk (ukuran kendaraan lebih besar, slot senjata atap tambahan) dengan mekanik tabrakan penuh (monster kecil terpental, monster besar menahan laju).
 * [ ] **2.2 Senjata, modul, & evolusi:** Implementasi seluruh senjata utama, senjata otomatis, modul pasif, visual senjata di bodi kendaraan, dan 12 kombo evolusi Pusaka.
 * [ ] **2.3 Monster & boss gelombang 2–3:** Tambahkan monster lanjutan, sifat monster elite, boss lanjutan hingga Buto Ijo, dan mode 15 & 20 menit.
 * [ ] **2.4 Titik menarik peta:** Peti suplai, pos ronda (pulihkan HP), altar (upgrade langka + gerombolan), lumpur, dan panah penunjuk di tepi layar.

@@ -1,4 +1,5 @@
 import { Client, type Room } from '@colyseus/sdk';
+import { DEFAULT_VEHICLE, type VehicleTypeId } from '../data/vehicles';
 import { syncActiveChunks } from '../simulation/chunkMap';
 import type { SimulationState, VehicleCommand } from '../simulation/types';
 import { createVehicle } from '../simulation/world';
@@ -52,7 +53,10 @@ export class CoopSpikeClient {
   private lastAutoMode = false;
   private leavingIntentionally = false;
 
-  public async connect(onDisconnect?: (reason: string) => void): Promise<string> {
+  public async connect(
+    onDisconnect?: (reason: string) => void,
+    vehicleType: VehicleTypeId = DEFAULT_VEHICLE,
+  ): Promise<string> {
     await this.disconnect();
     this.leavingIntentionally = false;
 
@@ -61,7 +65,7 @@ export class CoopSpikeClient {
 
     let timeoutId: number | undefined;
     try {
-      const joinPromise = client.joinOrCreate(SPIKE_ROOM_NAME);
+      const joinPromise = client.joinOrCreate(SPIKE_ROOM_NAME, { vehicleType });
       const timeoutPromise = new Promise<never>((_, reject) => {
         timeoutId = window.setTimeout(() => {
           reject(new Error('timeout'));
@@ -180,11 +184,17 @@ export class CoopSpikeClient {
       presentIds.add(sv.id);
 
       let vehicle = state.vehicles.find((v) => v.id === sv.id);
-      if (!vehicle) {
-        vehicle = createVehicle(sv.id, 'van', sv.x, sv.z, 'machine_gun');
-        vehicle.heading = sv.heading;
-        vehicle.aimAngle = sv.aimAngle;
-        state.vehicles.push(vehicle);
+      if (!vehicle || vehicle.typeId !== sv.typeId) {
+        const nextVeh = createVehicle(sv.id, sv.typeId, sv.x, sv.z, 'machine_gun');
+        nextVeh.heading = sv.heading;
+        nextVeh.aimAngle = sv.aimAngle;
+        if (!vehicle) {
+          state.vehicles.push(nextVeh);
+        } else {
+          const idx = state.vehicles.indexOf(vehicle);
+          state.vehicles[idx] = nextVeh;
+        }
+        vehicle = nextVeh;
       }
 
       const dist = Math.hypot(sv.x - vehicle.position.x, sv.z - vehicle.position.z);
@@ -206,6 +216,8 @@ export class CoopSpikeClient {
       vehicle.steerAngle += (sv.steerAngle - vehicle.steerAngle) * blend;
       vehicle.aimDir.x = sv.aimX;
       vehicle.aimDir.z = sv.aimZ;
+      vehicle.auxTurretAngle = lerpAngle(vehicle.auxTurretAngle, sv.auxTurretAngle, blend);
+      vehicle.auxTurretFlashTimer = sv.auxTurretFlashTimer;
       vehicle.isBoosting = sv.isBoosting;
       vehicle.boostRemaining = sv.boostRemaining;
       vehicle.boostCooldown = sv.boostCooldown;

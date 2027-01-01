@@ -33,7 +33,7 @@ import {
   MAX_ORBIT_TORCHES,
   XP_ORB_POOL_SIZE,
 } from '../data/upgrades';
-import { VEHICLES } from '../data/vehicles';
+import { VEHICLE_ORDER, VEHICLES, type VehicleTypeId } from '../data/vehicles';
 import { BULLET_POOL_SIZE, PRIMARY_WEAPONS } from '../data/weapons';
 import {
   TERRAIN_WATER_LEVEL,
@@ -55,7 +55,6 @@ const FLOOR_SEGMENTS = 96;
 const RETICLE_COLOR_MANUAL = 0x38bdf8;
 const RETICLE_COLOR_AUTO = 0xfacc15;
 const MUZZLE_PLANE_Y = PRIMARY_WEAPONS.machine_gun.muzzleOffsetY;
-const VAN_WHEEL_RADIUS = 0.38;
 const LIGHTNING_SUB_SEGMENTS = 6;
 // Per bolt worst-case ribbon quads: outer+core main (2) + twin arc (1) + Lv5 sky outer+core (2) = 5, use 6 headroom
 const LIGHTNING_MAX_RIBBON_QUADS = LIGHTNING_POOL_SIZE * 6 * LIGHTNING_SUB_SEGMENTS * 2;
@@ -69,6 +68,8 @@ interface VehicleVisual {
   modelGroup: THREE.Group | null;
   turretPivot: THREE.Object3D;
   muzzleFlash: THREE.Mesh;
+  auxTurretPivot: THREE.Group | null;
+  auxMuzzleFlash: THREE.Mesh | null;
   boostFlames: THREE.Mesh[];
   frontWheelPivots: THREE.Object3D[];
   wheelMeshes: THREE.Object3D[];
@@ -320,7 +321,7 @@ export class GameRenderer {
   private readonly enemyNormalColor = new THREE.Color(1, 1, 1);
   private readonly enemyHitColor = new THREE.Color(2.8, 2.8, 2.8);
 
-  private vanTemplate: THREE.Group | null = null;
+  private readonly vehicleTemplates = new Map<VehicleTypeId, THREE.Group>();
   private teslaTemplate: THREE.Object3D | null = null;
   private torchTemplate: THREE.Object3D | null = null;
   private propShadowInstances!: THREE.InstancedMesh;
@@ -467,7 +468,7 @@ export class GameRenderer {
     this.headlightTex = createHeadlightConeTexture();
     this.disposables.push(this.headlightTex);
 
-    this.loadVanModel();
+    this.loadVehicleModels();
     this.loadMonsterModels();
     this.loadForestPropsModel();
     this.loadPickupsModel();
@@ -1390,10 +1391,11 @@ export class GameRenderer {
 
   private attachAutoWeaponModels(visual: VehicleVisual): void {
     if (this.teslaTemplate && !visual.teslaModelAttached) {
+      const mount = VEHICLES[visual.typeId].roofMountPos;
       visual.teslaGroup.clear();
       const coil = this.teslaTemplate.clone(true);
-      coil.position.set(0, 1.56, 1.12);
-      coil.scale.setScalar(1.15);
+      coil.position.set(0, mount.y, mount.z);
+      coil.scale.setScalar(visual.typeId === 'truk' ? 1.28 : 1.15);
       // Replace pure-white GLB AutoWepGlowMat on Tesla Coil with saturated electric glow material
       coil.traverse((child) => {
         if (child instanceof THREE.Mesh) {
@@ -1405,6 +1407,7 @@ export class GameRenderer {
           }
         }
       });
+      visual.teslaLight.position.set(0, mount.y + 0.55, mount.z);
       visual.teslaGroup.add(coil);
       visual.teslaGroup.add(visual.teslaLight);
       visual.teslaCoilObj = coil;
@@ -1458,34 +1461,40 @@ export class GameRenderer {
     this.disposables.push(reticleGeometry, this.reticleMaterial);
   }
 
-  private loadVanModel(): void {
+  private loadVehicleModels(): void {
     const loader = new GLTFLoader();
-    loader.load(
-      VEHICLE_MODELS.van,
-      (gltf) => {
-        if (this.disposed) {
-          return;
-        }
-        this.vanTemplate = gltf.scene;
-        for (const visual of this.vehicleVisuals.values()) {
-          if (visual.typeId === 'van' && !visual.modelGroup) {
-            this.attachVanModel(visual);
+    for (const typeId of VEHICLE_ORDER) {
+      const url = VEHICLE_MODELS[typeId];
+      loader.load(
+        url,
+        (gltf) => {
+          if (this.disposed) {
+            return;
           }
-        }
-      },
-      undefined,
-      (error) => {
-        console.warn(`Gagal memuat ${VEHICLE_MODELS.van}:`, error);
-      },
-    );
+          this.vehicleTemplates.set(typeId, gltf.scene);
+          for (const visual of this.vehicleVisuals.values()) {
+            if (visual.typeId === typeId && !visual.modelGroup) {
+              this.attachVehicleModel(visual);
+            }
+          }
+        },
+        undefined,
+        (error) => {
+          console.warn(`Gagal memuat ${url}:`, error);
+        },
+      );
+    }
   }
 
-  private attachVanModel(visual: VehicleVisual): void {
-    if (!this.vanTemplate) {
+  private attachVehicleModel(visual: VehicleVisual): void {
+    const template = this.vehicleTemplates.get(visual.typeId);
+    if (!template) {
       return;
     }
 
-    const model = this.vanTemplate.clone(true);
+    const config = VEHICLES[visual.typeId];
+    const model = template.clone(true);
+    model.scale.setScalar(config.visualScale);
     visual.modelGroup = model;
     visual.placeholderGroup.visible = false;
     visual.bodyGroup.add(model);
@@ -1559,9 +1568,9 @@ export class GameRenderer {
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
-    for (const sx of [-0.62, 0.62]) {
+    for (const sx of [-vehicle.width * 0.33, vehicle.width * 0.33]) {
       const beam = new THREE.Mesh(beamGeo, beamMat);
-      beam.position.set(sx, 0.52, -vehicle.length / 2 - 0.15);
+      beam.position.set(sx, 0.52 + (vehicle.height - 1.5) * 0.16, -vehicle.length / 2 - 0.15);
       beam.rotation.x = -0.025;
       bodyGroup.add(beam);
     }
@@ -1586,10 +1595,10 @@ export class GameRenderer {
       toneMapped: false,
     });
     const flameLeft = new THREE.Mesh(flameGeometry, flameMaterial);
-    flameLeft.position.set(-0.42, 0.34, 2.38);
+    flameLeft.position.set(-vehicle.width * 0.22, 0.34, vehicle.length / 2 + 0.55);
     flameLeft.visible = false;
     const flameRight = new THREE.Mesh(flameGeometry, flameMaterial);
-    flameRight.position.set(0.42, 0.34, 2.38);
+    flameRight.position.set(vehicle.width * 0.22, 0.34, vehicle.length / 2 + 0.55);
     flameRight.visible = false;
     bodyGroup.add(flameLeft);
     bodyGroup.add(flameRight);
@@ -1627,17 +1636,67 @@ export class GameRenderer {
       emissiveIntensity: 0,
     });
     const sideSawBlades: THREE.Mesh[] = [];
+    const armOffsetX = vehicle.width * 0.5 + 0.16;
+    const bladeOffsetX = armOffsetX + 0.32;
     for (const sx of [-1, 1]) {
       const arm = new THREE.Mesh(armGeo, armMat);
-      arm.position.set(sx * 1.12, 0.56, 0);
+      arm.position.set(sx * armOffsetX, 0.56, 0);
       sideSawGroup.add(arm);
 
       const blade = new THREE.Mesh(sawBladeGeo, sideSawBladeMat);
-      blade.position.set(sx * 1.44, 0.56, 0);
+      blade.position.set(sx * bladeOffsetX, 0.56, 0);
       sideSawGroup.add(blade);
       sideSawBlades.push(blade);
     }
     bodyGroup.add(sideSawGroup);
+
+    // Optional automated twin-barrel roof turret on Truk's cab
+    let auxTurretPivot: THREE.Group | null = null;
+    let auxMuzzleFlash: THREE.Mesh | null = null;
+    if (config.hasAuxRoofTurret) {
+      auxTurretPivot = new THREE.Group();
+      auxTurretPivot.position.set(0, config.roofMountPos.y, config.roofMountPos.z);
+
+      const baseGeo = new THREE.CylinderGeometry(0.32, 0.38, 0.22, 10);
+      const baseMat = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        metalness: 0.72,
+        roughness: 0.35,
+      });
+      const baseMesh = new THREE.Mesh(baseGeo, baseMat);
+      auxTurretPivot.add(baseMesh);
+
+      const housingGeo = new THREE.BoxGeometry(0.48, 0.26, 0.56);
+      const housingMesh = new THREE.Mesh(housingGeo, baseMat);
+      housingMesh.position.set(0, 0.18, 0);
+      auxTurretPivot.add(housingMesh);
+
+      const barrelGeo = new THREE.CylinderGeometry(0.055, 0.065, 1.05, 8);
+      barrelGeo.rotateX(Math.PI / 2);
+      const barrelMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        metalness: 0.85,
+        roughness: 0.25,
+      });
+      for (const bx of [-0.14, 0.14]) {
+        const barrel = new THREE.Mesh(barrelGeo, barrelMat);
+        barrel.position.set(bx, 0.18, -0.62);
+        auxTurretPivot.add(barrel);
+      }
+
+      const auxFlashGeo = new THREE.OctahedronGeometry(0.24, 0);
+      const auxFlashMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(2.4, 1.8, 0.45),
+        toneMapped: false,
+      });
+      auxMuzzleFlash = new THREE.Mesh(auxFlashGeo, auxFlashMat);
+      auxMuzzleFlash.position.set(0, 0.18, -1.2);
+      auxMuzzleFlash.visible = false;
+      auxTurretPivot.add(auxMuzzleFlash);
+
+      bodyGroup.add(auxTurretPivot);
+      this.disposables.push(baseGeo, baseMat, housingGeo, barrelGeo, barrelMat, auxFlashGeo, auxFlashMat);
+    }
 
     const teslaGroup = new THREE.Group();
     teslaGroup.visible = false;
@@ -1655,15 +1714,16 @@ export class GameRenderer {
       toneMapped: false,
     });
     const teslaFallback = new THREE.Mesh(teslaFallbackGeo, teslaFallbackMat);
-    teslaFallback.position.set(0, 1.85, 1.12);
+    teslaFallback.position.set(0, config.roofMountPos.y + 0.3, config.roofMountPos.z);
     const teslaLight = new THREE.PointLight(0x06b6d4, 0, 7.5, 1.6);
-    teslaLight.position.set(0, 2.15, 1.12);
+    teslaLight.position.set(0, config.roofMountPos.y + 0.6, config.roofMountPos.z);
     teslaGroup.add(teslaFallback);
     teslaGroup.add(teslaLight);
     bodyGroup.add(teslaGroup);
 
     // Subtle ground ring shown only when multiple vehicles share the session (mabar spike)
-    const playerRingGeo = new THREE.RingGeometry(1.75, 2.02, 32);
+    const ringInner = Math.max(vehicle.width, vehicle.length) * 0.49;
+    const playerRingGeo = new THREE.RingGeometry(ringInner, ringInner + 0.28, 32);
     playerRingGeo.rotateX(-Math.PI / 2);
     const playerRingMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -1774,6 +1834,8 @@ export class GameRenderer {
       modelGroup: null,
       turretPivot: turretGroup,
       muzzleFlash,
+      auxTurretPivot,
+      auxMuzzleFlash,
       boostFlames: [flameLeft, flameRight],
       frontWheelPivots: [],
       wheelMeshes: [],
@@ -1804,8 +1866,8 @@ export class GameRenderer {
       lastTeslaLevel: 0,
     };
 
-    if (vehicle.typeId === 'van' && this.vanTemplate) {
-      this.attachVanModel(visual);
+    if (this.vehicleTemplates.has(vehicle.typeId)) {
+      this.attachVehicleModel(visual);
     }
     this.attachAutoWeaponModels(visual);
 
@@ -1926,6 +1988,15 @@ export class GameRenderer {
       this.activeVehicleIds.add(vehicle.id);
 
       let visual = this.vehicleVisuals.get(vehicle.id);
+      if (visual && visual.typeId !== vehicle.typeId) {
+        this.scene.remove(visual.root);
+        this.scene.remove(visual.torchRing);
+        for (let t = 0; t < visual.torchVisuals.length; t += 1) {
+          this.scene.remove(visual.torchVisuals[t]);
+        }
+        this.vehicleVisuals.delete(vehicle.id);
+        visual = undefined;
+      }
       if (!visual) {
         visual = this.createVehicleVisual(vehicle);
         this.vehicleVisuals.set(vehicle.id, visual);
@@ -1977,8 +2048,17 @@ export class GameRenderer {
         visual.muzzleFlash.scale.setScalar(s);
       }
 
+      if (visual.auxTurretPivot && visual.auxMuzzleFlash) {
+        visual.auxTurretPivot.rotation.y = vehicle.auxTurretAngle - vehicle.heading;
+        visual.auxMuzzleFlash.visible = vehicle.auxTurretFlashTimer > 0;
+        if (visual.auxMuzzleFlash.visible) {
+          const s = 0.82 + ((this.flamePulseTime * 48) % 0.5);
+          visual.auxMuzzleFlash.scale.setScalar(s);
+        }
+      }
+
       const fwdSpeed = vehicle.velocity.x * fwdX + vehicle.velocity.z * fwdZ;
-      visual.wheelSpin -= (fwdSpeed / VAN_WHEEL_RADIUS) * dt;
+      visual.wheelSpin -= (fwdSpeed / config.wheelRadius) * dt;
       for (let w = 0; w < visual.wheelMeshes.length; w += 1) {
         visual.wheelMeshes[w].visible = !inWater;
         visual.wheelMeshes[w].rotation.x = visual.wheelSpin;
@@ -2091,11 +2171,11 @@ export class GameRenderer {
           this.coilSparkTimer -= dt;
           if (this.coilSparkTimer <= 0) {
             this.coilSparkTimer = teslaLvl >= 5 ? 0.08 : 0.14;
-            const coilWorldX = vehicle.position.x - fwdX * 1.12;
-            const coilWorldZ = vehicle.position.z - fwdZ * 1.12;
+            const coilWorldX = vehicle.position.x - fwdX * config.roofMountPos.z;
+            const coilWorldZ = vehicle.position.z - fwdZ * config.roofMountPos.z;
             this.particles.emitCoilCrackle(
               coilWorldX,
-              vehRideY + 2.05,
+              vehRideY + config.roofMountPos.y + 0.5,
               coilWorldZ,
               teslaLvl,
             );

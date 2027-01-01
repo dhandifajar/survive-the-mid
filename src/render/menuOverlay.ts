@@ -7,8 +7,15 @@ import {
   type DifficultyId,
   type GamePhase,
 } from '../data/gameConfig';
+import {
+  DEFAULT_VEHICLE,
+  VEHICLES,
+  VEHICLE_ORDER,
+  type VehicleTypeId,
+} from '../data/vehicles';
 import type { SimulationState } from '../simulation/types';
 import { getUpgradeDisplaySummary } from '../simulation/world';
+import { HeroPosterAnimator } from './heroPosterAnimator';
 
 export function formatTimeMMSS(
   totalSeconds: number,
@@ -22,7 +29,12 @@ export function formatTimeMMSS(
 }
 
 export interface MenuOverlayCallbacks {
-  onStart: (difficulty: DifficultyId, durationMinutes: number) => void;
+  onStart: (
+    difficulty: DifficultyId,
+    durationMinutes: number,
+    vehicleType: VehicleTypeId,
+  ) => void;
+  onSelectVehicle?: (vehicleType: VehicleTypeId) => void;
   onStartCoopSpike?: () => void;
   onResume: () => void;
   onRestart: () => void;
@@ -163,6 +175,10 @@ export class MenuOverlay {
 
   private readonly difficultyBtns = new Map<DifficultyId, HTMLButtonElement>();
   private readonly difficultyHintEl: HTMLDivElement;
+  private readonly vehicleBtns = new Map<VehicleTypeId, HTMLButtonElement>();
+  private readonly vehicleHintEl: HTMLDivElement;
+  private readonly issueStampEl: HTMLDivElement;
+  private readonly heroAnimator: HeroPosterAnimator;
   private readonly durationBtns = new Map<number, HTMLButtonElement>();
   private readonly coopBtn: HTMLButtonElement | null = null;
   private readonly coopTitleEl: HTMLSpanElement | null = null;
@@ -184,6 +200,7 @@ export class MenuOverlay {
   private readonly resultBuildEl: HTMLDivElement;
 
   private selectedDifficulty: DifficultyId = DEFAULT_DIFFICULTY;
+  private selectedVehicle: VehicleTypeId = DEFAULT_VEHICLE;
   private selectedDuration: number = DEFAULT_DURATION_MINUTES;
   private lastPhase: GamePhase | null = null;
   private lastPauseKey = '';
@@ -242,7 +259,11 @@ export class MenuOverlay {
       withArrows: true,
       stagger: 0,
       onClick: () => {
-        callbacks.onStart(this.selectedDifficulty, this.selectedDuration);
+        callbacks.onStart(
+          this.selectedDifficulty,
+          this.selectedDuration,
+          this.selectedVehicle,
+        );
       },
     });
 
@@ -341,6 +362,37 @@ export class MenuOverlay {
     this.coopStatusEl.className = 'comic-coop-status';
     menuStack.appendChild(this.coopStatusEl);
 
+    // 2. Vehicle Selection Box Panel (Van / Pikap / Truk)
+    const vehPanel = document.createElement('div');
+    vehPanel.className = 'comic-box-panel is-gold tilt-c comic-slam-item';
+    vehPanel.style.setProperty('--stagger', '1');
+    const vehHead = document.createElement('div');
+    vehHead.className = 'comic-panel-head';
+    vehHead.innerHTML = `<span class="comic-btn-icon">${ICONS.gear}</span><span class="comic-panel-title">KENDARAAN!</span>`;
+    const vehRow = document.createElement('div');
+    vehRow.className = 'comic-chip-grid';
+    for (const vId of VEHICLE_ORDER) {
+      const vCfg = VEHICLES[vId];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `comic-stamp-chip is-vehicle is-${vId}`;
+      btn.textContent = vCfg.name.toUpperCase();
+      btn.addEventListener('click', () => {
+        this.selectedVehicle = vId;
+        this.syncSelectors();
+        callbacks.onSelectVehicle?.(vId);
+        btn.blur();
+      });
+      this.vehicleBtns.set(vId, btn);
+      vehRow.appendChild(btn);
+    }
+    this.vehicleHintEl = document.createElement('div');
+    this.vehicleHintEl.className = 'comic-panel-caption';
+    vehPanel.appendChild(vehHead);
+    vehPanel.appendChild(vehRow);
+    vehPanel.appendChild(this.vehicleHintEl);
+
+    menuStack.appendChild(vehPanel);
     menuStack.appendChild(diffPanel);
     menuStack.appendChild(durPanel);
     menuStack.appendChild(keysPanel);
@@ -363,6 +415,7 @@ export class MenuOverlay {
     const issueStamp = document.createElement('div');
     issueStamp.className = 'comic-issue-stamp';
     issueStamp.textContent = 'EDISI MALAM #01 · VAN SURVIVOR';
+    this.issueStampEl = issueStamp;
 
     const sfxBadge = document.createElement('div');
     sfxBadge.className = 'comic-sfx-burst';
@@ -397,6 +450,7 @@ export class MenuOverlay {
     posterFrame.appendChild(muzzleFlare);
     posterFrame.appendChild(heroImg);
     posterFrame.appendChild(narratorStrip);
+    this.heroAnimator = new HeroPosterAnimator(posterFrame);
     heroStage.appendChild(sunburst);
     heroStage.appendChild(posterFrame);
 
@@ -656,6 +710,10 @@ export class MenuOverlay {
     return this.selectedDifficulty;
   }
 
+  public getSelectedVehicle(): VehicleTypeId {
+    return this.selectedVehicle;
+  }
+
   public getSelectedDuration(): number {
     return this.selectedDuration;
   }
@@ -664,6 +722,7 @@ export class MenuOverlay {
     if (state.phase !== this.lastPhase) {
       this.lastPhase = state.phase;
       this.menuEl.classList.toggle('is-visible', state.phase === 'menu');
+      this.heroAnimator.setActive(state.phase === 'menu');
       this.pauseEl.classList.toggle('is-visible', state.phase === 'paused');
       this.resultEl.classList.toggle(
         'is-visible',
@@ -671,6 +730,7 @@ export class MenuOverlay {
       );
       if (state.phase === 'menu') {
         this.selectedDifficulty = state.difficulty;
+        this.selectedVehicle = state.selectedVehicleType;
         this.syncSelectors();
       }
       this.lastPauseKey = '';
@@ -724,6 +784,7 @@ export class MenuOverlay {
   }
 
   public dispose(): void {
+    this.heroAnimator.dispose();
     this.menuEl.removeEventListener('pointermove', this.onMenuPointerMoveBound);
     this.menuEl.removeEventListener('pointerleave', this.onMenuPointerLeaveBound);
     this.menuEl.remove();
@@ -772,6 +833,17 @@ export class MenuOverlay {
     for (const [diffId, btn] of this.difficultyBtns) {
       btn.classList.toggle('is-selected', diffId === this.selectedDifficulty);
     }
+    for (const [vId, btn] of this.vehicleBtns) {
+      btn.classList.toggle('is-selected', vId === this.selectedVehicle);
+    }
+    const vCfg = VEHICLES[this.selectedVehicle];
+    this.vehicleHintEl.textContent = `HP ${vCfg.maxHp} · Speed ${vCfg.maxSpeed.toFixed(1)} · ${vCfg.perkLabel}`;
+    this.issueStampEl.textContent =
+      this.selectedVehicle === 'truk'
+        ? 'EDISI MALAM #01 · TRUK BAJA'
+        : this.selectedVehicle === 'pikap'
+          ? 'EDISI MALAM #01 · PIKAP TURBO'
+          : 'EDISI MALAM #01 · VAN SURVIVOR';
     this.homeLayoutEl.dataset.difficulty = this.selectedDifficulty;
     this.dangerBadgeEl.className = `comic-danger-badge is-${this.selectedDifficulty}`;
     this.dangerBadgeEl.textContent =

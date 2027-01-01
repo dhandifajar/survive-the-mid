@@ -1,4 +1,5 @@
 import { Room, type Client } from '@colyseus/core';
+import { DEFAULT_VEHICLE, VEHICLES, type VehicleTypeId } from '../../src/data/vehicles';
 import {
   SPIKE_MAX_CLIENTS,
   type SpikeBulletSnapshot,
@@ -87,12 +88,18 @@ export class ConvoySpikeRoom extends Room {
     }, SIM_TICK_RATE);
   }
 
-  override onJoin(client: Client): void {
+  override onJoin(client: Client, options?: { vehicleType?: unknown }): void {
     const slot = this.allocateSlot();
     this.playerSlots.set(client.sessionId, slot);
 
+    const rawType = options?.vehicleType;
+    const vehicleType: VehicleTypeId =
+      typeof rawType === 'string' && rawType in VEHICLES
+        ? (rawType as VehicleTypeId)
+        : DEFAULT_VEHICLE;
+
     const spawnX = slot * 4.5 - 2.25;
-    const vehicle = createVehicle(client.sessionId, 'van', spawnX, 0, 'machine_gun');
+    const vehicle = createVehicle(client.sessionId, vehicleType, spawnX, 0, 'machine_gun');
     this.simState.vehicles.push(vehicle);
     this.commandMap.set(client.sessionId, {
       vehicleId: client.sessionId,
@@ -136,6 +143,7 @@ export class ConvoySpikeRoom extends Room {
   private broadcastSnapshot(): void {
     const vehicles: SpikeVehicleSnapshot[] = this.simState.vehicles.map((v) => ({
       id: v.id,
+      typeId: v.typeId,
       slot: this.playerSlots.get(v.id) ?? 0,
       x: v.position.x,
       z: v.position.z,
@@ -147,6 +155,8 @@ export class ConvoySpikeRoom extends Room {
       aimAngle: v.aimAngle,
       aimX: v.aimDir.x,
       aimZ: v.aimDir.z,
+      auxTurretAngle: v.auxTurretAngle,
+      auxTurretFlashTimer: v.auxTurretFlashTimer,
       isBoosting: v.isBoosting,
       boostRemaining: v.boostRemaining,
       boostCooldown: v.boostCooldown,
