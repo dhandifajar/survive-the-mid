@@ -1,3 +1,4 @@
+import { DIFFICULTIES } from '../data/gameConfig';
 import { MONSTERS, type MonsterTypeId } from '../data/monsters';
 import type { EnemyState, SimulationState } from './types';
 
@@ -39,6 +40,9 @@ export function spawnEnemy(
 ): boolean {
   const pool = state.enemies;
   const config = MONSTERS[typeId];
+  const diff = DIFFICULTIES[state.difficulty];
+  const hpMul = config.isBoss ? diff.bossHpMul : diff.enemyHpMul;
+  const scaledMaxHp = Math.max(1, Math.round(config.maxHp * hpMul));
 
   for (let i = 0; i < pool.length; i += 1) {
     const enemy = pool[i];
@@ -51,8 +55,8 @@ export function spawnEnemy(
       enemy.position.z = z;
       enemy.heading = 0;
       enemy.radius = config.radius;
-      enemy.hp = config.maxHp;
-      enemy.maxHp = config.maxHp;
+      enemy.hp = scaledMaxHp;
+      enemy.maxHp = scaledMaxHp;
       enemy.knockbackVx = 0;
       enemy.knockbackVz = 0;
       enemy.hitFlashTimer = 0;

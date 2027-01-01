@@ -1,3 +1,10 @@
+import {
+  DEFAULT_DIFFICULTY,
+  DEFAULT_DURATION_MINUTES,
+  DIFFICULTIES,
+  type DifficultyId,
+  type GamePhase,
+} from '../data/gameConfig';
 import { MAP_CONFIG } from '../data/map';
 import {
   ENEMY_POOL_SIZE,
@@ -514,18 +521,20 @@ function killEnemy(state: SimulationState, enemy: EnemyState): void {
   }
   state.killCount += 1;
 
+  const diff = DIFFICULTIES[state.difficulty];
   if (cfg.isBoss) {
     state.activeBossIndex = -1;
     state.hitstopTimer = Math.max(state.hitstopTimer, 0.05);
     state.screenShake = Math.max(state.screenShake, 0.52);
     emitVfx(state, 'slam', enemy.position.x, 0.8, enemy.position.z, 2.4);
+    const orbXp = Math.max(1, Math.round(WAVE1_CONFIG.bossDropOrbValue * diff.xpMul));
     for (let i = 0; i < WAVE1_CONFIG.bossDropOrbCount; i += 1) {
       const a = (i * Math.PI * 2) / WAVE1_CONFIG.bossDropOrbCount;
       spawnOrMergeXpOrb(
         state,
         enemy.position.x + Math.cos(a) * 1.4,
         enemy.position.z + Math.sin(a) * 1.4,
-        WAVE1_CONFIG.bossDropOrbValue,
+        orbXp,
       );
     }
   } else {
@@ -537,7 +546,8 @@ function killEnemy(state: SimulationState, enemy: EnemyState): void {
       enemy.position.z,
       cfg.mass >= 4 ? 1.6 : 1.0,
     );
-    spawnOrMergeXpOrb(state, enemy.position.x, enemy.position.z, cfg.xpValue);
+    const orbXp = Math.max(1, Math.round(cfg.xpValue * diff.xpMul));
+    spawnOrMergeXpOrb(state, enemy.position.x, enemy.position.z, orbXp);
   }
 }
 
@@ -549,6 +559,30 @@ export function spawnMiniBossNow(state: SimulationState): boolean {
     findNearestLivingVehicle(state.vehicles, 0, 0) ?? state.vehicles[0];
   if (!anchor) {
     return false;
+  }
+  if (state.activeEnemyCount >= ENEMY_POOL_SIZE) {
+    const enemies = state.enemies;
+    let farthestIdx = -1;
+    let farthestDistSq = -1;
+    for (let i = 0; i < enemies.length; i += 1) {
+      const e = enemies[i];
+      if (!e.active || MONSTERS[e.typeId].isBoss) {
+        continue;
+      }
+      const dx = e.position.x - anchor.position.x;
+      const dz = e.position.z - anchor.position.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > farthestDistSq) {
+        farthestDistSq = distSq;
+        farthestIdx = i;
+      }
+    }
+    if (farthestIdx !== -1) {
+      const victim = enemies[farthestIdx];
+      victim.active = false;
+      victim.telegraphIndex = -1;
+      state.activeEnemyCount = Math.max(0, state.activeEnemyCount - 1);
+    }
   }
   const angle = anchor.heading;
   const dist = 16;
@@ -627,8 +661,12 @@ export function createSimulationState(): SimulationState {
   const vehicles = [createVehicle('local-1', 'van', 0, 0, 'machine_gun')];
   const chunkMap = createChunkMap(MAP_CONFIG.defaultSeed);
   syncActiveChunks(chunkMap, vehicles);
+  const defaultDiff = DIFFICULTIES[DEFAULT_DIFFICULTY];
 
   return {
+    phase: 'menu',
+    difficulty: DEFAULT_DIFFICULTY,
+    targetDurationSec: DEFAULT_DURATION_MINUTES * 60,
     elapsedTime: 0,
     rngState: 0x5f3759df,
     vehicles,
@@ -636,7 +674,10 @@ export function createSimulationState(): SimulationState {
     activeBulletCount: 0,
     enemies: createEnemyPool(ENEMY_POOL_SIZE),
     activeEnemyCount: 0,
-    targetEnemyCount: SPAWN_CONFIG.defaultTargetCount,
+    targetEnemyCount: Math.max(
+      1,
+      Math.round(SPAWN_CONFIG.defaultTargetCount * defaultDiff.targetCountMul),
+    ),
     spawnTimer: 0,
     killCount: 0,
     nextEnemyUid: 1,
@@ -771,6 +812,45 @@ export function resetPrototypeRun(state: SimulationState): void {
   state.isPausedForLevelUp = false;
   state.rerollsRemaining = INITIAL_REROLLS;
   state.levelUpChoices = [];
+  const diff = DIFFICULTIES[state.difficulty];
+  state.targetEnemyCount = clamp(
+    Math.round(SPAWN_CONFIG.defaultTargetCount * diff.targetCountMul),
+    1,
+    ENEMY_POOL_SIZE,
+  );
+  state.phase = 'playing';
+}
+
+export function startRun(
+  state: SimulationState,
+  difficulty: DifficultyId,
+  durationMinutes: number,
+): void {
+  state.difficulty = difficulty;
+  state.targetDurationSec = Math.max(60, Math.round(durationMinutes * 60));
+  resetPrototypeRun(state);
+}
+
+export function setGamePhase(
+  state: SimulationState,
+  phase: GamePhase,
+): void {
+  state.phase = phase;
+}
+
+export function togglePauseRun(state: SimulationState): boolean {
+  if (state.isPausedForLevelUp) {
+    return false;
+  }
+  if (state.phase === 'playing') {
+    state.phase = 'paused';
+    return true;
+  }
+  if (state.phase === 'paused') {
+    state.phase = 'playing';
+    return true;
+  }
+  return false;
 }
 
 function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): void {
@@ -845,9 +925,10 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
       }
     }
   } else {
+    const diff = DIFFICULTIES[state.difficulty];
     state.spawnTimer -= dt;
     if (state.spawnTimer <= 0) {
-      state.spawnTimer = SPAWN_CONFIG.normalSpawnInterval;
+      state.spawnTimer = SPAWN_CONFIG.normalSpawnInterval / diff.spawnRateMul;
       const angle = nextRandom(state) * Math.PI * 2;
       const dist = minR + nextRandom(state) * (maxR - minR);
       const sx = anchor.position.x + Math.cos(angle) * dist;
@@ -860,8 +941,9 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
 
 function executeBossSlam(state: SimulationState, boss: EnemyState): void {
   const cfg = MONSTERS[boss.typeId];
+  const diff = DIFFICULTIES[state.difficulty];
   const radius = cfg.slamRadius ?? 6.5;
-  const dmgBase = cfg.slamDamage ?? 28;
+  const dmgBase = (cfg.slamDamage ?? 28) * diff.enemyDamageMul;
   const radSq = radius * radius;
 
   emitVfx(state, 'slam', boss.position.x, 0.35, boss.position.z, 2.2);
@@ -880,7 +962,7 @@ function executeBossSlam(state: SimulationState, boss: EnemyState): void {
       Math.cos(a) * ringSpeed,
       Math.sin(a) * ringSpeed,
       0.52,
-      Math.round((cfg.projectileDamage ?? 16) * 0.85),
+      Math.round((cfg.projectileDamage ?? 16) * 0.85 * diff.enemyDamageMul),
       2.4,
       true,
     );
@@ -965,6 +1047,7 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
     }
 
     const eCfg = MONSTERS[enemy.typeId];
+    const diff = DIFFICULTIES[state.difficulty];
     const target = findNearestLivingVehicle(
       vehicles,
       enemy.position.x,
@@ -1009,7 +1092,7 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
             dx * inv * pSpeed,
             dz * inv * pSpeed,
             eCfg.projectileRadius ?? 0.42,
-            eCfg.projectileDamage ?? 11,
+            Math.round((eCfg.projectileDamage ?? 11) * diff.enemyDamageMul),
             2.6,
             false,
           );
@@ -1081,7 +1164,7 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
                 Math.cos(a) * pSpeed,
                 Math.sin(a) * pSpeed,
                 eCfg.projectileRadius ?? 0.55,
-                eCfg.projectileDamage ?? 16,
+                Math.round((eCfg.projectileDamage ?? 16) * diff.enemyDamageMul),
                 2.8,
                 true,
               );
@@ -1100,8 +1183,9 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
         const invDist = 1 / Math.sqrt(distSq);
         const dirX = dx * invDist;
         const dirZ = dz * invDist;
-        enemy.position.x += dirX * eCfg.speed * speedMul * dt;
-        enemy.position.z += dirZ * eCfg.speed * speedMul * dt;
+        const eSpeed = eCfg.speed * diff.enemySpeedMul * speedMul;
+        enemy.position.x += dirX * eSpeed * dt;
+        enemy.position.z += dirZ * eSpeed * dt;
         enemy.heading = Math.atan2(-dirX, -dirZ);
       }
     }
@@ -1324,7 +1408,11 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
       }
 
       if (v.damageCooldown <= 0) {
-        const taken = Math.max(1, eCfg.contactDamage * (1 - dmgReduction));
+        const diff = DIFFICULTIES[state.difficulty];
+        const taken = Math.max(
+          1,
+          eCfg.contactDamage * diff.enemyDamageMul * (1 - dmgReduction),
+        );
         v.hp = Math.max(0, v.hp - taken);
         v.damageCooldown = vCfg.damageCooldown;
         v.hitFlashTimer = 0.16;
@@ -1436,7 +1524,7 @@ export function stepSimulation(
   commands: readonly VehicleCommand[],
   dt: number,
 ): void {
-  if (state.isPausedForLevelUp) {
+  if (state.phase !== 'playing' || state.isPausedForLevelUp) {
     return;
   }
 
@@ -1732,4 +1820,23 @@ export function stepSimulation(
 
   stepBullets(state, dt);
   stepEnemiesAndCollisions(state, dt);
+
+  let anyAlive = false;
+  for (let i = 0; i < state.vehicles.length; i += 1) {
+    if (!state.vehicles[i].destroyed) {
+      anyAlive = true;
+      break;
+    }
+  }
+  if (!anyAlive) {
+    state.isPausedForLevelUp = false;
+    state.pendingLevelUps = 0;
+    state.levelUpChoices = [];
+    state.phase = 'defeat';
+  } else if (state.elapsedTime >= state.targetDurationSec) {
+    state.isPausedForLevelUp = false;
+    state.pendingLevelUps = 0;
+    state.levelUpChoices = [];
+    state.phase = 'victory';
+  }
 }

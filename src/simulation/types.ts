@@ -1,3 +1,4 @@
+import type { DifficultyId, GamePhase } from '../data/gameConfig';
 import type { MonsterTypeId } from '../data/monsters';
 import type {
   AutoWeaponId,
@@ -169,6 +170,9 @@ export interface EnemyState {
 }
 
 export interface SimulationState {
+  phase: GamePhase;
+  difficulty: DifficultyId;
+  targetDurationSec: number;
   elapsedTime: number;
   rngState: number;
   vehicles: VehicleState[];

@@ -1,4 +1,5 @@
 import './style.css';
+import type { DifficultyId } from './data/gameConfig';
 import { VEHICLES } from './data/vehicles';
 import { InputManager } from './input/inputManager';
 import { AutoToggle } from './render/autoToggle';
@@ -7,6 +8,7 @@ import { FpsCounter } from './render/fpsCounter';
 import { GameRenderer } from './render/gameRenderer';
 import { GpuWarning } from './render/gpuWarning';
 import { LevelUpModal } from './render/levelUpModal';
+import { MenuOverlay } from './render/menuOverlay';
 import { StressControls } from './render/stressControls';
 import type { Vec2 } from './simulation/types';
 import {
@@ -14,9 +16,12 @@ import {
   createSimulationState,
   rerollLevelUpChoices,
   resetPrototypeRun,
+  setGamePhase,
   setTargetEnemyCount,
   spawnMiniBossNow,
+  startRun,
   stepSimulation,
+  togglePauseRun,
 } from './simulation/world';
 
 const container = document.getElementById('app');
@@ -25,6 +30,8 @@ if (!container) {
 }
 
 const state = createSimulationState();
+container.dataset.phase = state.phase;
+
 const gameRenderer = new GameRenderer(container);
 const rendererInfo = gameRenderer.getRendererInfo();
 const isSoftwareGpu =
@@ -36,10 +43,37 @@ if (isSoftwareGpu) {
 }
 
 const fpsCounter = new FpsCounter(container);
+let stressControls: StressControls | null = null;
+
+const handleStart = (difficulty: DifficultyId, durationMinutes: number) => {
+  startRun(state, difficulty, durationMinutes);
+  stressControls?.setActiveCount(state.targetEnemyCount);
+};
 const handleRestart = () => {
   resetPrototypeRun(state);
+  stressControls?.setActiveCount(state.targetEnemyCount);
 };
-const driveHud = new DriveHud(container, handleRestart);
+const handleTogglePause = () => {
+  togglePauseRun(state);
+};
+const handleReturnToMenu = () => {
+  resetPrototypeRun(state);
+  setGamePhase(state, 'menu');
+  stressControls?.setActiveCount(state.targetEnemyCount);
+};
+
+const driveHud = new DriveHud(container, handleTogglePause);
+const menuOverlay = new MenuOverlay(container, {
+  onStart: handleStart,
+  onResume: () => {
+    if (state.phase === 'paused') {
+      setGamePhase(state, 'playing');
+    }
+  },
+  onRestart: handleRestart,
+  onReturnToMenu: handleReturnToMenu,
+});
+menuOverlay.update(state);
 new GpuWarning(container, rendererInfo);
 
 let autoToggle: AutoToggle | null = null;
@@ -53,7 +87,7 @@ const inputManager = new InputManager(
 autoToggle = new AutoToggle(container, inputManager.getAutoMode(), () =>
   inputManager.toggleAutoMode(),
 );
-new StressControls(
+stressControls = new StressControls(
   container,
   state.targetEnemyCount,
   gameRenderer.isHighVfx(),
@@ -79,13 +113,28 @@ const levelUpModal = new LevelUpModal(
 );
 
 window.addEventListener('keydown', (event) => {
-  if (
-    event.code === 'Enter' &&
-    !event.repeat &&
-    state.vehicles[0]?.destroyed &&
-    !state.isPausedForLevelUp
-  ) {
-    handleRestart();
+  if (event.repeat) {
+    return;
+  }
+  if (event.code === 'Escape' || event.code === 'KeyP') {
+    if (state.phase === 'playing' || state.phase === 'paused') {
+      event.preventDefault();
+      handleTogglePause();
+    }
+  } else if (event.code === 'Enter') {
+    if (document.activeElement instanceof HTMLButtonElement) {
+      return;
+    }
+    if (state.phase === 'menu') {
+      event.preventDefault();
+      handleStart(
+        menuOverlay.getSelectedDifficulty(),
+        menuOverlay.getSelectedDuration(),
+      );
+    } else if (state.phase === 'victory' || state.phase === 'defeat') {
+      event.preventDefault();
+      handleRestart();
+    }
   }
 });
 
@@ -93,31 +142,39 @@ const projectAim = (clientX: number, clientY: number, out: Vec2): boolean =>
   gameRenderer.screenToAimPlane(clientX, clientY, out);
 
 let lastTime = performance.now();
+let lastPhase = state.phase;
 
 function loop(now: number): void {
   const rawDt = (now - lastTime) / 1000;
   lastTime = now;
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
 
-  inputManager.setPaused(state.isPausedForLevelUp);
+  const isSimFrozen = state.phase !== 'playing' || state.isPausedForLevelUp;
+  inputManager.setPaused(isSimFrozen);
 
   const primary = state.vehicles[0];
-  if (primary && !state.isPausedForLevelUp) {
+  if (primary && !isSimFrozen) {
     inputManager.update(primary.position, projectAim);
   }
 
   stepSimulation(state, inputManager.getCommands(), dt);
-  gameRenderer.render(
-    state,
-    state.isPausedForLevelUp ? 0 : dt,
-    inputManager.getAimWorldPoint(),
-  );
+
+  if (state.phase !== lastPhase) {
+    lastPhase = state.phase;
+    container!.dataset.phase = state.phase;
+  }
+
+  // Keep subtle ambient animation running on the main menu (dt for fireflies/fog)
+  const renderDt =
+    state.phase === 'menu' ? dt * 0.65 : isSimFrozen ? 0 : dt;
+  gameRenderer.render(state, renderDt, inputManager.getAimWorldPoint());
   fpsCounter.update(
     rawDt,
     gameRenderer.getDrawCalls(),
     state.activeEnemyCount,
   );
   levelUpModal.update(state);
+  menuOverlay.update(state);
 
   if (primary) {
     const config = VEHICLES[primary.typeId];

@@ -176,6 +176,25 @@ export class TouchControls {
     return true;
   }
 
+  public resetInput(): void {
+    this.joystickPointerId = null;
+    this.aimPointerId = null;
+    this.boostPointerId = null;
+    this.reloadPointerId = null;
+    this._moveX = 0;
+    this._moveZ = 0;
+    this._aimActive = false;
+    this._aimFiring = false;
+    this._boostPressed = false;
+    this.reloadQueued = false;
+    this.joystickZone.classList.remove('is-dragging');
+    this.aimZone.classList.remove('is-dragging');
+    this.boostBtn.classList.remove('is-pressed');
+    this.reloadBtn.classList.remove('is-pressed');
+    this.joystickKnob.style.transform = 'translate3d(0px, 0px, 0px)';
+    this.aimKnob.style.transform = 'translate3d(0px, 0px, 0px)';
+  }
+
   public setBoostState(isBoosting: boolean, cooldownRatio: number): void {
     const rounded = Math.round(cooldownRatio * 20);
     const key = `${isBoosting ? 1 : 0}:${rounded}`;

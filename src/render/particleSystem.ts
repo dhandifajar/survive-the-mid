@@ -369,6 +369,14 @@ export class ParticleSystem {
     this.fireflyMat.opacity = 0.65 + Math.sin(elapsed * 2.2) * 0.18;
   }
 
+  public clear(): void {
+    for (let i = 0; i < this.particles.length; i += 1) {
+      this.particles[i].active = false;
+    }
+    this.mesh.count = 0;
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
   public setAmbientVisible(visible: boolean): void {
     this.fireflies.visible = visible;
   }

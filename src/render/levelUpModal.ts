@@ -123,7 +123,10 @@ export class LevelUpModal {
   }
 
   public update(state: Readonly<SimulationState>): void {
-    const open = state.isPausedForLevelUp && state.levelUpChoices.length > 0;
+    const open =
+      state.phase === 'playing' &&
+      state.isPausedForLevelUp &&
+      state.levelUpChoices.length > 0;
     if (open !== this.isOpen) {
       this.isOpen = open;
       this.overlay.classList.toggle('is-visible', open);

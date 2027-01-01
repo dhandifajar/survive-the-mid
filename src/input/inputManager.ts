@@ -72,14 +72,14 @@ export class InputManager {
     this.touchControls = new TouchControls(container);
 
     this.onKeyDownBound = (event) => {
+      if (this.paused) {
+        return;
+      }
       if (PREVENT_DEFAULT_CODES.has(event.code)) {
         event.preventDefault();
       }
       if (TRACKED_CODES.has(event.code)) {
         this.keys.add(event.code);
-      }
-      if (this.paused) {
-        return;
       }
       if (event.code === 'KeyR' && !event.repeat) {
         this.reloadQueued = true;
@@ -110,7 +110,8 @@ export class InputManager {
         (target &&
           (target.closest('button') ||
             target.closest('#touch-controls') ||
-            target.closest('#level-up-modal')))
+            target.closest('#level-up-modal') ||
+            target.closest('.paper-overlay')))
       ) {
         return;
       }
@@ -151,8 +152,18 @@ export class InputManager {
     }
     this.paused = paused;
     if (paused) {
+      this.touchControls.resetInput();
+      this.keys.clear();
       this.mouseFiring = false;
       this.reloadQueued = false;
+      for (let i = 0; i < this.commands.length; i += 1) {
+        const cmd = this.commands[i];
+        cmd.moveX = 0;
+        cmd.moveZ = 0;
+        cmd.firing = false;
+        cmd.boost = false;
+        cmd.reload = false;
+      }
     }
   }
 

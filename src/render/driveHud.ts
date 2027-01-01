@@ -1,16 +1,20 @@
+import { DIFFICULTIES } from '../data/gameConfig';
 import { MONSTERS } from '../data/monsters';
 import { VEHICLES } from '../data/vehicles';
 import { PRIMARY_WEAPONS } from '../data/weapons';
 import type { SimulationState, VehicleState } from '../simulation/types';
 import { getUpgradeDisplaySummary } from '../simulation/world';
+import { formatTimeMMSS } from './menuOverlay';
 
 export class DriveHud {
   private readonly element: HTMLDivElement;
   private readonly vehicleNameEl: HTMLSpanElement;
   private readonly mudBadgeEl: HTMLSpanElement;
   private readonly killBadgeEl: HTMLSpanElement;
+  private readonly topCenterDock: HTMLDivElement;
   private readonly xpHud: HTMLDivElement;
   private readonly xpLevelText: HTMLSpanElement;
+  private readonly timerText: HTMLSpanElement;
   private readonly xpValueText: HTMLSpanElement;
   private readonly xpFill: HTMLDivElement;
   private readonly buildStrip: HTMLDivElement;
@@ -18,6 +22,9 @@ export class DriveHud {
   private readonly bossNameText: HTMLSpanElement;
   private readonly bossHpText: HTMLSpanElement;
   private readonly bossHpFill: HTMLDivElement;
+  private readonly pauseButton: HTMLButtonElement;
+  private readonly onPausePointerDownBound: (event: PointerEvent) => void;
+  private readonly onPauseClickBound: () => void;
   private readonly hpStatus: HTMLSpanElement;
   private readonly hpFill: HTMLDivElement;
   private readonly speedValue: HTMLSpanElement;
@@ -27,17 +34,13 @@ export class DriveHud {
   private readonly ammoFill: HTMLDivElement;
   private readonly hint: HTMLDivElement;
 
-  private readonly destroyedOverlay: HTMLDivElement;
-  private readonly destroyedStats: HTMLParagraphElement;
-  private readonly restartButton: HTMLButtonElement;
-  private readonly onRestartClickBound: () => void;
-
   private lastVehicleName = '';
   private lastInMud = false;
   private lastHpText = '';
   private lastHpFillKey = '';
   private lastSpeedText = '';
   private lastKillText = '';
+  private lastTimerKey = '';
   private lastBoostText = '';
   private lastBoostFillKey = '';
   private lastAmmoText = '';
@@ -45,10 +48,13 @@ export class DriveHud {
   private lastXpKey = '';
   private lastBuildKey = '';
   private lastBossKey = '';
-  private lastDestroyedVisible = false;
 
-  constructor(container: HTMLElement, onRestart: () => void) {
-    // Top-center XP & build HUD
+  constructor(container: HTMLElement, onPause: () => void) {
+    // Top-center stacked dock (XP bar + optional Boss HP bar)
+    this.topCenterDock = document.createElement('div');
+    this.topCenterDock.id = 'top-center-dock';
+
+    // Top-center XP, countdown timer & build HUD
     this.xpHud = document.createElement('div');
     this.xpHud.id = 'xp-hud';
 
@@ -57,10 +63,14 @@ export class DriveHud {
     this.xpLevelText = document.createElement('span');
     this.xpLevelText.className = 'xp-level';
     this.xpLevelText.textContent = 'LV 1';
+    this.timerText = document.createElement('span');
+    this.timerText.className = 'hud-timer';
+    this.timerText.textContent = '10:00';
     this.xpValueText = document.createElement('span');
     this.xpValueText.className = 'xp-value';
     this.xpValueText.textContent = '0 / 10 XP';
     xpRow.appendChild(this.xpLevelText);
+    xpRow.appendChild(this.timerText);
     xpRow.appendChild(this.xpValueText);
 
     const xpTrack = document.createElement('div');
@@ -76,9 +86,9 @@ export class DriveHud {
     this.xpHud.appendChild(xpRow);
     this.xpHud.appendChild(xpTrack);
     this.xpHud.appendChild(this.buildStrip);
-    container.appendChild(this.xpHud);
+    this.topCenterDock.appendChild(this.xpHud);
 
-    // Boss HP bar
+    // Boss HP bar (stacked cleanly beneath XP HUD)
     this.bossHud = document.createElement('div');
     this.bossHud.id = 'boss-hp-hud';
     const bossRow = document.createElement('div');
@@ -98,7 +108,8 @@ export class DriveHud {
     bossTrack.appendChild(this.bossHpFill);
     this.bossHud.appendChild(bossRow);
     this.bossHud.appendChild(bossTrack);
-    container.appendChild(this.bossHud);
+    this.topCenterDock.appendChild(this.bossHud);
+    container.appendChild(this.topCenterDock);
 
     // Top-right Vehicle status card (Nusantara theme)
     this.element = document.createElement('div');
@@ -118,12 +129,34 @@ export class DriveHud {
     titleLeft.appendChild(this.vehicleNameEl);
     titleLeft.appendChild(this.mudBadgeEl);
 
+    const headerRight = document.createElement('div');
+    headerRight.className = 'drive-hud-actions';
+
     this.killBadgeEl = document.createElement('span');
     this.killBadgeEl.className = 'kill-badge';
     this.killBadgeEl.textContent = '☠ 0';
 
+    this.pauseButton = document.createElement('button');
+    this.pauseButton.type = 'button';
+    this.pauseButton.className = 'hud-pause-btn';
+    this.pauseButton.title = 'Jeda (Esc)';
+    this.pauseButton.textContent = 'II';
+    this.onPausePointerDownBound = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    this.onPauseClickBound = () => {
+      onPause();
+      this.pauseButton.blur();
+    };
+    this.pauseButton.addEventListener('pointerdown', this.onPausePointerDownBound);
+    this.pauseButton.addEventListener('click', this.onPauseClickBound);
+
+    headerRight.appendChild(this.killBadgeEl);
+    headerRight.appendChild(this.pauseButton);
+
     headerRow.appendChild(titleLeft);
-    headerRow.appendChild(this.killBadgeEl);
+    headerRow.appendChild(headerRight);
 
     const hpRow = document.createElement('div');
     hpRow.className = 'drive-hud-row';
@@ -201,38 +234,8 @@ export class DriveHud {
     this.hint = document.createElement('div');
     this.hint.id = 'controls-hint';
     this.hint.textContent =
-      'WASD: Setir · Klik: Tembak · R: Reload · Spasi: Boost · T: Auto';
+      'WASD: Setir · Klik: Tembak · R: Reload · Spasi: Boost · T: Auto · Esc: Jeda';
     container.appendChild(this.hint);
-
-    this.destroyedOverlay = document.createElement('div');
-    this.destroyedOverlay.id = 'destroyed-overlay';
-
-    const card = document.createElement('div');
-    card.className = 'destroyed-card';
-    const crest = document.createElement('div');
-    crest.className = 'destroyed-crest';
-    crest.textContent = '◆ MALAM BERAKHIR ◆';
-    const title = document.createElement('h2');
-    title.textContent = 'KENDARAAN HANCUR';
-    this.destroyedStats = document.createElement('p');
-    this.destroyedStats.textContent = 'Monster dikalahkan: 0';
-    this.restartButton = document.createElement('button');
-    this.restartButton.type = 'button';
-    this.restartButton.className = 'destroyed-restart-btn';
-    this.restartButton.textContent = 'BANGKIT LAGI (Enter)';
-
-    this.onRestartClickBound = () => {
-      onRestart();
-      this.restartButton.blur();
-    };
-    this.restartButton.addEventListener('click', this.onRestartClickBound);
-
-    card.appendChild(crest);
-    card.appendChild(title);
-    card.appendChild(this.destroyedStats);
-    card.appendChild(this.restartButton);
-    this.destroyedOverlay.appendChild(card);
-    container.appendChild(this.destroyedOverlay);
   }
 
   public update(
@@ -252,6 +255,21 @@ export class DriveHud {
     if (vehicle.inMud !== this.lastInMud) {
       this.lastInMud = vehicle.inMud;
       this.mudBadgeEl.classList.toggle('is-visible', vehicle.inMud);
+    }
+
+    const remainingCeil = Math.min(
+      state.targetDurationSec,
+      Math.ceil(Math.max(0, state.targetDurationSec - state.elapsedTime)),
+    );
+    const diffLabel = DIFFICULTIES[state.difficulty].label.toUpperCase();
+    const timerUrgency =
+      remainingCeil <= 30 ? 'is-critical' : remainingCeil <= 60 ? 'is-warn' : '';
+    const timerKey = `${remainingCeil}:${diffLabel}:${timerUrgency}`;
+    if (timerKey !== this.lastTimerKey) {
+      this.lastTimerKey = timerKey;
+      this.timerText.textContent = formatTimeMMSS(remainingCeil, 'floor');
+      this.timerText.title = `Kesulitan: ${diffLabel}`;
+      this.timerText.className = `hud-timer ${timerUrgency}`.trim();
     }
 
     const xpPercent =
@@ -353,7 +371,6 @@ export class DriveHud {
     if (killText !== this.lastKillText) {
       this.lastKillText = killText;
       this.killBadgeEl.textContent = killText;
-      this.destroyedStats.textContent = `Level ${state.level} · Monster dikalahkan: ${killCount}`;
     }
 
     let boostText = 'SIAP';
@@ -419,19 +436,13 @@ export class DriveHud {
       this.ammoFill.className = `ammo-bar-fill ${ammoClass}`.trim();
       this.ammoFill.style.width = `${ammoPercent}%`;
     }
-
-    if (vehicle.destroyed !== this.lastDestroyedVisible) {
-      this.lastDestroyedVisible = vehicle.destroyed;
-      this.destroyedOverlay.classList.toggle('is-visible', vehicle.destroyed);
-    }
   }
 
   public dispose(): void {
-    this.restartButton.removeEventListener('click', this.onRestartClickBound);
-    this.xpHud.remove();
-    this.bossHud.remove();
+    this.pauseButton.removeEventListener('pointerdown', this.onPausePointerDownBound);
+    this.pauseButton.removeEventListener('click', this.onPauseClickBound);
+    this.topCenterDock.remove();
     this.element.remove();
     this.hint.remove();
-    this.destroyedOverlay.remove();
   }
 }

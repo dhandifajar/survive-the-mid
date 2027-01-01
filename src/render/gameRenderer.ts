@@ -326,6 +326,7 @@ export class GameRenderer {
   private currentAimShiftZ = 0;
   private flamePulseTime = 0;
   private lastVfxSeq = 0;
+  private lastRenderedElapsed = 0;
   private boostDustTimer = 0;
   private highVfxEnabled = true;
   private disposed = false;
@@ -1428,10 +1429,21 @@ export class GameRenderer {
     this.activeVehicleIds.clear();
     this.flamePulseTime += dt;
 
-    // Reset last VFX cursor if run was reset
-    if (state.vfxSeq < this.lastVfxSeq) {
+    // Reset last VFX cursor & transient visuals when run resets (elapsedTime drops)
+    if (state.elapsedTime < this.lastRenderedElapsed) {
+      this.particles.clear();
+      this.cameraInitialized = false;
+      this.lastVfxSeq = state.vfxSeq;
+      this.boostDustTimer = 0;
+      this.lastBulletTier = 0;
+      for (const visual of this.vehicleVisuals.values()) {
+        visual.lastSawLevel = 0;
+        visual.lastTorchLevel = 0;
+      }
+    } else if (state.vfxSeq < this.lastVfxSeq) {
       this.lastVfxSeq = 0;
     }
+    this.lastRenderedElapsed = state.elapsedTime;
     this.consumeVfxEvents(state);
 
     for (let i = 0; i < state.vehicles.length; i += 1) {
@@ -1950,6 +1962,11 @@ export class GameRenderer {
       this.camera.position.set(focusX, offsetY, focusZ + offsetZ);
       this.camera.lookAt(focusX, 0, focusZ);
 
+      this.reticleMesh.visible =
+        state.phase === 'playing' &&
+        !state.isPausedForLevelUp &&
+        !primary.destroyed;
+
       if (this.reticleAutoActive !== primary.autoMode) {
         this.reticleAutoActive = primary.autoMode;
         this.reticleMaterial.color.setHex(
@@ -1984,9 +2001,11 @@ export class GameRenderer {
       this.faintGrid.position.set(snapX, 0.01, snapZ);
 
       this.updateForestProps(state, primary.position.x, primary.position.z);
+    } else {
+      this.reticleMesh.visible = false;
     }
 
-    this.particles.update(dt, elapsed, focusX, focusZ);
+    this.particles.update(dt, this.flamePulseTime, focusX, focusZ);
 
     if (this.highVfxEnabled) {
       this.composer.render();
