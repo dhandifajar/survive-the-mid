@@ -24,6 +24,8 @@ const SVG_ICONS: Record<UpgradeId, string> = {
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19a7.5 7.5 0 1 1 6-3"/><path d="M12 12l4.8-3.8"/><path d="M4 19h16"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><path d="M7.5 7.5l1.4 1.4M12 4.5v2"/></svg>',
 };
 
+const ROMAN_LEVELS = ['', 'I', 'II', 'III', 'IV', 'V'];
+
 const DICE_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1" fill="currentColor"/></svg>';
 
@@ -175,7 +177,16 @@ export class LevelUpModal {
       const inner = document.createElement('div');
       inner.className = 'tarot-inner';
 
-      // Top parchment title ribbon (Inscryption / Lovecraftian tarot style)
+      // Woodblock corner filigree marks
+      const cornerNames = ['tl', 'tr', 'bl', 'br'];
+      for (let c = 0; c < cornerNames.length; c += 1) {
+        const corner = document.createElement('span');
+        corner.className = `tarot-corner ${cornerNames[c]}`;
+        corner.setAttribute('aria-hidden', 'true');
+        inner.appendChild(corner);
+      }
+
+      // Top parchment title header with matte rubber-ink stamp
       const ribbon = document.createElement('div');
       ribbon.className = 'tarot-ribbon';
 
@@ -183,18 +194,18 @@ export class LevelUpModal {
       nameEl.className = 'tarot-name';
       nameEl.textContent = choice.name;
 
-      const badge = document.createElement('span');
-      badge.className = `tarot-seal${isNew ? ' is-new' : ''}${isMax ? ' is-max' : ''}`;
-      badge.textContent = isMax
+      const stamp = document.createElement('span');
+      stamp.className = `tarot-stamp${isNew ? ' is-new' : ''}${isMax ? ' is-max' : ''}`;
+      stamp.textContent = isMax
         ? 'MAX'
         : isNew
           ? 'BARU'
-          : `Lv ${choice.nextLevel}`;
+          : `LV ${ROMAN_LEVELS[choice.nextLevel] ?? choice.nextLevel}`;
 
       ribbon.appendChild(nameEl);
-      ribbon.appendChild(badge);
+      ribbon.appendChild(stamp);
 
-      // Ornate central occult art window
+      // Faded spot-color woodcut art window with dark charcoal-ink emblem
       const artBox = document.createElement('div');
       artBox.className = `tarot-art is-${choice.category}`;
 
@@ -202,10 +213,10 @@ export class LevelUpModal {
       catMini.className = 'tarot-art-cat';
       catMini.textContent =
         choice.category === 'primary'
-          ? 'UTAMA'
+          ? '— UTAMA —'
           : choice.category === 'auto'
-            ? 'OTOMATIS'
-            : 'PASIF';
+            ? '— OTOMATIS —'
+            : '— PASIF —';
 
       const iconWrap = document.createElement('div');
       iconWrap.className = 'tarot-art-icon';
@@ -228,7 +239,7 @@ export class LevelUpModal {
       artBox.appendChild(iconWrap);
       artBox.appendChild(pips);
 
-      // Bottom antique parchment scroll box with dark ink stat deltas
+      // Bottom antique paper section with sepia ink stats and printed divider
       const scroll = document.createElement('div');
       scroll.className = 'tarot-scroll';
 
@@ -261,6 +272,11 @@ export class LevelUpModal {
         statsEl.appendChild(row);
       }
 
+      const divider = document.createElement('div');
+      divider.className = 'tarot-divider';
+      divider.setAttribute('aria-hidden', 'true');
+      divider.textContent = '◆';
+
       const descEl = document.createElement('div');
       descEl.className = 'tarot-desc';
       descEl.textContent = choice.description;
@@ -270,6 +286,7 @@ export class LevelUpModal {
       keyStamp.textContent = String(i + 1);
 
       scroll.appendChild(statsEl);
+      scroll.appendChild(divider);
       scroll.appendChild(descEl);
 
       inner.appendChild(ribbon);
