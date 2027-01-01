@@ -1,8 +1,14 @@
 import * as THREE from 'three';
+import { getTerrainHeight } from '../simulation/terrain';
 
-const PARTICLE_POOL_SIZE = 300;
+const PARTICLE_POOL_SIZE = 450;
 const FIREFLY_COUNT = 120;
 const FIREFLY_RADIUS = 38;
+
+const SAND_AMBIENT_COUNT = 130;
+const SAND_WHEEL_COUNT = 130;
+const SAND_GRAIN_COUNT = SAND_AMBIENT_COUNT + SAND_WHEEL_COUNT;
+const SAND_RADIUS = 26;
 
 interface ParticleSlot {
   active: boolean;
@@ -21,6 +27,22 @@ interface ParticleSlot {
   b: number;
 }
 
+interface SandGrainSlot {
+  active: boolean;
+  ambient: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  life: number;
+  r: number;
+  g: number;
+  b: number;
+}
+
 export class ParticleSystem {
   private readonly particles: ParticleSlot[];
   private readonly mesh: THREE.InstancedMesh;
@@ -33,6 +55,15 @@ export class ParticleSystem {
   private readonly fireflyPositions: Float32Array;
   private readonly fireflyGeo: THREE.BufferGeometry;
   private readonly fireflyMat: THREE.PointsMaterial;
+
+  // Real-time granular sand / dust simulation (1 Points draw call)
+  private readonly sandGrains: SandGrainSlot[];
+  private readonly sandPoints: THREE.Points;
+  private readonly sandPositions: Float32Array;
+  private readonly sandColors: Float32Array;
+  private readonly sandGeo: THREE.BufferGeometry;
+  private readonly sandMat: THREE.PointsMaterial;
+  private sandWheelCursor = 0;
 
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private cursor = 0;
@@ -129,6 +160,75 @@ export class ParticleSystem {
     this.fireflies.frustumCulled = false;
     scene.add(this.fireflies);
     this.disposables.push(this.fireflyGeo, this.fireflyMat, spriteTex);
+
+    // Real-time granular sand/dust simulation (wind-drifted + wheel-displaced)
+    this.sandGrains = new Array(SAND_GRAIN_COUNT);
+    this.sandPositions = new Float32Array(SAND_GRAIN_COUNT * 3);
+    this.sandColors = new Float32Array(SAND_GRAIN_COUNT * 3);
+
+    for (let i = 0; i < SAND_GRAIN_COUNT; i += 1) {
+      const isAmbient = i < SAND_AMBIENT_COUNT;
+      const sx = isAmbient ? (Math.random() - 0.5) * SAND_RADIUS * 2 : 0;
+      const sz = isAmbient ? (Math.random() - 0.5) * SAND_RADIUS * 2 : 0;
+      const sy = isAmbient ? 0.14 + Math.random() * 0.95 : -999;
+      const tint = 0.75 + Math.random() * 0.25;
+      this.sandGrains[i] = {
+        active: isAmbient,
+        ambient: isAmbient,
+        x: sx,
+        y: sy,
+        z: sz,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        age: Math.random() * 4,
+        life: 1,
+        r: 0.72 * tint,
+        g: 0.62 * tint,
+        b: 0.44 * tint,
+      };
+      this.sandPositions[i * 3] = sx;
+      this.sandPositions[i * 3 + 1] = sy;
+      this.sandPositions[i * 3 + 2] = sz;
+      this.sandColors[i * 3] = this.sandGrains[i].r;
+      this.sandColors[i * 3 + 1] = this.sandGrains[i].g;
+      this.sandColors[i * 3 + 2] = this.sandGrains[i].b;
+    }
+
+    this.sandGeo = new THREE.BufferGeometry();
+    const sPosAttr = new THREE.BufferAttribute(this.sandPositions, 3);
+    sPosAttr.setUsage(THREE.DynamicDrawUsage);
+    const sColAttr = new THREE.BufferAttribute(this.sandColors, 3);
+    sColAttr.setUsage(THREE.DynamicDrawUsage);
+    this.sandGeo.setAttribute('position', sPosAttr);
+    this.sandGeo.setAttribute('color', sColAttr);
+
+    const grainCanvas = document.createElement('canvas');
+    grainCanvas.width = 24;
+    grainCanvas.height = 24;
+    const gCtx = grainCanvas.getContext('2d')!;
+    const gGrad = gCtx.createRadialGradient(12, 12, 1, 12, 12, 12);
+    gGrad.addColorStop(0, 'rgba(255, 248, 224, 1)');
+    gGrad.addColorStop(0.45, 'rgba(218, 194, 148, 0.78)');
+    gGrad.addColorStop(1, 'rgba(180, 150, 105, 0)');
+    gCtx.fillStyle = gGrad;
+    gCtx.fillRect(0, 0, 24, 24);
+    const grainTex = new THREE.CanvasTexture(grainCanvas);
+
+    this.sandMat = new THREE.PointsMaterial({
+      vertexColors: true,
+      map: grainTex,
+      size: 0.34,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+
+    this.sandPoints = new THREE.Points(this.sandGeo, this.sandMat);
+    this.sandPoints.frustumCulled = false;
+    scene.add(this.sandPoints);
+    this.disposables.push(this.sandGeo, this.sandMat, grainTex);
   }
 
   private spawn(
@@ -161,6 +261,46 @@ export class ParticleSystem {
     p.r = r;
     p.g = g;
     p.b = b;
+  }
+
+  public emitWheelSand(
+    x: number,
+    y: number,
+    z: number,
+    velX: number,
+    velZ: number,
+    intensity: number,
+    isRoad: boolean,
+  ): void {
+    const count = intensity > 1.3 ? 4 : 2;
+    const clampedInt = Math.min(2.0, Math.max(0.4, intensity));
+    for (let i = 0; i < count; i += 1) {
+      const idx = SAND_AMBIENT_COUNT + this.sandWheelCursor;
+      this.sandWheelCursor = (this.sandWheelCursor + 1) % SAND_WHEEL_COUNT;
+      const g = this.sandGrains[idx];
+      g.active = true;
+      g.ambient = false;
+      g.x = x + (Math.random() - 0.5) * 0.45;
+      g.y = y + 0.08 + Math.random() * 0.1;
+      g.z = z + (Math.random() - 0.5) * 0.45;
+      // Kick backward and outward with spray variance
+      g.vx = -velX * (0.28 + Math.random() * 0.25) + (Math.random() - 0.5) * 2.8 * clampedInt;
+      g.vy = (1.6 + Math.random() * 2.5) * (0.7 + clampedInt * 0.35);
+      g.vz = -velZ * (0.28 + Math.random() * 0.25) + (Math.random() - 0.5) * 2.8 * clampedInt;
+      g.age = 0;
+      g.life = 0.45 + Math.random() * 0.42;
+
+      const shade = 0.72 + Math.random() * 0.32;
+      if (isRoad) {
+        g.r = 0.86 * shade;
+        g.g = 0.67 * shade;
+        g.b = 0.42 * shade;
+      } else {
+        g.r = 0.56 * shade;
+        g.g = 0.48 * shade;
+        g.b = 0.33 * shade;
+      }
+    }
   }
 
   public emitHit(x: number, y: number, z: number): void {
@@ -513,7 +653,13 @@ export class ParticleSystem {
     }
   }
 
-  public update(dt: number, elapsed: number, focusX: number, focusZ: number): void {
+  public update(
+    dt: number,
+    elapsed: number,
+    focusX: number,
+    focusZ: number,
+    terrainSeed = 0,
+  ): void {
     // Update action particles
     let writeIdx = 0;
     const pool = this.particles;
@@ -558,7 +704,6 @@ export class ParticleSystem {
       const phase = this.fireflyOffsets[i];
       let wx = base[bi] + Math.sin(elapsed * 0.45 + phase) * 2.2;
       let wz = base[bi + 2] + Math.cos(elapsed * 0.38 + phase * 1.3) * 2.2;
-      // Wrap smoothly into box centered on focus
       wx = focusX + ((((wx - focusX) + FIREFLY_RADIUS) % span + span) % span) - FIREFLY_RADIUS;
       wz = focusZ + ((((wz - focusZ) + FIREFLY_RADIUS) % span + span) % span) - FIREFLY_RADIUS;
       pos[bi] = wx;
@@ -568,6 +713,75 @@ export class ParticleSystem {
     const attr = this.fireflyGeo.getAttribute('position') as THREE.BufferAttribute;
     attr.needsUpdate = true;
     this.fireflyMat.opacity = 0.65 + Math.sin(elapsed * 2.2) * 0.18;
+
+    // Update granular sand / dust simulation
+    const windX = 2.6 + Math.sin(elapsed * 0.37) * 1.1;
+    const windZ = 0.9 + Math.cos(elapsed * 0.29) * 0.85;
+    const sPos = this.sandPositions;
+    const sCol = this.sandColors;
+    const sandSpan = SAND_RADIUS * 2;
+    const drag = Math.max(0, 1 - dt * 1.8);
+
+    for (let i = 0; i < SAND_GRAIN_COUNT; i += 1) {
+      const g = this.sandGrains[i];
+      const bi = i * 3;
+      if (g.ambient) {
+        g.age += dt;
+        const speedMul = 0.65 + (i % 7) * 0.1;
+        g.x += windX * speedMul * dt;
+        g.z += windZ * speedMul * dt + Math.sin(elapsed * 1.7 + i) * 0.28 * dt;
+        g.x = focusX + ((((g.x - focusX) + SAND_RADIUS) % sandSpan + sandSpan) % sandSpan) - SAND_RADIUS;
+        g.z = focusZ + ((((g.z - focusZ) + SAND_RADIUS) % sandSpan + sandSpan) % sandSpan) - SAND_RADIUS;
+
+        const floorY = getTerrainHeight(g.x, g.z, terrainSeed);
+        g.y = floorY + 0.14 + Math.abs(Math.sin(elapsed * 1.35 + i * 0.67)) * 0.85;
+
+        const shimmer = 0.72 + Math.sin(elapsed * 4.2 + i * 1.7) * 0.22;
+        sPos[bi] = g.x;
+        sPos[bi + 1] = g.y;
+        sPos[bi + 2] = g.z;
+        sCol[bi] = g.r * shimmer;
+        sCol[bi + 1] = g.g * shimmer;
+        sCol[bi + 2] = g.b * shimmer;
+      } else {
+        if (!g.active) {
+          sPos[bi + 1] = -999;
+          continue;
+        }
+        g.age += dt;
+        if (g.age >= g.life) {
+          g.active = false;
+          sPos[bi + 1] = -999;
+          continue;
+        }
+        g.vx = g.vx * drag + windX * 0.25 * dt;
+        g.vz = g.vz * drag + windZ * 0.25 * dt;
+        g.vy -= 11.5 * dt;
+        g.x += g.vx * dt;
+        g.y += g.vy * dt;
+        g.z += g.vz * dt;
+
+        const floorY = getTerrainHeight(g.x, g.z, terrainSeed) + 0.06;
+        if (g.y < floorY) {
+          g.y = floorY;
+          g.vy = Math.abs(g.vy) * 0.34;
+          g.vx *= 0.78;
+          g.vz *= 0.78;
+        }
+
+        const fade = 1 - g.age / g.life;
+        sPos[bi] = g.x;
+        sPos[bi + 1] = g.y;
+        sPos[bi + 2] = g.z;
+        sCol[bi] = g.r * fade;
+        sCol[bi + 1] = g.g * fade;
+        sCol[bi + 2] = g.b * fade;
+      }
+    }
+    const sPosAttr = this.sandGeo.getAttribute('position') as THREE.BufferAttribute;
+    const sColAttr = this.sandGeo.getAttribute('color') as THREE.BufferAttribute;
+    sPosAttr.needsUpdate = true;
+    sColAttr.needsUpdate = true;
   }
 
   public clear(): void {
@@ -576,10 +790,15 @@ export class ParticleSystem {
     }
     this.mesh.count = 0;
     this.mesh.instanceMatrix.needsUpdate = true;
+    for (let i = SAND_AMBIENT_COUNT; i < SAND_GRAIN_COUNT; i += 1) {
+      this.sandGrains[i].active = false;
+      this.sandPositions[i * 3 + 1] = -999;
+    }
   }
 
   public setAmbientVisible(visible: boolean): void {
     this.fireflies.visible = visible;
+    this.sandPoints.visible = visible;
   }
 
   public dispose(): void {

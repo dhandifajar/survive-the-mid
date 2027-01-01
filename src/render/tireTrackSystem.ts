@@ -172,8 +172,8 @@ export class TireTrackSystem {
     const zL = cz - rightZ * halfWidth;
     const xR = cx + rightX * halfWidth;
     const zR = cz + rightZ * halfWidth;
-    const yL = getTerrainHeight(xL, zL, seed) + 0.04;
-    const yR = getTerrainHeight(xR, zR, seed) + 0.04;
+    const yL = getTerrainHeight(xL, zL, seed) + 0.09;
+    const yR = getTerrainHeight(xR, zR, seed) + 0.09;
 
     if (edge.hasPrev) {
       const seg = this.segments[this.nextSlot];

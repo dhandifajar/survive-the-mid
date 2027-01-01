@@ -221,6 +221,13 @@ export class LevelUpModal {
         iconImg.src = `/images/cards/${choice.id}.png`;
         iconImg.alt = choice.name;
         iconImg.draggable = false;
+        iconImg.addEventListener(
+          'error',
+          () => {
+            iconWrap.innerHTML = renderCardEmblemSvg(choice.id, choice.category);
+          },
+          { once: true },
+        );
         iconWrap.appendChild(iconImg);
       } else {
         iconWrap.innerHTML = renderCardEmblemSvg(choice.id, choice.category);

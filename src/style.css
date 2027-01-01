@@ -1048,8 +1048,8 @@ body {
 }
 
 .tarot-art-icon {
-  width: 96px;
-  height: 96px;
+  width: 104px;
+  height: 104px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1062,7 +1062,11 @@ body {
   height: 100%;
   object-fit: contain;
   display: block;
-  filter: contrast(1.14) saturate(1.05) drop-shadow(0 3px 2px rgba(24, 15, 8, 0.45));
+  filter: contrast(1.12) saturate(1.08) drop-shadow(0 4px 3px rgba(24, 15, 8, 0.45));
+}
+
+.tarot-card.is-evo .tarot-art-img {
+  filter: contrast(1.14) saturate(1.16) drop-shadow(0 0 8px rgba(245, 190, 59, 0.65)) drop-shadow(0 4px 3px rgba(24, 15, 8, 0.55));
 }
 
 .tarot-pips {

@@ -1,14 +1,18 @@
-import type { UpgradeCategory, UpgradeId } from '../data/upgrades';
+import { EVOLUTION_ORDER } from '../data/evolutions';
+import {
+  AUTO_WEAPON_ORDER,
+  PASSIVE_MODULE_ORDER,
+  type UpgradeCategory,
+  type UpgradeId,
+} from '../data/upgrades';
+import { PRIMARY_WEAPON_ORDER } from '../data/weapons';
 
-// The 7 real transparent Blender 5.3 renders already saved in public/images/cards/
+// All 52 real transparent Blender 5.3 renders saved in public/images/cards/
 const BLENDER_CARD_PNGS = new Set<string>([
-  'machine_gun',
-  'side_saw',
-  'orbit_torch',
-  'tesla_coil',
-  'armor_plate',
-  'turbo_engine',
-  'magnet',
+  ...PRIMARY_WEAPON_ORDER,
+  ...AUTO_WEAPON_ORDER,
+  ...PASSIVE_MODULE_ORDER,
+  ...EVOLUTION_ORDER,
 ]);
 
 export function hasBlenderCardPng(id: UpgradeId): boolean {

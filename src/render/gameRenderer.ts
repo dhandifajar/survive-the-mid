@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import {
   BOSS_MODELS,
@@ -50,16 +50,22 @@ import {
   type TerrainSample,
 } from '../simulation/terrain';
 import type { SimulationState, Vec2, VehicleState } from '../simulation/types';
+import { createMoonlitHdriEnvironment } from './environmentHdri';
 import { createForestFloor, createRiverWaterAssets } from './forestFloor';
 import { ParticleSystem } from './particleSystem';
+import {
+  applyStylizedMaterialFX,
+  createCinematicMotionBlurPass,
+} from './shaderEffects';
 import { TireTrackSystem } from './tireTrackSystem';
+import { VolumetricFogSystem } from './volumetricFog';
 
 const CAMERA_PITCH_RAD = (CAMERA_CONFIG.pitchDeg * Math.PI) / 180;
 const CAMERA_SIN_PITCH = Math.sin(CAMERA_PITCH_RAD);
 const CAMERA_COS_PITCH = Math.cos(CAMERA_PITCH_RAD);
 
 const FLOOR_SIZE = 160;
-const FLOOR_SEGMENTS = 96;
+const FLOOR_SEGMENTS = 112;
 const RETICLE_COLOR_MANUAL = 0x38bdf8;
 const RETICLE_COLOR_AUTO = 0xfacc15;
 const MUZZLE_PLANE_Y = PRIMARY_WEAPONS.machine_gun.muzzleOffsetY;
@@ -138,28 +144,13 @@ interface PropInstanceGroup {
   fadedCapacity: number;
 }
 
-function applyFresnelRim(
-  material: THREE.MeshStandardMaterial,
-  rimHex: number,
-  strength: number,
-): void {
-  const rimColor = new THREE.Color(rimHex);
-  material.customProgramCacheKey = () => `fresnel-${rimHex}-${strength}`;
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uRimColor = { value: rimColor };
-    shader.uniforms.uRimStrength = { value: strength };
-    shader.fragmentShader =
-      `uniform vec3 uRimColor;\nuniform float uRimStrength;\n` +
-      shader.fragmentShader.replace(
-        '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
-        vec3 _viewDir = normalize(vViewPosition);
-        float _fresnel = pow(1.0 - clamp(abs(dot(normalize(normal), _viewDir)), 0.0, 1.0), 2.6);
-        totalEmissiveRadiance += uRimColor * (_fresnel * uRimStrength);`,
-      );
-  };
-  material.needsUpdate = true;
-}
+const MONSTER_SSS_COLORS: Partial<Record<MonsterTypeId, number>> = {
+  pocong: 0x7dd3fc,
+  kuntilanak: 0xc4b5fd,
+  tuyul: 0x84cc16,
+  genderuwo: 0xef4444,
+  raja_genderuwo: 0xf97316,
+};
 
 function createHeadlightConeTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -298,9 +289,11 @@ export class GameRenderer {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly composer: EffectComposer;
   private readonly bloomPass: UnrealBloomPass;
+  private readonly motionBlurPass: ShaderPass;
   private readonly pmremGenerator: THREE.PMREMGenerator;
   private readonly envRT: THREE.WebGLRenderTarget;
   private readonly particles: ParticleSystem;
+  private readonly volumetricFog: VolumetricFogSystem;
   private readonly tireTracks: TireTrackSystem;
   private readonly sceneFog: THREE.FogExp2;
   private readonly baseBgColor = new THREE.Color(0x0b1220);
@@ -410,6 +403,8 @@ export class GameRenderer {
   private lastVfxSeq = 0;
   private lastRenderedElapsed = 0;
   private boostDustTimer = 0;
+  private sandEmitTimer = 0;
+  private currentBlurStrength = 0;
   private highVfxEnabled = true;
   private focusVehicleId: string | null = null;
   private disposed = false;
@@ -444,34 +439,37 @@ export class GameRenderer {
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(width, height);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.14;
 
     container.appendChild(this.renderer.domElement);
 
-    // Lightweight HDR/IBL environment lighting
+    // Procedural 360° moonlit Nusantara HDRI lighting
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envRT = this.pmremGenerator.fromScene(roomEnv, 0.04);
+    this.envRT = createMoonlitHdriEnvironment(this.pmremGenerator);
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.36;
-    roomEnv.dispose();
+    this.scene.environmentIntensity = 0.68;
 
-    // Post-processing: selective emissive bloom + ACES output pass
+    // Post-processing: selective emissive bloom + radial speed motion blur/grading + ACES output pass
     this.composer = new EffectComposer(this.renderer);
     const renderPass = new RenderPass(this.scene, this.camera);
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
-      0.52,
-      0.42,
-      0.86,
+      0.48,
+      0.45,
+      0.88,
     );
+    this.motionBlurPass = createCinematicMotionBlurPass();
     const outputPass = new OutputPass();
     this.composer.addPass(renderPass);
     this.composer.addPass(this.bloomPass);
+    this.composer.addPass(this.motionBlurPass);
     this.composer.addPass(outputPass);
 
     this.particles = new ParticleSystem(this.scene);
+    this.volumetricFog = new VolumetricFogSystem(this.scene);
     this.tireTracks = new TireTrackSystem(this.scene);
 
     this.setupLights();
@@ -501,6 +499,15 @@ export class GameRenderer {
   public setHighVfx(enabled: boolean): void {
     this.highVfxEnabled = enabled;
     this.bloomPass.enabled = enabled;
+    this.motionBlurPass.enabled = enabled;
+    if (!enabled) {
+      this.currentBlurStrength = 0;
+      this.motionBlurPass.uniforms.uBlurStrength.value = 0;
+    }
+    this.renderer.shadowMap.enabled = enabled;
+    this.moonLight.castShadow = enabled;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.volumetricFog.setVisible(enabled);
     this.particles.setAmbientVisible(enabled);
   }
 
@@ -538,7 +545,19 @@ export class GameRenderer {
 
     this.moonLight = new THREE.DirectionalLight(0xdbeafe, 1.3);
     this.moonLight.position.set(14, 28, 12);
+    this.moonLight.castShadow = true;
+    this.moonLight.shadow.mapSize.set(1024, 1024);
+    this.moonLight.shadow.camera.near = 2;
+    this.moonLight.shadow.camera.far = 75;
+    this.moonLight.shadow.camera.left = -28;
+    this.moonLight.shadow.camera.right = 28;
+    this.moonLight.shadow.camera.top = 28;
+    this.moonLight.shadow.camera.bottom = -28;
+    this.moonLight.shadow.bias = -0.0008;
+    this.moonLight.shadow.normalBias = 0.045;
+    this.moonLight.shadow.radius = 3.5;
     this.scene.add(this.moonLight);
+    this.scene.add(this.moonLight.target);
 
     // Cool rim directional light opposite the moon for dramatic contour separation
     this.rimLight = new THREE.DirectionalLight(0x38bdf8, 0.6);
@@ -565,6 +584,7 @@ export class GameRenderer {
     this.floorGeo.setAttribute('color', this.floorColorAttr);
 
     this.floorMesh = new THREE.Mesh(this.floorGeo, floorAssets.material);
+    this.floorMesh.receiveShadow = true;
     this.scene.add(this.floorMesh);
 
     // Translucent dark mirror-gloss puddle water plane (matches Mud_PuddleWet)
@@ -774,9 +794,18 @@ export class GameRenderer {
           if (geo.getAttribute('color')) {
             mat.vertexColors = true;
           }
+          if (cfg.isTree) {
+            applyStylizedMaterialFX(mat, {
+              sssColor: 0x2f854b,
+              sssScale: 0.45,
+              sssPower: 2.2,
+            });
+          }
           const opaque = new THREE.InstancedMesh(geo, mat, cfg.instanceCapacity);
           opaque.count = 0;
           opaque.frustumCulled = false;
+          opaque.castShadow = cfg.isTree || cfg.isSolid;
+          opaque.receiveShadow = cfg.isTree;
           opaque.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
           this.scene.add(opaque);
           this.disposables.push(geo, mat);
@@ -1077,7 +1106,13 @@ export class GameRenderer {
             bodyMat.vertexColors = true;
           }
           const mCfg = MONSTERS[spec.typeId];
-          applyFresnelRim(bodyMat, mCfg.rimColor, mCfg.rimStrength);
+          applyStylizedMaterialFX(bodyMat, {
+            rimColor: mCfg.rimColor,
+            rimStrength: mCfg.rimStrength,
+            sssColor: MONSTER_SSS_COLORS[spec.typeId] ?? 0x7dd3fc,
+            sssScale: 0.36,
+            sssPower: 2.4,
+          });
 
           const bodyInst = new THREE.InstancedMesh(bodyGeo, bodyMat, spec.capacity);
           bodyInst.count = 0;
@@ -1735,6 +1770,12 @@ export class GameRenderer {
     const config = VEHICLES[visual.typeId];
     const model = template.clone(true);
     model.scale.setScalar(config.visualScale);
+    model.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+      }
+    });
     visual.modelGroup = model;
     visual.placeholderGroup.visible = false;
     visual.bodyGroup.add(model);
@@ -1782,6 +1823,7 @@ export class GameRenderer {
     });
     const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
     body.position.y = vehicle.height / 2;
+    body.castShadow = true;
     placeholderGroup.add(body);
 
     const turretGroup = new THREE.Group();
@@ -1850,7 +1892,7 @@ export class GameRenderer {
     const shadowMaterial = new THREE.MeshBasicMaterial({
       color: 0x020617,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.26,
       depthWrite: false,
     });
     const shadow = new THREE.Mesh(shadowGeometry, shadowMaterial);
@@ -2388,6 +2430,44 @@ export class GameRenderer {
           const bx = vehicle.position.x - fwdX * 2.1;
           const bz = vehicle.position.z - fwdZ * 2.1;
           this.particles.emitBoostDust(bx, vehRideY + 0.35, bz);
+        }
+      }
+
+      // Granular sand / dust simulation kicked up by both rear wheels when moving fast, drifting, or boosting
+      if (
+        dt > 0 &&
+        !vehicle.destroyed &&
+        !inWater &&
+        (vehicle.speed > 5.0 || vehicle.isBoosting || Math.abs(vehicle.steerAngle) > 0.32)
+      ) {
+        this.sandEmitTimer -= dt;
+        if (this.sandEmitTimer <= 0) {
+          this.sandEmitTimer = vehicle.isBoosting ? 0.022 : 0.032;
+          const intensity =
+            (vehicle.speed / config.maxSpeed) *
+            (vehicle.isBoosting ? 1.65 : Math.abs(vehicle.steerAngle) > 0.35 ? 1.35 : 0.9);
+          const rearX = vehicle.position.x - fwdX * (vehicle.length * 0.34);
+          const rearZ = vehicle.position.z - fwdZ * (vehicle.length * 0.34);
+          const halfTrack = vehicle.width * 0.42;
+          const isRoad = this.terrainTmp.roadFactor > 0.25;
+          this.particles.emitWheelSand(
+            rearX - rightX * halfTrack,
+            vehGroundY,
+            rearZ - rightZ * halfTrack,
+            vehicle.velocity.x,
+            vehicle.velocity.z,
+            intensity,
+            isRoad,
+          );
+          this.particles.emitWheelSand(
+            rearX + rightX * halfTrack,
+            vehGroundY,
+            rearZ + rightZ * halfTrack,
+            vehicle.velocity.x,
+            vehicle.velocity.z,
+            intensity,
+            isRoad,
+          );
         }
       }
 
@@ -3353,7 +3433,48 @@ export class GameRenderer {
     this.healthHaloInstances.instanceMatrix.needsUpdate = true;
 
     this.tireTracks.update(state.vehicles, dt, seed);
-    this.particles.update(dt, this.flamePulseTime, focusX, focusZ);
+    this.particles.update(dt, this.flamePulseTime, focusX, focusZ, seed);
+
+    // Track tight soft shadow frustum snapped to 0.5m texel grid around focus vehicle
+    const snapSX = Math.round(focusX * 2) / 2;
+    const snapSZ = Math.round(focusZ * 2) / 2;
+    this.moonLight.target.position.set(snapSX, 0, snapSZ);
+    this.moonLight.position.set(snapSX + 14, 28, snapSZ + 12);
+
+    // Update layered volumetric ground mist & moonbeam shafts
+    this.volumetricFog.update(
+      this.flamePulseTime,
+      focusX,
+      focusZ,
+      primary ? primary.position.x : focusX,
+      primary ? primary.position.z : focusZ,
+      primary ? primary.heading : 0,
+      fogProgress,
+      isHard,
+    );
+
+    // Speed-proportional radial motion blur + subtle drift/boost kick
+    let targetBlur = 0;
+    if (
+      this.highVfxEnabled &&
+      state.phase === 'playing' &&
+      !state.isPausedForLevelUp &&
+      primary &&
+      !primary.destroyed
+    ) {
+      const vCfg = VEHICLES[primary.typeId];
+      const speedNorm = Math.max(
+        0,
+        Math.min(1, (primary.speed / vCfg.maxSpeed - 0.55) / 0.8),
+      );
+      targetBlur =
+        speedNorm * 0.0075 +
+        (primary.isBoosting ? 0.0135 : 0) +
+        (Math.abs(primary.steerAngle) > 0.45 && primary.speed > 8 ? 0.0035 : 0);
+    }
+    const blurBlend = dt > 0 ? Math.min(1, dt * 8) : 1;
+    this.currentBlurStrength += (targetBlur - this.currentBlurStrength) * blurBlend;
+    this.motionBlurPass.uniforms.uBlurStrength.value = this.currentBlurStrength;
 
     if (this.highVfxEnabled) {
       this.composer.render();
@@ -3396,6 +3517,7 @@ export class GameRenderer {
     this.disposed = true;
     window.removeEventListener('resize', this.onResizeBound);
     this.particles.dispose();
+    this.volumetricFog.dispose();
     this.tireTracks.dispose();
     for (let i = 0; i < this.disposables.length; i += 1) {
       this.disposables[i].dispose();
