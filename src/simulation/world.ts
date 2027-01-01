@@ -1,3 +1,4 @@
+import { MAP_CONFIG } from '../data/map';
 import {
   ENEMY_POOL_SIZE,
   MONSTERS,
@@ -36,6 +37,7 @@ import {
   stepAutoWeapons,
 } from './autoWeapons';
 import { createBulletPool, spawnBullet, stepBullets } from './bulletPool';
+import { createChunkMap, forEachPropInArea, syncActiveChunks } from './chunkMap';
 import { clearAllEnemies, createEnemyPool, spawnEnemy } from './enemyPool';
 import { SpatialGrid } from './spatialGrid';
 import type {
@@ -532,6 +534,7 @@ export function createVehicle(
     damageCooldown: 0,
     hitFlashTimer: 0,
     destroyed: false,
+    inMud: false,
     width: config.width,
     height: config.height,
     length: config.length,
@@ -565,10 +568,14 @@ export function createVehicle(
 }
 
 export function createSimulationState(): SimulationState {
+  const vehicles = [createVehicle('local-1', 'van', 0, 0, 'machine_gun')];
+  const chunkMap = createChunkMap(MAP_CONFIG.defaultSeed);
+  syncActiveChunks(chunkMap, vehicles);
+
   return {
     elapsedTime: 0,
     rngState: 0x5f3759df,
-    vehicles: [createVehicle('local-1', 'van', 0, 0, 'machine_gun')],
+    vehicles,
     bullets: createBulletPool(BULLET_POOL_SIZE),
     activeBulletCount: 0,
     enemies: createEnemyPool(ENEMY_POOL_SIZE),
@@ -578,6 +585,7 @@ export function createSimulationState(): SimulationState {
     killCount: 0,
     nextEnemyUid: 1,
     spatialGrid: new SpatialGrid(ENEMY_POOL_SIZE, SPAWN_CONFIG.spatialCellSize),
+    chunkMap,
     xpOrbs: createXpOrbPool(XP_ORB_POOL_SIZE),
     activeXpOrbCount: 0,
     lightningBolts: createLightningPool(LIGHTNING_POOL_SIZE),
@@ -655,6 +663,7 @@ export function resetPrototypeRun(state: SimulationState): void {
     v.damageCooldown = 0;
     v.hitFlashTimer = 0;
     v.destroyed = false;
+    v.inMud = false;
     v.weaponLevel = 1;
     v.autoWeaponLevels.side_saw = 0;
     v.autoWeaponLevels.orbit_torch = 0;
@@ -689,6 +698,7 @@ export function resetPrototypeRun(state: SimulationState): void {
   clearAllLightning(state);
   clearAllTelegraphs(state);
   state.spatialGrid.clear();
+  syncActiveChunks(state.chunkMap, state.vehicles);
   state.elapsedTime = 0;
   state.spawnTimer = 0;
   state.killCount = 0;
@@ -991,15 +1001,59 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
       enemy.position.x += pushX * sepStrength * dt;
       enemy.position.z += pushZ * sepStrength * dt;
     }
+
+    // Flow smoothly around solid forest obstacles (trees, boulders, grave fences)
+    forEachPropInArea(
+      state.chunkMap,
+      enemy.position.x,
+      enemy.position.z,
+      enemy.radius,
+      (prop) => {
+        if (!prop.isSolid) return;
+        const dx = enemy.position.x - prop.x;
+        const dz = enemy.position.z - prop.z;
+        const minDist = enemy.radius + prop.radius;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minDist * minDist) {
+          const d = dSq > 0.0001 ? Math.sqrt(dSq) : 0;
+          const nx = d > 0 ? dx / d : 1;
+          const nz = d > 0 ? dz / d : 0;
+          enemy.position.x = prop.x + nx * minDist;
+          enemy.position.z = prop.z + nz * minDist;
+        }
+      },
+    );
   }
 
   rebuildEnemyGrid(state);
 
-  // Bullet <-> Enemy collisions
+  // Bullet <-> Solid Prop & Enemy collisions
   let activeBulletCount = 0;
   for (let b = 0; b < bullets.length; b += 1) {
     const bullet = bullets[b];
     if (!bullet.active) {
+      continue;
+    }
+
+    let hitProp = false;
+    forEachPropInArea(
+      state.chunkMap,
+      bullet.position.x,
+      bullet.position.z,
+      bullet.radius,
+      (prop) => {
+        if (hitProp || !prop.blocksBullets) return;
+        const dx = bullet.position.x - prop.x;
+        const dz = bullet.position.z - prop.z;
+        const radSum = bullet.radius + prop.radius;
+        if (dx * dx + dz * dz <= radSum * radSum) {
+          hitProp = true;
+          emitVfx(state, 'hit', bullet.position.x, 1.1, bullet.position.z, 0.55);
+          bullet.active = false;
+        }
+      },
+    );
+    if (hitProp) {
       continue;
     }
 
@@ -1186,6 +1240,7 @@ export function stepSimulation(
   }
 
   state.elapsedTime += dt;
+  syncActiveChunks(state.chunkMap, state.vehicles);
 
   for (let i = 0; i < state.vehicles.length; i += 1) {
     const vehicle = state.vehicles[i];
@@ -1197,7 +1252,28 @@ export function stepSimulation(
     const turboLvl = vehicle.passiveLevels.turbo_engine;
     const speedMul =
       turboLvl > 0 ? PASSIVE_STATS.turbo_engine.speedMultiplier[turboLvl - 1] : 1;
-    const effectiveMaxSpeed = config.maxSpeed * speedMul;
+
+    // Check if vehicle is driving through a mud puddle
+    let inMud = false;
+    forEachPropInArea(
+      state.chunkMap,
+      vehicle.position.x,
+      vehicle.position.z,
+      vehicle.collisionRadius * 0.65,
+      (prop) => {
+        if (inMud || !prop.isMud) return;
+        const dx = vehicle.position.x - prop.x;
+        const dz = vehicle.position.z - prop.z;
+        const r = prop.radius + vehicle.collisionRadius * 0.3;
+        if (dx * dx + dz * dz <= r * r) {
+          inMud = true;
+        }
+      },
+    );
+    vehicle.inMud = inMud;
+
+    const mudMul = inMud && !vehicle.isBoosting ? MAP_CONFIG.mudSlowFactor : 1;
+    const effectiveMaxSpeed = config.maxSpeed * speedMul * mudMul;
 
     vehicle.damageCooldown = Math.max(0, vehicle.damageCooldown - dt);
     vehicle.hitFlashTimer = Math.max(0, vehicle.hitFlashTimer - dt);
@@ -1301,6 +1377,46 @@ export function stepSimulation(
     vehicle.speed = Math.hypot(vehicle.velocity.x, vehicle.velocity.z);
     vehicle.position.x += vehicle.velocity.x * dt;
     vehicle.position.z += vehicle.velocity.z * dt;
+
+    // Slide cleanly around solid forest obstacles (trees, boulders, grave fences)
+    forEachPropInArea(
+      state.chunkMap,
+      vehicle.position.x,
+      vehicle.position.z,
+      vehicle.collisionRadius,
+      (prop) => {
+        if (!prop.isSolid) return;
+        const dx = vehicle.position.x - prop.x;
+        const dz = vehicle.position.z - prop.z;
+        const minDist = vehicle.collisionRadius + prop.radius;
+        const dSq = dx * dx + dz * dz;
+        if (dSq >= minDist * minDist) return;
+
+        const d = dSq > 0.0001 ? Math.sqrt(dSq) : 0;
+        const nx = d > 0 ? dx / d : 1;
+        const nz = d > 0 ? dz / d : 0;
+        vehicle.position.x = prop.x + nx * minDist;
+        vehicle.position.z = prop.z + nz * minDist;
+
+        const vn = vehicle.velocity.x * nx + vehicle.velocity.z * nz;
+        if (vn < 0) {
+          vehicle.velocity.x -= vn * nx * 1.08;
+          vehicle.velocity.z -= vn * nz * 1.08;
+          vehicle.speed = Math.hypot(vehicle.velocity.x, vehicle.velocity.z);
+          if (Math.abs(vn) > 6) {
+            state.screenShake = Math.max(state.screenShake, 0.14);
+            emitVfx(
+              state,
+              'ram',
+              prop.x + nx * prop.radius,
+              0.8,
+              prop.z + nz * prop.radius,
+              0.7,
+            );
+          }
+        }
+      },
+    );
 
     vehicle.muzzleFlashTimer = Math.max(0, vehicle.muzzleFlashTimer - dt);
     vehicle.fireCooldown = Math.max(0, vehicle.fireCooldown - dt);

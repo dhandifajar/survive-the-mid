@@ -1,4 +1,10 @@
-import type { PrimaryWeaponId } from './weapons';
+import { PRIMARY_WEAPONS, type PrimaryWeaponId } from './weapons';
+
+export interface UpgradeStatDelta {
+  label: string;
+  before?: string;
+  after: string;
+}
 
 export type AutoWeaponId = 'side_saw' | 'orbit_torch' | 'tesla_coil';
 export type PassiveModuleId = 'magnet' | 'armor_plate' | 'turbo_engine';
@@ -209,4 +215,140 @@ export function findUpgradeEntry(id: UpgradeId): UpgradeCatalogEntry | undefined
     }
   }
   return undefined;
+}
+
+export function getUpgradeStatDeltas(
+  id: UpgradeId,
+  currentLevel: number,
+  nextLevel: number,
+): UpgradeStatDelta[] {
+  const prevIdx = currentLevel > 0 ? Math.min(currentLevel - 1, MAX_ITEM_LEVEL - 1) : -1;
+  const nextIdx = Math.max(0, Math.min(nextLevel - 1, MAX_ITEM_LEVEL - 1));
+  const out: UpgradeStatDelta[] = [];
+
+  if (id === 'machine_gun') {
+    const base = PRIMARY_WEAPONS.machine_gun;
+    const stats = PRIMARY_LEVEL_STATS.machine_gun;
+    const dmgNext = Math.round(base.damage * stats.damageMul[nextIdx]);
+    const dmgPrev = prevIdx >= 0 ? Math.round(base.damage * stats.damageMul[prevIdx]) : undefined;
+    out.push({
+      label: 'Damage',
+      before: dmgPrev !== undefined ? String(dmgPrev) : undefined,
+      after: String(dmgNext),
+    });
+
+    const rofNext = (base.fireRate * stats.fireRateMul[nextIdx]).toFixed(1);
+    const rofPrev = prevIdx >= 0 ? (base.fireRate * stats.fireRateMul[prevIdx]).toFixed(1) : undefined;
+    out.push({
+      label: 'Laju Tembak',
+      before: rofPrev !== undefined ? `${rofPrev}/dtk` : undefined,
+      after: `${rofNext}/dtk`,
+    });
+
+    const magNext = base.magazineSize + stats.magazineBonus[nextIdx];
+    const magPrev = prevIdx >= 0 ? base.magazineSize + stats.magazineBonus[prevIdx] : undefined;
+    out.push({
+      label: 'Magasin',
+      before: magPrev !== undefined ? String(magPrev) : undefined,
+      after: `${magNext} peluru`,
+    });
+    return out;
+  }
+
+  if (id === 'side_saw') {
+    const s = AUTO_WEAPON_STATS.side_saw;
+    out.push({
+      label: 'Damage',
+      before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined,
+      after: String(s.damage[nextIdx]),
+    });
+    out.push({
+      label: 'Jangkauan',
+      before: prevIdx >= 0 ? `${s.radius[prevIdx]}m` : undefined,
+      after: `${s.radius[nextIdx]}m`,
+    });
+    out.push({
+      label: 'Interval',
+      before: prevIdx >= 0 ? `${s.tickInterval[prevIdx]}dtk` : undefined,
+      after: `${s.tickInterval[nextIdx]}dtk`,
+    });
+    return out;
+  }
+
+  if (id === 'orbit_torch') {
+    const s = AUTO_WEAPON_STATS.orbit_torch;
+    out.push({
+      label: 'Jumlah Obor',
+      before: prevIdx >= 0 ? String(s.count[prevIdx]) : undefined,
+      after: `${s.count[nextIdx]} obor`,
+    });
+    out.push({
+      label: 'Damage',
+      before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined,
+      after: String(s.damage[nextIdx]),
+    });
+    out.push({
+      label: 'Radius',
+      before: prevIdx >= 0 ? `${s.orbitRadius[prevIdx]}m` : undefined,
+      after: `${s.orbitRadius[nextIdx]}m`,
+    });
+    return out;
+  }
+
+  if (id === 'tesla_coil') {
+    const s = AUTO_WEAPON_STATS.tesla_coil;
+    out.push({
+      label: 'Damage',
+      before: prevIdx >= 0 ? String(s.damage[prevIdx]) : undefined,
+      after: String(s.damage[nextIdx]),
+    });
+    out.push({
+      label: 'Rantai',
+      before: prevIdx >= 0 ? `${s.chainCount[prevIdx]}` : undefined,
+      after: `${s.chainCount[nextIdx]} target`,
+    });
+    out.push({
+      label: 'Cooldown',
+      before: prevIdx >= 0 ? `${s.cooldown[prevIdx]}dtk` : undefined,
+      after: `${s.cooldown[nextIdx]}dtk`,
+    });
+    return out;
+  }
+
+  if (id === 'magnet') {
+    const s = PASSIVE_STATS.magnet.radiusBonus;
+    out.push({
+      label: 'Radius Magnet',
+      before: prevIdx >= 0 ? `+${Math.round(s[prevIdx] * 100)}%` : undefined,
+      after: `+${Math.round(s[nextIdx] * 100)}%`,
+    });
+    return out;
+  }
+
+  if (id === 'armor_plate') {
+    const s = PASSIVE_STATS.armor_plate;
+    out.push({
+      label: 'Redam Damage',
+      before: prevIdx >= 0 ? `${Math.round(s.damageReduction[prevIdx] * 100)}%` : undefined,
+      after: `${Math.round(s.damageReduction[nextIdx] * 100)}%`,
+    });
+    out.push({
+      label: 'Bonus HP Maks',
+      before: prevIdx >= 0 ? `+${s.maxHpBonus[prevIdx]}` : undefined,
+      after: `+${s.maxHpBonus[nextIdx]} HP`,
+    });
+    return out;
+  }
+
+  if (id === 'turbo_engine') {
+    const s = PASSIVE_STATS.turbo_engine.speedMultiplier;
+    out.push({
+      label: 'Kecepatan',
+      before: prevIdx >= 0 ? `+${Math.round((s[prevIdx] - 1) * 100)}%` : undefined,
+      after: `+${Math.round((s[nextIdx] - 1) * 100)}%`,
+    });
+    return out;
+  }
+
+  return out;
 }

@@ -20,10 +20,16 @@ export class StressControls {
     this.element = document.createElement('div');
     this.element.id = 'stress-controls';
 
-    const label = document.createElement('span');
-    label.className = 'stress-label';
-    label.textContent = 'WAVE:';
-    this.element.appendChild(label);
+    const title = document.createElement('div');
+    title.className = 'stress-title';
+    title.textContent = 'UJI GELOMBANG';
+    this.element.appendChild(title);
+
+    const row1 = document.createElement('div');
+    row1.className = 'stress-row';
+
+    const row2 = document.createElement('div');
+    row2.className = 'stress-row';
 
     const preventMouseFire = (event: PointerEvent) => {
       event.preventDefault();
@@ -47,7 +53,7 @@ export class StressControls {
         btn.removeEventListener('click', onClick);
       });
       this.presetButtons.set(preset, btn);
-      this.element.appendChild(btn);
+      row1.appendChild(btn);
     }
 
     this.bossButton = document.createElement('button');
@@ -64,7 +70,7 @@ export class StressControls {
       this.bossButton.removeEventListener('pointerdown', preventMouseFire);
       this.bossButton.removeEventListener('click', onBossClick);
     });
-    this.element.appendChild(this.bossButton);
+    row2.appendChild(this.bossButton);
 
     this.vfxButton = document.createElement('button');
     this.vfxButton.type = 'button';
@@ -81,7 +87,7 @@ export class StressControls {
       this.vfxButton.removeEventListener('pointerdown', preventMouseFire);
       this.vfxButton.removeEventListener('click', onVfxClick);
     });
-    this.element.appendChild(this.vfxButton);
+    row2.appendChild(this.vfxButton);
 
     this.resetButton = document.createElement('button');
     this.resetButton.type = 'button';
@@ -97,7 +103,10 @@ export class StressControls {
       this.resetButton.removeEventListener('pointerdown', preventMouseFire);
       this.resetButton.removeEventListener('click', onResetClick);
     });
-    this.element.appendChild(this.resetButton);
+    row2.appendChild(this.resetButton);
+
+    this.element.appendChild(row1);
+    this.element.appendChild(row2);
 
     this.setActiveCount(initialTarget);
     container.appendChild(this.element);
@@ -110,7 +119,7 @@ export class StressControls {
   }
 
   public setVfxEnabled(enabled: boolean): void {
-    this.vfxButton.textContent = enabled ? 'VFX: ON' : 'VFX: OFF';
+    this.vfxButton.textContent = enabled ? 'VFX ON' : 'VFX OFF';
     this.vfxButton.classList.toggle('is-active', enabled);
   }
 

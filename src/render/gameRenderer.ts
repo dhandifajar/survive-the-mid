@@ -14,6 +14,12 @@ import {
 } from '../data/assets';
 import { CAMERA_CONFIG } from '../data/camera';
 import {
+  MAP_CONFIG,
+  MAP_PROPS,
+  MAP_PROP_IDS,
+  type MapPropTypeId,
+} from '../data/map';
+import {
   ENEMY_POOL_SIZE,
   MONSTERS,
   TELEGRAPH_POOL_SIZE,
@@ -76,6 +82,15 @@ interface TelegraphVisual {
   fill: THREE.Mesh;
   fillMat: THREE.MeshBasicMaterial;
   borderMat: THREE.MeshBasicMaterial;
+}
+
+interface PropInstanceGroup {
+  typeId: MapPropTypeId;
+  capacity: number;
+  opaque: THREE.InstancedMesh;
+  secondary?: THREE.InstancedMesh;
+  faded?: THREE.InstancedMesh;
+  fadedCapacity: number;
 }
 
 function applyFresnelRim(
@@ -169,6 +184,7 @@ export class GameRenderer {
   private readonly vehicleVisuals = new Map<string, VehicleVisual>();
   private readonly activeVehicleIds = new Set<string>();
   private readonly monsterGroups = new Map<MonsterTypeId, MonsterInstanceGroup>();
+  private readonly propGroups = new Map<MapPropTypeId, PropInstanceGroup>();
   private readonly telegraphs: TelegraphVisual[] = [];
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private readonly onResizeBound: () => void;
@@ -184,6 +200,7 @@ export class GameRenderer {
   private readonly enemyDummy = new THREE.Object3D();
   private readonly shadowDummy = new THREE.Object3D();
   private readonly orbDummy = new THREE.Object3D();
+  private readonly propDummy = new THREE.Object3D();
   private readonly enemyNormalColor = new THREE.Color(1, 1, 1);
   private readonly enemyHitColor = new THREE.Color(2.8, 2.8, 2.8);
 
@@ -191,6 +208,10 @@ export class GameRenderer {
   private sideSawTemplate: THREE.Object3D | null = null;
   private teslaTemplate: THREE.Object3D | null = null;
   private torchTemplate: THREE.Object3D | null = null;
+  private propShadowInstances!: THREE.InstancedMesh;
+  private lastChunkVersion = -1;
+  private lastOccludedKey = '';
+  private forestPropsLoaded = false;
   private floorMesh!: THREE.Mesh;
   private floorTileStride = 8;
   private faintGrid!: THREE.GridHelper;
@@ -277,6 +298,7 @@ export class GameRenderer {
 
     this.setupLights();
     this.setupFloor();
+    this.setupPropShadows();
     this.setupBullets();
     this.setupEnemies();
     this.setupTelegraphs();
@@ -288,6 +310,7 @@ export class GameRenderer {
 
     this.loadVanModel();
     this.loadMonsterModels();
+    this.loadForestPropsModel();
     this.loadPickupsModel();
     this.loadAutoWeaponsModel();
 
@@ -371,6 +394,241 @@ export class GameRenderer {
       ...floorAssets.textures,
       this.faintGrid,
     );
+  }
+
+  private setupPropShadows(): void {
+    const shadowGeo = new THREE.CircleGeometry(1, 16);
+    shadowGeo.rotateX(-Math.PI / 2);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x020617,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+    });
+    this.propShadowInstances = new THREE.InstancedMesh(
+      shadowGeo,
+      shadowMat,
+      MAP_CONFIG.propShadowCapacity,
+    );
+    this.propShadowInstances.count = 0;
+    this.propShadowInstances.frustumCulled = false;
+    this.propShadowInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.scene.add(this.propShadowInstances);
+    this.disposables.push(shadowGeo, shadowMat);
+  }
+
+  private loadForestPropsModel(): void {
+    const loader = new GLTFLoader();
+    loader.load(
+      PROP_PACKS.forest,
+      (gltf) => {
+        if (this.disposed) {
+          return;
+        }
+        for (const id of MAP_PROP_IDS) {
+          const cfg = MAP_PROPS[id];
+          const primaryObj = gltf.scene.getObjectByName(cfg.meshName);
+          if (!(primaryObj instanceof THREE.Mesh)) {
+            console.warn(`Mesh ${cfg.meshName} tidak ditemukan di ${PROP_PACKS.forest}`);
+            continue;
+          }
+
+          const geo = primaryObj.geometry.clone();
+          const rawMat = Array.isArray(primaryObj.material)
+            ? primaryObj.material[0]
+            : primaryObj.material;
+          const mat = rawMat.clone() as THREE.MeshStandardMaterial;
+          if (geo.getAttribute('color')) {
+            mat.vertexColors = true;
+          }
+          const opaque = new THREE.InstancedMesh(geo, mat, cfg.instanceCapacity);
+          opaque.count = 0;
+          opaque.frustumCulled = false;
+          opaque.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          this.scene.add(opaque);
+          this.disposables.push(geo, mat);
+
+          let secondary: THREE.InstancedMesh | undefined;
+          if (cfg.secondaryMeshName) {
+            const secObj = gltf.scene.getObjectByName(cfg.secondaryMeshName);
+            if (secObj instanceof THREE.Mesh) {
+              const sGeo = secObj.geometry.clone();
+              const sRawMat = Array.isArray(secObj.material)
+                ? secObj.material[0]
+                : secObj.material;
+              const sMat = sRawMat.clone() as THREE.MeshStandardMaterial;
+              if (sGeo.getAttribute('color')) {
+                sMat.vertexColors = true;
+              }
+              secondary = new THREE.InstancedMesh(sGeo, sMat, cfg.instanceCapacity);
+              secondary.count = 0;
+              secondary.frustumCulled = false;
+              secondary.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+              this.scene.add(secondary);
+              this.disposables.push(sGeo, sMat);
+            }
+          }
+
+          let faded: THREE.InstancedMesh | undefined;
+          if (cfg.isTree) {
+            const fMat = mat.clone();
+            fMat.transparent = true;
+            fMat.opacity = 0.28;
+            fMat.depthWrite = false;
+            faded = new THREE.InstancedMesh(geo, fMat, MAP_CONFIG.treeFadeCapacity);
+            faded.count = 0;
+            faded.frustumCulled = false;
+            faded.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            this.scene.add(faded);
+            this.disposables.push(fMat);
+          }
+
+          this.propGroups.set(id, {
+            typeId: id,
+            capacity: cfg.instanceCapacity,
+            opaque,
+            secondary,
+            faded,
+            fadedCapacity: MAP_CONFIG.treeFadeCapacity,
+          });
+        }
+
+        this.forestPropsLoaded = true;
+        this.lastChunkVersion = -1;
+      },
+      undefined,
+      (error) => {
+        console.warn(`Gagal memuat ${PROP_PACKS.forest}:`, error);
+      },
+    );
+  }
+
+  private updateForestProps(
+    state: Readonly<SimulationState>,
+    focusX: number,
+    focusZ: number,
+  ): void {
+    if (!this.forestPropsLoaded) {
+      return;
+    }
+
+    const props = state.chunkMap.activeProps;
+    const camX = this.camera.position.x;
+    const camY = this.camera.position.y;
+    const camZ = this.camera.position.z;
+    const vehY = 1.1;
+
+    const segX = focusX - camX;
+    const segY = vehY - camY;
+    const segZ = focusZ - camZ;
+    const segLenSq = segX * segX + segY * segY + segZ * segZ || 1;
+
+    // Identify trees whose canopy blocks the camera -> vehicle line of sight
+    const occludedIds = new Set<number>();
+    let occludedKey = '';
+    for (let i = 0; i < props.length; i += 1) {
+      const p = props[i];
+      if (!p.isTree) continue;
+      const cfg = MAP_PROPS[p.typeId];
+      const cy = cfg.canopyHeight * p.scale;
+      const t = Math.max(
+        0,
+        Math.min(
+          1,
+          ((p.x - camX) * segX + (cy - camY) * segY + (p.z - camZ) * segZ) /
+            segLenSq,
+        ),
+      );
+      const px = camX + segX * t - p.x;
+      const py = camY + segY * t - cy;
+      const pz = camZ + segZ * t - p.z;
+      const hitR = cfg.canopyRadius * p.scale + 1.1;
+      if (px * px + py * py + pz * pz <= hitR * hitR) {
+        occludedIds.add(p.id);
+        occludedKey += `${p.id},`;
+      }
+    }
+
+    const chunksDirty = state.chunkMap.version !== this.lastChunkVersion;
+    const treesDirty = occludedKey !== this.lastOccludedKey;
+    if (!chunksDirty && !treesDirty) {
+      return;
+    }
+
+    this.lastChunkVersion = state.chunkMap.version;
+    this.lastOccludedKey = occludedKey;
+
+    const opaqueCounts = new Map<MapPropTypeId, number>();
+    const fadedCounts = new Map<MapPropTypeId, number>();
+    for (const id of MAP_PROP_IDS) {
+      opaqueCounts.set(id, 0);
+      fadedCounts.set(id, 0);
+    }
+
+    let shadowIdx = 0;
+    for (let i = 0; i < props.length; i += 1) {
+      const p = props[i];
+      const cfg = MAP_PROPS[p.typeId];
+      const group = this.propGroups.get(p.typeId);
+      if (!group) continue;
+
+      if (!chunksDirty && !cfg.isTree) {
+        continue;
+      }
+
+      this.propDummy.position.set(p.x, 0, p.z);
+      this.propDummy.rotation.set(0, p.rotY, 0);
+      this.propDummy.scale.setScalar(p.scale);
+      this.propDummy.updateMatrix();
+
+      if (cfg.isTree && group.faded && occludedIds.has(p.id)) {
+        const fi = fadedCounts.get(p.typeId) ?? 0;
+        if (fi < group.fadedCapacity) {
+          group.faded.setMatrixAt(fi, this.propDummy.matrix);
+          fadedCounts.set(p.typeId, fi + 1);
+        }
+      } else {
+        const oi = opaqueCounts.get(p.typeId) ?? 0;
+        if (oi < group.capacity) {
+          group.opaque.setMatrixAt(oi, this.propDummy.matrix);
+          if (group.secondary) {
+            group.secondary.setMatrixAt(oi, this.propDummy.matrix);
+          }
+          opaqueCounts.set(p.typeId, oi + 1);
+        }
+      }
+
+      if (chunksDirty && cfg.shadowRadius > 0 && shadowIdx < MAP_CONFIG.propShadowCapacity) {
+        const sr = cfg.shadowRadius * p.scale;
+        this.shadowDummy.position.set(p.x, 0.02, p.z);
+        this.shadowDummy.rotation.set(0, 0, 0);
+        this.shadowDummy.scale.set(sr, 1, sr);
+        this.shadowDummy.updateMatrix();
+        this.propShadowInstances.setMatrixAt(shadowIdx, this.shadowDummy.matrix);
+        shadowIdx += 1;
+      }
+    }
+
+    for (const [id, group] of this.propGroups) {
+      const cfg = MAP_PROPS[id];
+      if (!chunksDirty && !cfg.isTree) continue;
+      const oc = opaqueCounts.get(id) ?? 0;
+      group.opaque.count = oc;
+      group.opaque.instanceMatrix.needsUpdate = true;
+      if (group.secondary) {
+        group.secondary.count = oc;
+        group.secondary.instanceMatrix.needsUpdate = true;
+      }
+      if (group.faded) {
+        group.faded.count = fadedCounts.get(id) ?? 0;
+        group.faded.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    if (chunksDirty) {
+      this.propShadowInstances.count = shadowIdx;
+      this.propShadowInstances.instanceMatrix.needsUpdate = true;
+    }
   }
 
   private setupBullets(): void {
@@ -1455,6 +1713,8 @@ export class GameRenderer {
         this.floorTileStride;
       this.floorMesh.position.set(snapX, 0, snapZ);
       this.faintGrid.position.set(snapX, 0.01, snapZ);
+
+      this.updateForestProps(state, primary.position.x, primary.position.z);
     }
 
     this.particles.update(dt, elapsed, focusX, focusZ);
@@ -1505,6 +1765,7 @@ export class GameRenderer {
     }
     this.disposables.length = 0;
     this.monsterGroups.clear();
+    this.propGroups.clear();
     this.vehicleVisuals.clear();
     this.envRT.dispose();
     this.pmremGenerator.dispose();

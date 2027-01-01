@@ -7,6 +7,7 @@ import type {
 } from '../data/upgrades';
 import type { VehicleTypeId } from '../data/vehicles';
 import type { PrimaryWeaponId } from '../data/weapons';
+import type { ChunkMapState } from './chunkMap';
 import type { SpatialGrid } from './spatialGrid';
 
 export interface Vec2 {
@@ -98,6 +99,7 @@ export interface VehicleState {
   damageCooldown: number;
   hitFlashTimer: number;
   destroyed: boolean;
+  inMud: boolean;
   width: number;
   height: number;
   length: number;
@@ -166,6 +168,7 @@ export interface SimulationState {
   killCount: number;
   nextEnemyUid: number;
   spatialGrid: SpatialGrid;
+  chunkMap: ChunkMapState;
   xpOrbs: XpOrbState[];
   activeXpOrbCount: number;
   lightningBolts: LightningBoltFx[];

@@ -6,6 +6,9 @@ import { getUpgradeDisplaySummary } from '../simulation/world';
 
 export class DriveHud {
   private readonly element: HTMLDivElement;
+  private readonly vehicleNameEl: HTMLSpanElement;
+  private readonly mudBadgeEl: HTMLSpanElement;
+  private readonly killBadgeEl: HTMLSpanElement;
   private readonly xpHud: HTMLDivElement;
   private readonly xpLevelText: HTMLSpanElement;
   private readonly xpValueText: HTMLSpanElement;
@@ -18,7 +21,6 @@ export class DriveHud {
   private readonly hpStatus: HTMLSpanElement;
   private readonly hpFill: HTMLDivElement;
   private readonly speedValue: HTMLSpanElement;
-  private readonly killValue: HTMLSpanElement;
   private readonly boostStatus: HTMLSpanElement;
   private readonly boostFill: HTMLDivElement;
   private readonly ammoStatus: HTMLSpanElement;
@@ -30,6 +32,8 @@ export class DriveHud {
   private readonly restartButton: HTMLButtonElement;
   private readonly onRestartClickBound: () => void;
 
+  private lastVehicleName = '';
+  private lastInMud = false;
   private lastHpText = '';
   private lastHpFillKey = '';
   private lastSpeedText = '';
@@ -44,6 +48,7 @@ export class DriveHud {
   private lastDestroyedVisible = false;
 
   constructor(container: HTMLElement, onRestart: () => void) {
+    // Top-center XP & build HUD
     this.xpHud = document.createElement('div');
     this.xpHud.id = 'xp-hud';
 
@@ -73,13 +78,14 @@ export class DriveHud {
     this.xpHud.appendChild(this.buildStrip);
     container.appendChild(this.xpHud);
 
+    // Boss HP bar
     this.bossHud = document.createElement('div');
     this.bossHud.id = 'boss-hp-hud';
     const bossRow = document.createElement('div');
     bossRow.className = 'boss-hud-row';
     this.bossNameText = document.createElement('span');
     this.bossNameText.className = 'boss-name';
-    this.bossNameText.textContent = 'RAJA GENDERUWO';
+    this.bossNameText.textContent = '◆ RAJA GENDERUWO ◆';
     this.bossHpText = document.createElement('span');
     this.bossHpText.className = 'boss-hp-text';
     this.bossHpText.textContent = '0/0';
@@ -94,8 +100,30 @@ export class DriveHud {
     this.bossHud.appendChild(bossTrack);
     container.appendChild(this.bossHud);
 
+    // Top-right Vehicle status card (Nusantara theme)
     this.element = document.createElement('div');
     this.element.id = 'drive-hud';
+
+    const headerRow = document.createElement('div');
+    headerRow.className = 'drive-hud-header';
+
+    const titleLeft = document.createElement('div');
+    titleLeft.className = 'drive-hud-title-group';
+    this.vehicleNameEl = document.createElement('span');
+    this.vehicleNameEl.className = 'drive-vehicle-name';
+    this.vehicleNameEl.textContent = 'VAN';
+    this.mudBadgeEl = document.createElement('span');
+    this.mudBadgeEl.className = 'mud-badge';
+    this.mudBadgeEl.textContent = 'LUMPUR';
+    titleLeft.appendChild(this.vehicleNameEl);
+    titleLeft.appendChild(this.mudBadgeEl);
+
+    this.killBadgeEl = document.createElement('span');
+    this.killBadgeEl.className = 'kill-badge';
+    this.killBadgeEl.textContent = '☠ 0';
+
+    headerRow.appendChild(titleLeft);
+    headerRow.appendChild(this.killBadgeEl);
 
     const hpRow = document.createElement('div');
     hpRow.className = 'drive-hud-row';
@@ -109,7 +137,7 @@ export class DriveHud {
     hpRow.appendChild(this.hpStatus);
 
     const hpTrack = document.createElement('div');
-    hpTrack.className = 'hud-bar-track';
+    hpTrack.className = 'hud-bar-track is-thick';
     this.hpFill = document.createElement('div');
     this.hpFill.className = 'hp-bar-fill is-ok';
     this.hpFill.style.width = '100%';
@@ -119,23 +147,12 @@ export class DriveHud {
     speedRow.className = 'drive-hud-row';
     const speedLabel = document.createElement('span');
     speedLabel.className = 'drive-hud-label';
-    speedLabel.textContent = 'KEC';
+    speedLabel.textContent = 'KECEPATAN';
     this.speedValue = document.createElement('span');
     this.speedValue.className = 'drive-hud-value';
     this.speedValue.textContent = '0 km/h';
     speedRow.appendChild(speedLabel);
     speedRow.appendChild(this.speedValue);
-
-    const killRow = document.createElement('div');
-    killRow.className = 'drive-hud-row';
-    const killLabel = document.createElement('span');
-    killLabel.className = 'drive-hud-label';
-    killLabel.textContent = 'KILL';
-    this.killValue = document.createElement('span');
-    this.killValue.className = 'drive-hud-value';
-    this.killValue.textContent = '0';
-    killRow.appendChild(killLabel);
-    killRow.appendChild(this.killValue);
 
     const boostRow = document.createElement('div');
     boostRow.className = 'drive-hud-row';
@@ -171,10 +188,10 @@ export class DriveHud {
     this.ammoFill.className = 'ammo-bar-fill';
     ammoTrack.appendChild(this.ammoFill);
 
+    this.element.appendChild(headerRow);
     this.element.appendChild(hpRow);
     this.element.appendChild(hpTrack);
     this.element.appendChild(speedRow);
-    this.element.appendChild(killRow);
     this.element.appendChild(boostRow);
     this.element.appendChild(boostTrack);
     this.element.appendChild(ammoRow);
@@ -184,7 +201,7 @@ export class DriveHud {
     this.hint = document.createElement('div');
     this.hint.id = 'controls-hint';
     this.hint.textContent =
-      'WASD: Setir · Mouse/Klik: Bidik & Tembak · R: Reload · Spasi: Boost · T: Auto';
+      'WASD: Setir · Klik: Tembak · R: Reload · Spasi: Boost · T: Auto';
     container.appendChild(this.hint);
 
     this.destroyedOverlay = document.createElement('div');
@@ -192,6 +209,9 @@ export class DriveHud {
 
     const card = document.createElement('div');
     card.className = 'destroyed-card';
+    const crest = document.createElement('div');
+    crest.className = 'destroyed-crest';
+    crest.textContent = '◆ MALAM BERAKHIR ◆';
     const title = document.createElement('h2');
     title.textContent = 'KENDARAAN HANCUR';
     this.destroyedStats = document.createElement('p');
@@ -199,7 +219,7 @@ export class DriveHud {
     this.restartButton = document.createElement('button');
     this.restartButton.type = 'button';
     this.restartButton.className = 'destroyed-restart-btn';
-    this.restartButton.textContent = 'MAIN LAGI (Enter)';
+    this.restartButton.textContent = 'BANGKIT LAGI (Enter)';
 
     this.onRestartClickBound = () => {
       onRestart();
@@ -207,6 +227,7 @@ export class DriveHud {
     };
     this.restartButton.addEventListener('click', this.onRestartClickBound);
 
+    card.appendChild(crest);
     card.appendChild(title);
     card.appendChild(this.destroyedStats);
     card.appendChild(this.restartButton);
@@ -214,10 +235,24 @@ export class DriveHud {
     container.appendChild(this.destroyedOverlay);
   }
 
-  public update(vehicle: Readonly<VehicleState>, state: Readonly<SimulationState>): void {
+  public update(
+    vehicle: Readonly<VehicleState>,
+    state: Readonly<SimulationState>,
+  ): void {
     const config = VEHICLES[vehicle.typeId];
     const weapon = PRIMARY_WEAPONS[vehicle.weaponId];
     const killCount = state.killCount;
+
+    const vehName = config.name.toUpperCase();
+    if (vehName !== this.lastVehicleName) {
+      this.lastVehicleName = vehName;
+      this.vehicleNameEl.textContent = vehName;
+    }
+
+    if (vehicle.inMud !== this.lastInMud) {
+      this.lastInMud = vehicle.inMud;
+      this.mudBadgeEl.classList.toggle('is-visible', vehicle.inMud);
+    }
 
     const xpPercent =
       state.xpToNext > 0
@@ -238,8 +273,23 @@ export class DriveHud {
       this.buildStrip.textContent = '';
       for (let i = 0; i < badges.length; i += 1) {
         const chip = document.createElement('span');
-        chip.className = 'build-chip';
-        chip.textContent = badges[i];
+        const label = badges[i];
+        let catClass = 'is-primary';
+        if (
+          label.startsWith('Gergaji') ||
+          label.startsWith('Obor') ||
+          label.startsWith('Petir')
+        ) {
+          catClass = 'is-auto';
+        } else if (
+          label.startsWith('Magnet') ||
+          label.startsWith('Baja') ||
+          label.startsWith('Turbo')
+        ) {
+          catClass = 'is-passive';
+        }
+        chip.className = `build-chip ${catClass}`;
+        chip.textContent = label;
         this.buildStrip.appendChild(chip);
       }
     }
@@ -255,7 +305,7 @@ export class DriveHud {
       if (bKey !== this.lastBossKey) {
         this.lastBossKey = bKey;
         this.bossHud.classList.add('is-visible');
-        this.bossNameText.textContent = bCfg.name.toUpperCase();
+        this.bossNameText.textContent = `◆ ${bCfg.name.toUpperCase()} ◆`;
         this.bossHpText.textContent = `${hpCeil}/${boss.maxHp}`;
         this.bossHpFill.style.width = `${bPct}%`;
       }
@@ -297,11 +347,11 @@ export class DriveHud {
       this.speedValue.textContent = speedText;
     }
 
-    const killText = String(killCount);
+    const killText = `☠ ${killCount}`;
     if (killText !== this.lastKillText) {
       this.lastKillText = killText;
-      this.killValue.textContent = killText;
-      this.destroyedStats.textContent = `Monster dikalahkan: ${killCount}`;
+      this.killBadgeEl.textContent = killText;
+      this.destroyedStats.textContent = `Level ${state.level} · Monster dikalahkan: ${killCount}`;
     }
 
     let boostText = 'SIAP';
@@ -341,7 +391,9 @@ export class DriveHud {
     let ammoText = `${vehicle.ammo}/${vehicle.maxAmmo}`;
     let ammoClass = vehicle.ammo <= 5 ? 'is-low' : '';
     let ammoRatio =
-      vehicle.maxAmmo > 0 ? Math.max(0, Math.min(1, vehicle.ammo / vehicle.maxAmmo)) : 0;
+      vehicle.maxAmmo > 0
+        ? Math.max(0, Math.min(1, vehicle.ammo / vehicle.maxAmmo))
+        : 0;
 
     if (vehicle.reloadRemaining > 0) {
       ammoText = `RELOAD ${vehicle.reloadRemaining.toFixed(1)}s`;

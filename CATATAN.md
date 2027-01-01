@@ -5,8 +5,8 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 ## Status Saat Ini
 
 * **Tahap aktif:** Tahap 1 — Versi Mini Solo
-* **Tugas terakhir selesai:** Tahap 1, Tugas 1.3 (Wave 1: Tuyul, Pocong melompat, Genderuwo berat, mini boss **Raja Genderuwo** + telegraph slam) sekaligus cicilan upgrade visual & VFX (HDR/IBL, *emissive bloom*, lantai hutan PBR prosedural, *Fresnel rim light*, sorot lampu depan volumetrik, partikel + kunang-kunang, *squash & stretch*, dan *hitstop* mikro)
-* **Tugas berikutnya:** Tahap 1, Tugas 1.4 (Peta *chunk* procedural + rintangan hutan `forest_props.glb` & transparansi pohon yang menutupi kendaraan)
+* **Tugas terakhir selesai:** Tahap 1, Tugas 1.4 (Peta *chunk* prosedural `5×5` berbasis *seed*, prop `forest_props.glb` via `InstancedMesh`, transparansi pohon penutup kamera, lumpur pelambat) + **Redesign UI Hutan Mistis Nusantara** (pop-up Level Up dengan ikon SVG, 5-pip level, delta stat nyata, serta HUD atas kiri/tengah/kanan serasi tema)
+* **Tugas berikutnya:** Tahap 1, Tugas 1.5 (Menu utama, pilih durasi 10 menit, timer, layar jeda, & layar hasil menang/kalah)
 
 ---
 
@@ -125,3 +125,10 @@ Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/bl
   * Mengupgrade `src/render/gameRenderer.ts` dengan **HDR/IBL** (`PMREMGenerator` + `RoomEnvironment`), **Emissive Bloom** (`EffectComposer` + `UnrealBloomPass` + `OutputPass`, toggle `VFX: ON/OFF` & otomatis mati di *software renderer*), **Fresnel rim light** (`onBeforeCompile`) pada seluruh monster, sorot lampu depan volumetrik + `PointLight`, 4 model `.glb` gelombang 1 via `InstancedMesh`, **squash & stretch** lompat/impact, dan cincin telegraph boss.
   * Menambahkan **Boss HP Bar** di `DriveHud`, tombol **`BOSS`** dan **`VFX: ON/OFF`** di `StressControls`, serta menghubungkannya di `src/main.ts` & `src/style.css`.
   * Verifikasi: `npm run build` exit 0, isolasi `src/simulation/` = `CLEAN`, uji simulasi headless lulus **5/5** (400 Wave 1 campuran rata-rata `0,565 ms/tick`).
+* Menyelesaikan Tahap 1, Tugas 1.4 + Redesign UI bertema **Hutan Mistis Nusantara**:
+  * Menambahkan `src/data/map.ts` (konfigurasi `5×5` chunk `32m`, zona aman awal `12m`, 7 prop `forest_props.glb`, efek lumpur `mudSlowFactor: 0.58`) dan `src/simulation/chunkMap.ts` (pembangkitan deterministik berbasis *seed*, streaming chunk multi-kendaraan, dan `forEachPropInArea`).
+  * Mengintegrasikan tumbukan lingkaran meluncur kendaraan ↔ rintangan padat, aliran monster mengelilingi pohon/batu, blokir peluru pada batang pohon/batu, dan deteksi `inMud` di `src/simulation/world.ts` & `types.ts` (termasuk perbaikan arah dorong normal saat jarak pusat = 0).
+  * Merender seluruh prop `forest_props.glb` via `InstancedMesh` + bayangan pohon/batu + **transparansi pohon otomatis** (`opacity: 0.28`) saat kanopi menghalangi garis pandang kamera → kendaraan (`src/render/gameRenderer.ts`).
+  * Menambahkan `getUpgradeStatDeltas()` di `src/data/upgrades.ts` dan meredesain **pop-up pemilihan upgrade** (`src/render/levelUpModal.ts`) dengan bingkai obsidian-emas, **ikon SVG per item**, **5-pip indikator level**, **delta stat nyata** (`Damage 14 → 19`, dll.), penghitung slot build, serta tombol **Acak Ulang (`R`)**.
+  * Menyeragamkan tampilan HUD atas kiri/tengah/kanan (`FpsCounter` dengan titik status warna, `AutoToggle` sakelar taktis `BIDIK AUTO [T]`, `StressControls` panel `UJI GELOMBANG`, `DriveHud` dengan badge `LUMPUR` & `☠ KILL`, dan `style.css` responsif PC & HP landscape).
+  * Verifikasi: `npm run build` exit 0, isolasi `src/simulation/` = `CLEAN`, uji simulasi headless lulus **4/4** (`5×5` = 25 chunk deterministik / 159 prop, streaming chunk, tumbukan prop & lumpur, serta delta stat 7×5).
