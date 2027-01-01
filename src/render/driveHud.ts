@@ -1,3 +1,4 @@
+import { MONSTERS } from '../data/monsters';
 import { VEHICLES } from '../data/vehicles';
 import { PRIMARY_WEAPONS } from '../data/weapons';
 import type { SimulationState, VehicleState } from '../simulation/types';
@@ -10,6 +11,10 @@ export class DriveHud {
   private readonly xpValueText: HTMLSpanElement;
   private readonly xpFill: HTMLDivElement;
   private readonly buildStrip: HTMLDivElement;
+  private readonly bossHud: HTMLDivElement;
+  private readonly bossNameText: HTMLSpanElement;
+  private readonly bossHpText: HTMLSpanElement;
+  private readonly bossHpFill: HTMLDivElement;
   private readonly hpStatus: HTMLSpanElement;
   private readonly hpFill: HTMLDivElement;
   private readonly speedValue: HTMLSpanElement;
@@ -35,6 +40,7 @@ export class DriveHud {
   private lastAmmoFillKey = '';
   private lastXpKey = '';
   private lastBuildKey = '';
+  private lastBossKey = '';
   private lastDestroyedVisible = false;
 
   constructor(container: HTMLElement, onRestart: () => void) {
@@ -66,6 +72,27 @@ export class DriveHud {
     this.xpHud.appendChild(xpTrack);
     this.xpHud.appendChild(this.buildStrip);
     container.appendChild(this.xpHud);
+
+    this.bossHud = document.createElement('div');
+    this.bossHud.id = 'boss-hp-hud';
+    const bossRow = document.createElement('div');
+    bossRow.className = 'boss-hud-row';
+    this.bossNameText = document.createElement('span');
+    this.bossNameText.className = 'boss-name';
+    this.bossNameText.textContent = 'RAJA GENDERUWO';
+    this.bossHpText = document.createElement('span');
+    this.bossHpText.className = 'boss-hp-text';
+    this.bossHpText.textContent = '0/0';
+    bossRow.appendChild(this.bossNameText);
+    bossRow.appendChild(this.bossHpText);
+    const bossTrack = document.createElement('div');
+    bossTrack.className = 'boss-bar-track';
+    this.bossHpFill = document.createElement('div');
+    this.bossHpFill.className = 'boss-bar-fill';
+    bossTrack.appendChild(this.bossHpFill);
+    this.bossHud.appendChild(bossRow);
+    this.bossHud.appendChild(bossTrack);
+    container.appendChild(this.bossHud);
 
     this.element = document.createElement('div');
     this.element.id = 'drive-hud';
@@ -217,6 +244,26 @@ export class DriveHud {
       }
     }
 
+    const boss =
+      state.activeBossIndex !== -1 ? state.enemies[state.activeBossIndex] : null;
+    if (boss && boss.active) {
+      const bCfg = MONSTERS[boss.typeId];
+      const hpCeil = Math.max(0, Math.ceil(boss.hp));
+      const bPct =
+        boss.maxHp > 0 ? Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100)) : 0;
+      const bKey = `${boss.id}:${hpCeil}:${Math.round(bPct)}`;
+      if (bKey !== this.lastBossKey) {
+        this.lastBossKey = bKey;
+        this.bossHud.classList.add('is-visible');
+        this.bossNameText.textContent = bCfg.name.toUpperCase();
+        this.bossHpText.textContent = `${hpCeil}/${boss.maxHp}`;
+        this.bossHpFill.style.width = `${bPct}%`;
+      }
+    } else if (this.lastBossKey !== '') {
+      this.lastBossKey = '';
+      this.bossHud.classList.remove('is-visible');
+    }
+
     const hpRounded = Math.ceil(vehicle.hp);
     const hpText = `${hpRounded}/${vehicle.maxHp}`;
     if (hpText !== this.lastHpText) {
@@ -328,6 +375,7 @@ export class DriveHud {
   public dispose(): void {
     this.restartButton.removeEventListener('click', this.onRestartClickBound);
     this.xpHud.remove();
+    this.bossHud.remove();
     this.element.remove();
     this.hint.remove();
     this.destroyedOverlay.remove();

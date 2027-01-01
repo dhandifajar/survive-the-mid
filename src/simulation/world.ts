@@ -1,4 +1,12 @@
-import { ENEMY_POOL_SIZE, MONSTERS, SPAWN_CONFIG } from '../data/monsters';
+import {
+  ENEMY_POOL_SIZE,
+  MONSTERS,
+  SPAWN_CONFIG,
+  TELEGRAPH_POOL_SIZE,
+  VFX_EVENT_POOL_SIZE,
+  WAVE1_CONFIG,
+  type MonsterTypeId,
+} from '../data/monsters';
 import {
   INITIAL_REROLLS,
   LIGHTNING_POOL_SIZE,
@@ -32,12 +40,98 @@ import { clearAllEnemies, createEnemyPool, spawnEnemy } from './enemyPool';
 import { SpatialGrid } from './spatialGrid';
 import type {
   EnemyState,
+  GroundTelegraph,
   SimulationState,
   UpgradeChoice,
   VehicleCommand,
   VehicleState,
+  VfxEvent,
+  VfxEventKind,
 } from './types';
-import { clearAllXpOrbs, createXpOrbPool, spawnOrMergeXpOrb, stepXpOrbs } from './xpOrbPool';
+import {
+  clearAllXpOrbs,
+  createXpOrbPool,
+  spawnOrMergeXpOrb,
+  stepXpOrbs,
+} from './xpOrbPool';
+
+function createTelegraphPool(capacity: number): GroundTelegraph[] {
+  const pool: GroundTelegraph[] = new Array(capacity);
+  for (let i = 0; i < capacity; i += 1) {
+    pool[i] = {
+      active: false,
+      x: 0,
+      z: 0,
+      radius: 1,
+      progress: 0,
+      elapsed: 0,
+      duration: 1,
+      burstTimer: 0,
+    };
+  }
+  return pool;
+}
+
+function createVfxEventPool(capacity: number): VfxEvent[] {
+  const pool: VfxEvent[] = new Array(capacity);
+  for (let i = 0; i < capacity; i += 1) {
+    pool[i] = { seq: 0, kind: 'hit', x: 0, y: 0, z: 0, scale: 1 };
+  }
+  return pool;
+}
+
+function emitVfx(
+  state: SimulationState,
+  kind: VfxEventKind,
+  x: number,
+  y: number,
+  z: number,
+  scale = 1,
+): void {
+  const slotIdx = state.vfxSeq & (VFX_EVENT_POOL_SIZE - 1);
+  state.vfxSeq += 1;
+  const ev = state.vfxEvents[slotIdx];
+  ev.seq = state.vfxSeq;
+  ev.kind = kind;
+  ev.x = x;
+  ev.y = y;
+  ev.z = z;
+  ev.scale = scale;
+}
+
+function allocateTelegraph(
+  state: SimulationState,
+  x: number,
+  z: number,
+  radius: number,
+  duration: number,
+): number {
+  const pool = state.telegraphs;
+  for (let i = 0; i < pool.length; i += 1) {
+    const t = pool[i];
+    if (!t.active && t.burstTimer <= 0) {
+      t.active = true;
+      t.x = x;
+      t.z = z;
+      t.radius = radius;
+      t.elapsed = 0;
+      t.duration = duration;
+      t.progress = 0;
+      t.burstTimer = 0;
+      return i;
+    }
+  }
+  return -1;
+}
+
+function clearAllTelegraphs(state: SimulationState): void {
+  const pool = state.telegraphs;
+  for (let i = 0; i < pool.length; i += 1) {
+    pool[i].active = false;
+    pool[i].burstTimer = 0;
+    pool[i].progress = 0;
+  }
+}
 
 function normalizeAngle(angle: number): number {
   const twoPi = Math.PI * 2;
@@ -80,6 +174,22 @@ function findCommand(
 function nextRandom(state: SimulationState): number {
   state.rngState = (Math.imul(state.rngState, 1664525) + 1013904223) >>> 0;
   return state.rngState / 4294967296;
+}
+
+function pickWave1MonsterType(state: SimulationState): MonsterTypeId {
+  const elapsed = state.elapsedTime;
+  const r = nextRandom(state);
+  const phases = WAVE1_CONFIG.phases;
+  let phase = phases[phases.length - 1];
+  for (let i = 0; i < phases.length; i += 1) {
+    if (elapsed < phases[i].until) {
+      phase = phases[i];
+      break;
+    }
+  }
+  if (r < phase.tuyul) return 'tuyul';
+  if (r < phase.tuyul + phase.pocong) return 'pocong';
+  return 'genderuwo';
 }
 
 function findNearestLivingVehicle(
@@ -192,11 +302,9 @@ function buildLevelUpChoices(
     });
   }
 
-  // Prefer items not shown right before a reroll when enough candidates exist
   const preferred = eligible.filter((c) => !avoidIds.includes(c.id));
   const pool = preferred.length >= 3 ? preferred : eligible;
 
-  // Fisher-Yates shuffle
   for (let i = pool.length - 1; i > 0; i -= 1) {
     const j = Math.floor(nextRandom(state) * (i + 1));
     const tmp = pool[i];
@@ -272,7 +380,8 @@ export function chooseLevelUpUpgrade(
       const id = choice.id as PassiveModuleId;
       v.passiveLevels[id] = Math.min(MAX_ITEM_LEVEL, v.passiveLevels[id] + 1);
       if (id === 'armor_plate') {
-        const hpBonus = PASSIVE_STATS.armor_plate.maxHpBonus[v.passiveLevels.armor_plate - 1];
+        const hpBonus =
+          PASSIVE_STATS.armor_plate.maxHpBonus[v.passiveLevels.armor_plate - 1];
         const nextMaxHp = vCfg.maxHp + hpBonus;
         const gained = nextMaxHp - v.maxHp;
         v.maxHp = nextMaxHp;
@@ -336,10 +445,64 @@ function killEnemy(state: SimulationState, enemy: EnemyState): void {
   if (!enemy.active) {
     return;
   }
+  const cfg = MONSTERS[enemy.typeId];
   enemy.active = false;
+  if (enemy.telegraphIndex !== -1) {
+    const tel = state.telegraphs[enemy.telegraphIndex];
+    if (tel) {
+      tel.active = false;
+    }
+    enemy.telegraphIndex = -1;
+  }
   state.killCount += 1;
-  const xpValue = MONSTERS[enemy.typeId].xpValue;
-  spawnOrMergeXpOrb(state, enemy.position.x, enemy.position.z, xpValue);
+
+  if (cfg.isBoss) {
+    state.activeBossIndex = -1;
+    state.hitstopTimer = Math.max(state.hitstopTimer, 0.05);
+    state.screenShake = Math.max(state.screenShake, 0.52);
+    emitVfx(state, 'slam', enemy.position.x, 0.8, enemy.position.z, 2.4);
+    for (let i = 0; i < WAVE1_CONFIG.bossDropOrbCount; i += 1) {
+      const a = (i * Math.PI * 2) / WAVE1_CONFIG.bossDropOrbCount;
+      spawnOrMergeXpOrb(
+        state,
+        enemy.position.x + Math.cos(a) * 1.4,
+        enemy.position.z + Math.sin(a) * 1.4,
+        WAVE1_CONFIG.bossDropOrbValue,
+      );
+    }
+  } else {
+    emitVfx(
+      state,
+      'kill',
+      enemy.position.x,
+      0.65,
+      enemy.position.z,
+      cfg.mass >= 4 ? 1.6 : 1.0,
+    );
+    spawnOrMergeXpOrb(state, enemy.position.x, enemy.position.z, cfg.xpValue);
+  }
+}
+
+export function spawnMiniBossNow(state: SimulationState): boolean {
+  if (state.activeBossIndex !== -1 && state.enemies[state.activeBossIndex]?.active) {
+    return false;
+  }
+  const anchor =
+    findNearestLivingVehicle(state.vehicles, 0, 0) ?? state.vehicles[0];
+  if (!anchor) {
+    return false;
+  }
+  const angle = anchor.heading;
+  const dist = 16;
+  const sx = anchor.position.x - Math.sin(angle) * dist;
+  const sz = anchor.position.z - Math.cos(angle) * dist;
+  const ok = spawnEnemy(state, 'raja_genderuwo', sx, sz, 0);
+  if (ok) {
+    state.bossSpawnedOnce = true;
+    emitVfx(state, 'slam', sx, 0.5, sz, 1.8);
+    state.screenShake = Math.max(state.screenShake, 0.25);
+  }
+  return ok;
 }
 
 export function createVehicle(
@@ -418,6 +581,13 @@ export function createSimulationState(): SimulationState {
     xpOrbs: createXpOrbPool(XP_ORB_POOL_SIZE),
     activeXpOrbCount: 0,
     lightningBolts: createLightningPool(LIGHTNING_POOL_SIZE),
+    telegraphs: createTelegraphPool(TELEGRAPH_POOL_SIZE),
+    vfxEvents: createVfxEventPool(VFX_EVENT_POOL_SIZE),
+    vfxSeq: 0,
+    hitstopTimer: 0,
+    screenShake: 0,
+    bossSpawnedOnce: false,
+    activeBossIndex: -1,
     level: 1,
     xp: 0,
     xpToNext: getXpToNextLevel(1),
@@ -446,7 +616,7 @@ export function setTargetEnemyCount(state: SimulationState, count: number): void
     let farthestDistSq = -1;
     for (let i = 0; i < enemies.length; i += 1) {
       const e = enemies[i];
-      if (!e.active) {
+      if (!e.active || MONSTERS[e.typeId].isBoss) {
         continue;
       }
       const dx = e.position.x - ax;
@@ -517,9 +687,15 @@ export function resetPrototypeRun(state: SimulationState): void {
   clearAllEnemies(state);
   clearAllXpOrbs(state);
   clearAllLightning(state);
+  clearAllTelegraphs(state);
   state.spatialGrid.clear();
+  state.elapsedTime = 0;
   state.spawnTimer = 0;
   state.killCount = 0;
+  state.hitstopTimer = 0;
+  state.screenShake = 0;
+  state.bossSpawnedOnce = false;
+  state.activeBossIndex = -1;
   state.level = 1;
   state.xp = 0;
   state.xpToNext = getXpToNextLevel(1);
@@ -544,16 +720,26 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
     return;
   }
 
+  // Automatic mini-boss spawn at 90s (only once per run unless triggered manually)
+  if (!state.bossSpawnedOnce && state.elapsedTime >= WAVE1_CONFIG.bossSpawnTime) {
+    spawnMiniBossNow(state);
+  }
+
   const minR = SPAWN_CONFIG.spawnMinDistance;
   const maxR = SPAWN_CONFIG.spawnMaxDistance;
-  const relocateDistSq = SPAWN_CONFIG.relocateDistance * SPAWN_CONFIG.relocateDistance;
+  const relocateDistSq =
+    SPAWN_CONFIG.relocateDistance * SPAWN_CONFIG.relocateDistance;
 
   for (let i = 0; i < enemies.length; i += 1) {
     const enemy = enemies[i];
-    if (!enemy.active) {
+    if (!enemy.active || MONSTERS[enemy.typeId].isBoss) {
       continue;
     }
-    const nearest = findNearestLivingVehicle(vehicles, enemy.position.x, enemy.position.z);
+    const nearest = findNearestLivingVehicle(
+      vehicles,
+      enemy.position.x,
+      enemy.position.z,
+    );
     if (!nearest) {
       break;
     }
@@ -575,16 +761,18 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
 
   if (state.targetEnemyCount >= 50) {
     const needed = state.targetEnemyCount - state.activeEnemyCount;
-    const toSpawn = needed < SPAWN_CONFIG.stressBatchPerTick
-      ? needed
-      : SPAWN_CONFIG.stressBatchPerTick;
+    const toSpawn =
+      needed < SPAWN_CONFIG.stressBatchPerTick
+        ? needed
+        : SPAWN_CONFIG.stressBatchPerTick;
     for (let s = 0; s < toSpawn; s += 1) {
       const angle = nextRandom(state) * Math.PI * 2;
       const dist = minR + nextRandom(state) * (maxR - minR);
       const sx = anchor.position.x + Math.cos(angle) * dist;
       const sz = anchor.position.z + Math.sin(angle) * dist;
       const phase = nextRandom(state) * Math.PI * 2;
-      if (!spawnEnemy(state, 'tuyul', sx, sz, phase)) {
+      const typeId = pickWave1MonsterType(state);
+      if (!spawnEnemy(state, typeId, sx, sz, phase)) {
         break;
       }
     }
@@ -597,7 +785,59 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
       const sx = anchor.position.x + Math.cos(angle) * dist;
       const sz = anchor.position.z + Math.sin(angle) * dist;
       const phase = nextRandom(state) * Math.PI * 2;
-      spawnEnemy(state, 'tuyul', sx, sz, phase);
+      spawnEnemy(state, pickWave1MonsterType(state), sx, sz, phase);
+    }
+  }
+}
+
+function executeBossSlam(state: SimulationState, boss: EnemyState): void {
+  const cfg = MONSTERS[boss.typeId];
+  const radius = cfg.slamRadius ?? 6.5;
+  const dmgBase = cfg.slamDamage ?? 28;
+  const radSq = radius * radius;
+
+  emitVfx(state, 'slam', boss.position.x, 0.35, boss.position.z, 2.2);
+  state.screenShake = Math.max(state.screenShake, 0.45);
+  state.hitstopTimer = Math.max(state.hitstopTimer, 0.035);
+
+  if (boss.telegraphIndex !== -1) {
+    const tel = state.telegraphs[boss.telegraphIndex];
+    if (tel) {
+      tel.active = false;
+      tel.progress = 1;
+      tel.burstTimer = 0.35;
+    }
+    boss.telegraphIndex = -1;
+  }
+
+  for (let i = 0; i < state.vehicles.length; i += 1) {
+    const v = state.vehicles[i];
+    if (v.destroyed) {
+      continue;
+    }
+    const dx = v.position.x - boss.position.x;
+    const dz = v.position.z - boss.position.z;
+    const distSq = dx * dx + dz * dz;
+    if (distSq <= (radius + v.collisionRadius) * (radius + v.collisionRadius) && distSq <= radSq + 4) {
+      const armorLvl = v.passiveLevels.armor_plate;
+      const dmgReduction =
+        armorLvl > 0 ? PASSIVE_STATS.armor_plate.damageReduction[armorLvl - 1] : 0;
+      const taken = Math.max(1, dmgBase * (1 - dmgReduction));
+      v.hp = Math.max(0, v.hp - taken);
+      v.hitFlashTimer = 0.22;
+      const dist = distSq > 0.001 ? Math.sqrt(distSq) : 0.01;
+      v.velocity.x += (dx / dist) * 14;
+      v.velocity.z += (dz / dist) * 14;
+
+      if (v.hp <= 0) {
+        v.destroyed = true;
+        v.isBoosting = false;
+        v.boostRemaining = 0;
+        v.velocity.x = 0;
+        v.velocity.z = 0;
+        v.speed = 0;
+        v.muzzleFlashTimer = 0;
+      }
     }
   }
 }
@@ -607,6 +847,14 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
   const bullets = state.bullets;
   const vehicles = state.vehicles;
   const grid = state.spatialGrid;
+
+  // Fade burst ring timers on telegraphs
+  for (let t = 0; t < state.telegraphs.length; t += 1) {
+    const tel = state.telegraphs[t];
+    if (tel.burstTimer > 0) {
+      tel.burstTimer = Math.max(0, tel.burstTimer - dt);
+    }
+  }
 
   stepEnemySpawningAndRelocation(state, dt);
 
@@ -631,9 +879,66 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
     }
 
     const eCfg = MONSTERS[enemy.typeId];
-    const target = findNearestLivingVehicle(vehicles, enemy.position.x, enemy.position.z);
+    const target = findNearestLivingVehicle(
+      vehicles,
+      enemy.position.x,
+      enemy.position.z,
+    );
 
-    if (target) {
+    let speedMul = 1;
+    enemy.hopProgress = 0;
+
+    if (eCfg.behavior === 'hop') {
+      const cycle = eCfg.hopCycle ?? 0.95;
+      const phase = ((state.elapsedTime + enemy.animPhase) % cycle) / cycle;
+      if (phase < 0.58) {
+        enemy.hopProgress = Math.sin((phase / 0.58) * Math.PI);
+        speedMul = 1.75;
+      } else {
+        enemy.hopProgress = 0;
+        speedMul = 0.12;
+      }
+    } else if (eCfg.behavior === 'boss_slam') {
+      if (enemy.slamWindup > 0) {
+        enemy.slamWindup -= dt;
+        speedMul = 0;
+        if (enemy.telegraphIndex !== -1) {
+          const tel = state.telegraphs[enemy.telegraphIndex];
+          if (tel) {
+            tel.elapsed += dt;
+            tel.progress = clamp(tel.elapsed / tel.duration, 0, 1);
+            tel.x = enemy.position.x;
+            tel.z = enemy.position.z;
+          }
+        }
+        if (enemy.slamWindup <= 0) {
+          enemy.slamWindup = 0;
+          enemy.slamTimer = eCfg.slamCooldown ?? 5.5;
+          executeBossSlam(state, enemy);
+        }
+      } else {
+        enemy.slamTimer = Math.max(0, enemy.slamTimer - dt);
+        if (target && enemy.slamTimer <= 0) {
+          const dx = target.position.x - enemy.position.x;
+          const dz = target.position.z - enemy.position.z;
+          const triggerR = WAVE1_CONFIG.bossSlamTriggerRange;
+          if (dx * dx + dz * dz <= triggerR * triggerR) {
+            const dur = eCfg.slamTelegraphDuration ?? 1.15;
+            enemy.slamWindup = dur;
+            enemy.telegraphIndex = allocateTelegraph(
+              state,
+              enemy.position.x,
+              enemy.position.z,
+              eCfg.slamRadius ?? 6.5,
+              dur,
+            );
+            speedMul = 0;
+          }
+        }
+      }
+    }
+
+    if (target && speedMul > 0) {
       const dx = target.position.x - enemy.position.x;
       const dz = target.position.z - enemy.position.z;
       const distSq = dx * dx + dz * dz;
@@ -641,8 +946,8 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
         const invDist = 1 / Math.sqrt(distSq);
         const dirX = dx * invDist;
         const dirZ = dz * invDist;
-        enemy.position.x += dirX * eCfg.speed * dt;
-        enemy.position.z += dirZ * eCfg.speed * dt;
+        enemy.position.x += dirX * eCfg.speed * speedMul * dt;
+        enemy.position.z += dirZ * eCfg.speed * speedMul * dt;
         enemy.heading = Math.atan2(-dirX, -dirZ);
       }
     }
@@ -654,7 +959,12 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
     if (Math.abs(enemy.knockbackVx) < 0.01) enemy.knockbackVx = 0;
     if (Math.abs(enemy.knockbackVz) < 0.01) enemy.knockbackVz = 0;
 
-    const queryCount = grid.query(enemy.position.x, enemy.position.z, enemy.radius * 2.1);
+    // Soft enemy-enemy separation via spatial grid
+    const queryCount = grid.query(
+      enemy.position.x,
+      enemy.position.z,
+      enemy.radius * 2.1,
+    );
     let pushX = 0;
     let pushZ = 0;
     for (let q = 0; q < queryCount; q += 1) {
@@ -696,7 +1006,7 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
     const hitQueryCount = grid.query(
       bullet.position.x,
       bullet.position.z,
-      bullet.radius + 0.75,
+      bullet.radius + 1.65,
     );
     let hit = false;
 
@@ -712,6 +1022,7 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
         const eCfg = MONSTERS[enemy.typeId];
         enemy.hp -= bullet.damage;
         enemy.hitFlashTimer = 0.1;
+        emitVfx(state, 'hit', bullet.position.x, 1.15, bullet.position.z, 0.8);
 
         const bSpeed = Math.hypot(bullet.velocity.x, bullet.velocity.z);
         if (bSpeed > 0.001) {
@@ -749,7 +1060,11 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
     const armorLvl = v.passiveLevels.armor_plate;
     const dmgReduction =
       armorLvl > 0 ? PASSIVE_STATS.armor_plate.damageReduction[armorLvl - 1] : 0;
-    const queryCount = grid.query(v.position.x, v.position.z, v.collisionRadius + 0.75);
+    const queryCount = grid.query(
+      v.position.x,
+      v.position.z,
+      v.collisionRadius + 1.65,
+    );
 
     for (let q = 0; q < queryCount; q += 1) {
       const enemy = enemies[grid.queryResult[q]];
@@ -774,16 +1089,34 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
       const eCfg = MONSTERS[enemy.typeId];
 
       if ((v.speed >= vCfg.ramMinSpeed || v.isBoosting) && enemy.ramCooldown <= 0) {
-        const dmg = vCfg.ramDamage * (v.isBoosting ? vCfg.boostRamDamageMultiplier : 1);
+        const dmg =
+          vCfg.ramDamage * (v.isBoosting ? vCfg.boostRamDamageMultiplier : 1);
         enemy.hp -= dmg;
         enemy.ramCooldown = SPAWN_CONFIG.ramCooldown;
         enemy.hitFlashTimer = 0.12;
         enemy.knockbackVx += nx * vCfg.ramKnockback * (1 - eCfg.knockbackResist);
         enemy.knockbackVz += nz * vCfg.ramKnockback * (1 - eCfg.knockbackResist);
+        emitVfx(
+          state,
+          'ram',
+          (v.position.x + enemy.position.x) * 0.5,
+          0.75,
+          (v.position.z + enemy.position.z) * 0.5,
+          v.isBoosting ? 1.45 : 1.0,
+        );
 
-        if (!v.isBoosting) {
+        // PRD: heavy monsters (Genderuwo / Boss) slow the vehicle noticeably
+        if (eCfg.mass >= 4) {
+          const drag = v.isBoosting ? 0.94 : 0.86;
+          v.velocity.x *= drag;
+          v.velocity.z *= drag;
+          state.screenShake = Math.max(state.screenShake, 0.22);
+        } else if (!v.isBoosting) {
           v.velocity.x *= 0.985;
           v.velocity.z *= 0.985;
+        } else {
+          state.hitstopTimer = Math.max(state.hitstopTimer, 0.025);
+          state.screenShake = Math.max(state.screenShake, 0.18);
         }
 
         if (enemy.hp <= 0) {
@@ -797,6 +1130,7 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
         v.hp = Math.max(0, v.hp - taken);
         v.damageCooldown = vCfg.damageCooldown;
         v.hitFlashTimer = 0.16;
+        state.screenShake = Math.max(state.screenShake, 0.18);
         if (v.hp <= 0) {
           v.destroyed = true;
           v.isBoosting = false;
@@ -811,17 +1145,28 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
     }
   }
 
-  // Exact recount of active enemies
+  // Exact recount of active enemies & active boss index
   let activeEnemies = 0;
+  let bossIdx = -1;
   for (let i = 0; i < enemies.length; i += 1) {
     if (enemies[i].active) {
       activeEnemies += 1;
+      if (MONSTERS[enemies[i].typeId].isBoss) {
+        bossIdx = i;
+      }
     }
   }
   state.activeEnemyCount = activeEnemies;
+  state.activeBossIndex = bossIdx;
 
   // XP Orbs & Level-up triggers
-  stepXpOrbs(state, dt, grantXp);
+  stepXpOrbs(state, dt, (st, amount) => {
+    const p = st.vehicles[0];
+    if (p) {
+      emitVfx(st, 'xp', p.position.x, 1.0, p.position.z, 0.7);
+    }
+    grantXp(st, amount);
+  });
 }
 
 export function stepSimulation(
@@ -830,6 +1175,13 @@ export function stepSimulation(
   dt: number,
 ): void {
   if (state.isPausedForLevelUp) {
+    return;
+  }
+
+  state.screenShake = Math.max(0, state.screenShake - dt * 1.45);
+
+  if (state.hitstopTimer > 0) {
+    state.hitstopTimer = Math.max(0, state.hitstopTimer - dt);
     return;
   }
 

@@ -1,13 +1,24 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import {
+  BOSS_MODELS,
   MONSTER_MODELS,
   PROP_PACKS,
   VEHICLE_MODELS,
   WEAPON_PACKS,
 } from '../data/assets';
 import { CAMERA_CONFIG } from '../data/camera';
-import { ENEMY_POOL_SIZE, MONSTERS } from '../data/monsters';
+import {
+  ENEMY_POOL_SIZE,
+  MONSTERS,
+  TELEGRAPH_POOL_SIZE,
+  type MonsterTypeId,
+} from '../data/monsters';
 import {
   LIGHTNING_POOL_SIZE,
   MAX_ORBIT_TORCHES,
@@ -16,16 +27,14 @@ import {
 import { VEHICLES } from '../data/vehicles';
 import { BULLET_POOL_SIZE, PRIMARY_WEAPONS } from '../data/weapons';
 import type { SimulationState, Vec2, VehicleState } from '../simulation/types';
+import { createForestFloor } from './forestFloor';
+import { ParticleSystem } from './particleSystem';
 
 const CAMERA_PITCH_RAD = (CAMERA_CONFIG.pitchDeg * Math.PI) / 180;
 const CAMERA_SIN_PITCH = Math.sin(CAMERA_PITCH_RAD);
 const CAMERA_COS_PITCH = Math.cos(CAMERA_PITCH_RAD);
 
 const FLOOR_SIZE = 160;
-const MINOR_GRID_DIVISIONS = 80;
-const MINOR_GRID_CELL_SIZE = FLOOR_SIZE / MINOR_GRID_DIVISIONS; // 2
-const MAJOR_GRID_DIVISIONS = 16;
-const MAJOR_GRID_CELL_SIZE = FLOOR_SIZE / MAJOR_GRID_DIVISIONS; // 10
 const RETICLE_COLOR_MANUAL = 0x38bdf8;
 const RETICLE_COLOR_AUTO = 0xfacc15;
 const MUZZLE_PLANE_Y = PRIMARY_WEAPONS.machine_gun.muzzleOffsetY;
@@ -53,13 +62,114 @@ interface VehicleVisual {
   torchModelsAttached: boolean;
 }
 
+interface MonsterInstanceGroup {
+  typeId: MonsterTypeId;
+  capacity: number;
+  body: THREE.InstancedMesh;
+  glow: THREE.InstancedMesh | null;
+  writeCount: number;
+}
+
+interface TelegraphVisual {
+  group: THREE.Group;
+  border: THREE.Mesh;
+  fill: THREE.Mesh;
+  fillMat: THREE.MeshBasicMaterial;
+  borderMat: THREE.MeshBasicMaterial;
+}
+
+function applyFresnelRim(
+  material: THREE.MeshStandardMaterial,
+  rimHex: number,
+  strength: number,
+): void {
+  const rimColor = new THREE.Color(rimHex);
+  material.customProgramCacheKey = () => `fresnel-${rimHex}-${strength}`;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uRimColor = { value: rimColor };
+    shader.uniforms.uRimStrength = { value: strength };
+    shader.fragmentShader =
+      `uniform vec3 uRimColor;\nuniform float uRimStrength;\n` +
+      shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        vec3 _viewDir = normalize(vViewPosition);
+        float _fresnel = pow(1.0 - clamp(abs(dot(normalize(normal), _viewDir)), 0.0, 1.0), 2.6);
+        totalEmissiveRadiance += uRimColor * (_fresnel * uRimStrength);`,
+      );
+  };
+  material.needsUpdate = true;
+}
+
+function createHeadlightConeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0, 'rgba(254, 249, 195, 0.42)');
+  grad.addColorStop(0.35, 'rgba(254, 240, 138, 0.16)');
+  grad.addColorStop(1, 'rgba(254, 240, 138, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const MONSTER_GLB_SPECS: ReadonlyArray<{
+  typeId: MonsterTypeId;
+  url: string;
+  bodyName: string;
+  glowName: string;
+  capacity: number;
+}> = [
+  {
+    typeId: 'tuyul',
+    url: MONSTER_MODELS.tuyul,
+    bodyName: 'TuyulBody',
+    glowName: 'TuyulEyes',
+    capacity: ENEMY_POOL_SIZE,
+  },
+  {
+    typeId: 'pocong',
+    url: MONSTER_MODELS.pocong,
+    bodyName: 'PocongBody',
+    glowName: 'PocongGlow',
+    capacity: ENEMY_POOL_SIZE,
+  },
+  {
+    typeId: 'genderuwo',
+    url: MONSTER_MODELS.genderuwo,
+    bodyName: 'GenderuwoBody',
+    glowName: 'GenderuwoGlow',
+    capacity: 120,
+  },
+  {
+    typeId: 'raja_genderuwo',
+    url: BOSS_MODELS.raja_genderuwo,
+    bodyName: 'RajaGenderuwoBody',
+    glowName: 'RajaGenderuwoGlow',
+    capacity: 8,
+  },
+];
+
 export class GameRenderer {
   private readonly container: HTMLElement;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly composer: EffectComposer;
+  private readonly bloomPass: UnrealBloomPass;
+  private readonly pmremGenerator: THREE.PMREMGenerator;
+  private readonly envRT: THREE.WebGLRenderTarget;
+  private readonly particles: ParticleSystem;
+
   private readonly vehicleVisuals = new Map<string, VehicleVisual>();
   private readonly activeVehicleIds = new Set<string>();
+  private readonly monsterGroups = new Map<MonsterTypeId, MonsterInstanceGroup>();
+  private readonly telegraphs: TelegraphVisual[] = [];
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private readonly onResizeBound: () => void;
 
@@ -82,13 +192,12 @@ export class GameRenderer {
   private teslaTemplate: THREE.Object3D | null = null;
   private torchTemplate: THREE.Object3D | null = null;
   private floorMesh!: THREE.Mesh;
-  private minorGrid!: THREE.GridHelper;
-  private majorGrid!: THREE.GridHelper;
+  private floorTileStride = 8;
+  private faintGrid!: THREE.GridHelper;
   private bulletInstances!: THREE.InstancedMesh;
   private enemyShadowInstances!: THREE.InstancedMesh;
   private enemyFallbackInstances!: THREE.InstancedMesh;
-  private tuyulBodyInstances: THREE.InstancedMesh | null = null;
-  private tuyulEyesInstances: THREE.InstancedMesh | null = null;
+  private fallbackWriteCount = 0;
   private xpSmallFallbackInstances!: THREE.InstancedMesh;
   private xpLargeFallbackInstances!: THREE.InstancedMesh;
   private xpSmallInstances: THREE.InstancedMesh | null = null;
@@ -99,6 +208,7 @@ export class GameRenderer {
   private reticleMesh!: THREE.Mesh;
   private reticleMaterial!: THREE.MeshBasicMaterial;
   private reticleAutoActive = false;
+  private headlightTex!: THREE.CanvasTexture;
 
   private cameraInitialized = false;
   private cameraTargetX = 0;
@@ -107,6 +217,9 @@ export class GameRenderer {
   private currentAimShiftX = 0;
   private currentAimShiftZ = 0;
   private flamePulseTime = 0;
+  private lastVfxSeq = 0;
+  private boostDustTimer = 0;
+  private highVfxEnabled = true;
   private disposed = false;
 
   constructor(container: HTMLElement) {
@@ -116,8 +229,8 @@ export class GameRenderer {
     const height = container.clientHeight || window.innerHeight;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0f172a);
-    this.scene.fog = new THREE.Fog(0x0f172a, 34, 92);
+    this.scene.background = new THREE.Color(0x0b1220);
+    this.scene.fog = new THREE.FogExp2(0x0b1220, 0.0175);
 
     this.camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 200);
     this.camera.position.set(
@@ -134,24 +247,62 @@ export class GameRenderer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.08;
 
     container.appendChild(this.renderer.domElement);
+
+    // Lightweight HDR/IBL environment lighting
+    this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    const roomEnv = new RoomEnvironment();
+    this.envRT = this.pmremGenerator.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 0.36;
+    roomEnv.dispose();
+
+    // Post-processing: selective emissive bloom + ACES output pass
+    this.composer = new EffectComposer(this.renderer);
+    const renderPass = new RenderPass(this.scene, this.camera);
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
+      0.52,
+      0.42,
+      0.86,
+    );
+    const outputPass = new OutputPass();
+    this.composer.addPass(renderPass);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(outputPass);
+
+    this.particles = new ParticleSystem(this.scene);
 
     this.setupLights();
     this.setupFloor();
     this.setupBullets();
     this.setupEnemies();
+    this.setupTelegraphs();
     this.setupXpOrbs();
     this.setupLightning();
     this.setupReticle();
+    this.headlightTex = createHeadlightConeTexture();
+    this.disposables.push(this.headlightTex);
+
     this.loadVanModel();
-    this.loadTuyulModel();
+    this.loadMonsterModels();
     this.loadPickupsModel();
     this.loadAutoWeaponsModel();
 
     this.onResizeBound = () => this.handleResize();
     window.addEventListener('resize', this.onResizeBound);
+  }
+
+  public setHighVfx(enabled: boolean): void {
+    this.highVfxEnabled = enabled;
+    this.bloomPass.enabled = enabled;
+    this.particles.setAmbientVisible(enabled);
+  }
+
+  public isHighVfx(): boolean {
+    return this.highVfxEnabled;
   }
 
   public screenToAimPlane(
@@ -179,59 +330,56 @@ export class GameRenderer {
   }
 
   private setupLights(): void {
-    const hemiLight = new THREE.HemisphereLight(0x94b8e8, 0x1e293b, 1.05);
+    const hemiLight = new THREE.HemisphereLight(0x8fb4e8, 0x16221b, 0.92);
     this.scene.add(hemiLight);
 
-    const dirLight = new THREE.DirectionalLight(0xe2ecff, 1.25);
-    dirLight.position.set(12, 24, 10);
-    this.scene.add(dirLight);
+    const moonLight = new THREE.DirectionalLight(0xdbeafe, 1.3);
+    moonLight.position.set(14, 28, 12);
+    this.scene.add(moonLight);
 
-    // Subtle cool back-left rim light so metallic PBR contours pop on dark ground
-    const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.55);
-    rimLight.position.set(-14, 14, -12);
+    // Cool rim directional light opposite the moon for dramatic contour separation
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.6);
+    rimLight.position.set(-16, 14, -14);
     this.scene.add(rimLight);
   }
 
   private setupFloor(): void {
+    const floorAssets = createForestFloor(FLOOR_SIZE);
+    this.floorTileStride = floorAssets.tileStride;
+
     const floorGeometry = new THREE.PlaneGeometry(FLOOR_SIZE, FLOOR_SIZE);
-    const floorMaterial = new THREE.MeshStandardMaterial({
-      color: 0x1a2634,
-      roughness: 0.92,
-      metalness: 0.05,
-    });
-    this.floorMesh = new THREE.Mesh(floorGeometry, floorMaterial);
+    this.floorMesh = new THREE.Mesh(floorGeometry, floorAssets.material);
     this.floorMesh.rotation.x = -Math.PI / 2;
     this.scene.add(this.floorMesh);
 
-    this.minorGrid = new THREE.GridHelper(
-      FLOOR_SIZE,
-      MINOR_GRID_DIVISIONS,
-      0x223042,
-      0x223042,
-    );
-    this.minorGrid.position.y = 0.01;
-    this.scene.add(this.minorGrid);
-
-    this.majorGrid = new THREE.GridHelper(
-      FLOOR_SIZE,
-      MAJOR_GRID_DIVISIONS,
-      0x3b4f68,
-      0x3b4f68,
-    );
-    this.majorGrid.position.y = 0.015;
-    this.scene.add(this.majorGrid);
+    // Subtle tactical reference grid blended very softly over forest soil
+    this.faintGrid = new THREE.GridHelper(FLOOR_SIZE, 20, 0x334155, 0x1e293b);
+    this.faintGrid.position.y = 0.01;
+    const gridMats = Array.isArray(this.faintGrid.material)
+      ? this.faintGrid.material
+      : [this.faintGrid.material];
+    for (const gm of gridMats) {
+      gm.transparent = true;
+      gm.opacity = 0.08;
+      gm.depthWrite = false;
+    }
+    this.scene.add(this.faintGrid);
 
     this.disposables.push(
       floorGeometry,
-      floorMaterial,
-      this.minorGrid,
-      this.majorGrid,
+      floorAssets.material,
+      ...floorAssets.textures,
+      this.faintGrid,
     );
   }
 
   private setupBullets(): void {
-    const bulletGeometry = new THREE.BoxGeometry(0.18, 0.18, 0.85);
-    const bulletMaterial = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+    const bulletGeometry = new THREE.BoxGeometry(0.18, 0.18, 0.95);
+    // HDR-bright yellow so selective bloom gives bullets crisp tracer glow
+    const bulletMaterial = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(2.2, 2.0, 0.7),
+      toneMapped: false,
+    });
     this.bulletInstances = new THREE.InstancedMesh(
       bulletGeometry,
       bulletMaterial,
@@ -246,13 +394,12 @@ export class GameRenderer {
   }
 
   private setupEnemies(): void {
-    // 1 draw call for up to 400 blob shadows
     const shadowGeo = new THREE.CircleGeometry(1, 14);
     shadowGeo.rotateX(-Math.PI / 2);
     const shadowMat = new THREE.MeshBasicMaterial({
       color: 0x020617,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.52,
       depthWrite: false,
     });
     this.enemyShadowInstances = new THREE.InstancedMesh(
@@ -265,13 +412,12 @@ export class GameRenderer {
     this.enemyShadowInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(this.enemyShadowInstances);
 
-    // Lightweight fallback shown briefly until tuyul.glb finishes loading
-    const fallbackGeo = new THREE.ConeGeometry(0.38, 1.15, 8);
-    fallbackGeo.translate(0, 0.575, 0);
+    // Fallback mesh for any monster whose GLB hasn't finished loading yet
+    const fallbackGeo = new THREE.ConeGeometry(0.45, 1.25, 8);
+    fallbackGeo.translate(0, 0.625, 0);
     const fallbackMat = new THREE.MeshStandardMaterial({
-      color: MONSTERS.tuyul.color,
+      color: 0x6b8e5a,
       roughness: 0.72,
-      metalness: 0,
     });
     this.enemyFallbackInstances = new THREE.InstancedMesh(
       fallbackGeo,
@@ -292,86 +438,120 @@ export class GameRenderer {
     this.disposables.push(shadowGeo, shadowMat, fallbackGeo, fallbackMat);
   }
 
-  private loadTuyulModel(): void {
+  private loadMonsterModels(): void {
     const loader = new GLTFLoader();
-    loader.load(
-      MONSTER_MODELS.tuyul,
-      (gltf) => {
-        if (this.disposed) {
-          return;
-        }
-        const bodyObj = gltf.scene.getObjectByName('TuyulBody');
-        const eyesObj = gltf.scene.getObjectByName('TuyulEyes');
-        if (
-          !(bodyObj instanceof THREE.Mesh) ||
-          !(eyesObj instanceof THREE.Mesh)
-        ) {
-          console.warn('Mesh TuyulBody/TuyulEyes tidak ditemukan di tuyul.glb');
-          return;
-        }
+    for (const spec of MONSTER_GLB_SPECS) {
+      loader.load(
+        spec.url,
+        (gltf) => {
+          if (this.disposed) {
+            return;
+          }
+          const bodyObj = gltf.scene.getObjectByName(spec.bodyName);
+          if (!(bodyObj instanceof THREE.Mesh)) {
+            console.warn(`Mesh ${spec.bodyName} tidak ditemukan di ${spec.url}`);
+            return;
+          }
 
-        const bodyGeo = bodyObj.geometry.clone();
-        const rawBodyMat = Array.isArray(bodyObj.material)
-          ? bodyObj.material[0]
-          : bodyObj.material;
-        const bodyMat = rawBodyMat.clone() as THREE.MeshStandardMaterial;
-        if (bodyGeo.getAttribute('color')) {
-          bodyMat.vertexColors = true;
-        }
+          const bodyGeo = bodyObj.geometry.clone();
+          const rawBodyMat = Array.isArray(bodyObj.material)
+            ? bodyObj.material[0]
+            : bodyObj.material;
+          const bodyMat = rawBodyMat.clone() as THREE.MeshStandardMaterial;
+          if (bodyGeo.getAttribute('color')) {
+            bodyMat.vertexColors = true;
+          }
+          const mCfg = MONSTERS[spec.typeId];
+          applyFresnelRim(bodyMat, mCfg.rimColor, mCfg.rimStrength);
 
-        const bodyInstances = new THREE.InstancedMesh(
-          bodyGeo,
-          bodyMat,
-          ENEMY_POOL_SIZE,
-        );
-        bodyInstances.count = 0;
-        bodyInstances.frustumCulled = false;
-        bodyInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        for (let i = 0; i < ENEMY_POOL_SIZE; i += 1) {
-          bodyInstances.setColorAt(i, this.enemyNormalColor);
-        }
-        if (bodyInstances.instanceColor) {
-          bodyInstances.instanceColor.setUsage(THREE.DynamicDrawUsage);
-        }
+          const bodyInst = new THREE.InstancedMesh(bodyGeo, bodyMat, spec.capacity);
+          bodyInst.count = 0;
+          bodyInst.frustumCulled = false;
+          bodyInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          for (let i = 0; i < spec.capacity; i += 1) {
+            bodyInst.setColorAt(i, this.enemyNormalColor);
+          }
+          if (bodyInst.instanceColor) {
+            bodyInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
+          }
+          this.scene.add(bodyInst);
+          this.disposables.push(bodyGeo, bodyMat);
 
-        const eyesGeo = eyesObj.geometry.clone();
-        const rawEyesMat = Array.isArray(eyesObj.material)
-          ? eyesObj.material[0]
-          : eyesObj.material;
-        const eyesMat = rawEyesMat.clone();
-        const eyesInstances = new THREE.InstancedMesh(
-          eyesGeo,
-          eyesMat,
-          ENEMY_POOL_SIZE,
-        );
-        eyesInstances.count = 0;
-        eyesInstances.frustumCulled = false;
-        eyesInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          let glowInst: THREE.InstancedMesh | null = null;
+          const glowObj = gltf.scene.getObjectByName(spec.glowName);
+          if (glowObj instanceof THREE.Mesh) {
+            const glowGeo = glowObj.geometry.clone();
+            const rawGlowMat = Array.isArray(glowObj.material)
+              ? glowObj.material[0]
+              : glowObj.material;
+            const glowMat = rawGlowMat.clone();
+            glowInst = new THREE.InstancedMesh(glowGeo, glowMat, spec.capacity);
+            glowInst.count = 0;
+            glowInst.frustumCulled = false;
+            glowInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            this.scene.add(glowInst);
+            this.disposables.push(glowGeo, glowMat);
+          }
 
-        this.tuyulBodyInstances = bodyInstances;
-        this.tuyulEyesInstances = eyesInstances;
-        this.scene.add(bodyInstances);
-        this.scene.add(eyesInstances);
+          this.monsterGroups.set(spec.typeId, {
+            typeId: spec.typeId,
+            capacity: spec.capacity,
+            body: bodyInst,
+            glow: glowInst,
+            writeCount: 0,
+          });
+        },
+        undefined,
+        (error) => {
+          console.warn(`Gagal memuat ${spec.url}:`, error);
+        },
+      );
+    }
+  }
 
-        // Hide fallback once real Tuyul InstancedMeshes are ready
-        this.enemyFallbackInstances.visible = false;
-        this.enemyFallbackInstances.count = 0;
+  private setupTelegraphs(): void {
+    const borderGeo = new THREE.RingGeometry(0.92, 1.0, 40);
+    borderGeo.rotateX(-Math.PI / 2);
+    const fillGeo = new THREE.CircleGeometry(1, 36);
+    fillGeo.rotateX(-Math.PI / 2);
+    this.disposables.push(borderGeo, fillGeo);
 
-        this.disposables.push(bodyGeo, bodyMat, eyesGeo, eyesMat);
-      },
-      undefined,
-      (error) => {
-        console.warn(
-          `Gagal memuat ${MONSTER_MODELS.tuyul}, memakai placeholder:`,
-          error,
-        );
-      },
-    );
+    for (let i = 0; i < TELEGRAPH_POOL_SIZE; i += 1) {
+      const group = new THREE.Group();
+      group.visible = false;
+
+      const borderMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(2.2, 0.35, 0.25),
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const fillMat = new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.25,
+        depthWrite: false,
+      });
+      const border = new THREE.Mesh(borderGeo, borderMat);
+      border.position.y = 0.06;
+      const fill = new THREE.Mesh(fillGeo, fillMat);
+      fill.position.y = 0.045;
+
+      group.add(fill);
+      group.add(border);
+      this.scene.add(group);
+      this.telegraphs.push({ group, border, fill, fillMat, borderMat });
+      this.disposables.push(borderMat, fillMat);
+    }
   }
 
   private setupXpOrbs(): void {
     const smallGeo = new THREE.OctahedronGeometry(0.22, 0);
-    const smallMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+    const smallMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.2, 1.6, 1.8),
+      toneMapped: false,
+    });
     this.xpSmallFallbackInstances = new THREE.InstancedMesh(
       smallGeo,
       smallMat,
@@ -383,7 +563,10 @@ export class GameRenderer {
     this.scene.add(this.xpSmallFallbackInstances);
 
     const largeGeo = new THREE.OctahedronGeometry(0.34, 0);
-    const largeMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    const largeMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(2.0, 1.5, 0.3),
+      toneMapped: false,
+    });
     this.xpLargeFallbackInstances = new THREE.InstancedMesh(
       largeGeo,
       largeMat,
@@ -465,10 +648,7 @@ export class GameRenderer {
       },
       undefined,
       (error) => {
-        console.warn(
-          `Gagal memuat ${PROP_PACKS.pickups}, memakai orb placeholder:`,
-          error,
-        );
+        console.warn(`Gagal memuat ${PROP_PACKS.pickups}:`, error);
       },
     );
   }
@@ -483,9 +663,10 @@ export class GameRenderer {
     geo.setDrawRange(0, 0);
 
     const mat = new THREE.LineBasicMaterial({
-      color: 0x38bdf8,
+      color: new THREE.Color(0.5, 2.0, 2.8),
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
+      toneMapped: false,
     });
     this.lightningLines = new THREE.LineSegments(geo, mat);
     this.lightningLines.frustumCulled = false;
@@ -512,10 +693,7 @@ export class GameRenderer {
       },
       undefined,
       (error) => {
-        console.warn(
-          `Gagal memuat ${WEAPON_PACKS.auto}, memakai visual senjata placeholder:`,
-          error,
-        );
+        console.warn(`Gagal memuat ${WEAPON_PACKS.auto}:`, error);
       },
     );
   }
@@ -562,11 +740,11 @@ export class GameRenderer {
     this.reticleMaterial = new THREE.MeshBasicMaterial({
       color: RETICLE_COLOR_MANUAL,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.85,
       depthWrite: false,
     });
     this.reticleMesh = new THREE.Mesh(reticleGeometry, this.reticleMaterial);
-    this.reticleMesh.position.y = 0.04;
+    this.reticleMesh.position.y = 0.05;
     this.scene.add(this.reticleMesh);
 
     this.disposables.push(reticleGeometry, this.reticleMaterial);
@@ -589,7 +767,7 @@ export class GameRenderer {
       },
       undefined,
       (error) => {
-        console.warn(`Gagal memuat ${VEHICLE_MODELS.van}, memakai placeholder:`, error);
+        console.warn(`Gagal memuat ${VEHICLE_MODELS.van}:`, error);
       },
     );
   }
@@ -623,12 +801,9 @@ export class GameRenderer {
     if (pivotFR) visual.frontWheelPivots.push(pivotFR);
 
     visual.wheelMeshes.length = 0;
-    const wheelNames = ['Wheel_FL', 'Wheel_FR', 'Wheel_RL', 'Wheel_RR'];
-    for (let i = 0; i < wheelNames.length; i += 1) {
-      const wheel = model.getObjectByName(wheelNames[i]);
-      if (wheel) {
-        visual.wheelMeshes.push(wheel);
-      }
+    for (const name of ['Wheel_FL', 'Wheel_FR', 'Wheel_RL', 'Wheel_RR']) {
+      const wheel = model.getObjectByName(name);
+      if (wheel) visual.wheelMeshes.push(wheel);
     }
   }
 
@@ -638,7 +813,6 @@ export class GameRenderer {
     const placeholderGroup = new THREE.Group();
     const config = VEHICLES[vehicle.typeId];
 
-    // Lightweight placeholder shown until /models/van.glb finishes loading
     const bodyGeometry = new THREE.BoxGeometry(
       vehicle.width,
       vehicle.height,
@@ -653,68 +827,47 @@ export class GameRenderer {
     body.position.y = vehicle.height / 2;
     placeholderGroup.add(body);
 
-    const windshieldGeometry = new THREE.BoxGeometry(
-      vehicle.width * 0.84,
-      vehicle.height * 0.34,
-      0.12,
-    );
-    const windshieldMaterial = new THREE.MeshStandardMaterial({
-      color: 0x93c5fd,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.35,
-      roughness: 0.2,
-      metalness: 0.5,
-    });
-    const windshield = new THREE.Mesh(windshieldGeometry, windshieldMaterial);
-    windshield.position.set(0, vehicle.height * 0.68, -vehicle.length / 2 - 0.04);
-    placeholderGroup.add(windshield);
-
-    const headlightGeometry = new THREE.BoxGeometry(
-      vehicle.width * 0.72,
-      0.16,
-      0.1,
-    );
-    const headlightMaterial = new THREE.MeshBasicMaterial({ color: 0xfef08a });
-    const headlights = new THREE.Mesh(headlightGeometry, headlightMaterial);
-    headlights.position.set(0, vehicle.height * 0.28, -vehicle.length / 2 - 0.05);
-    placeholderGroup.add(headlights);
-
     const turretGroup = new THREE.Group();
     turretGroup.position.set(0, vehicle.height + 0.14, 0);
-
-    const turretBaseGeo = new THREE.BoxGeometry(0.68, 0.28, 0.72);
-    const turretBaseMat = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      roughness: 0.5,
-      metalness: 0.4,
+    const flashGeo = new THREE.OctahedronGeometry(0.28, 0);
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(2.8, 2.2, 0.7),
+      toneMapped: false,
     });
-    const turretBase = new THREE.Mesh(turretBaseGeo, turretBaseMat);
-    turretGroup.add(turretBase);
-
-    const barrelGeo = new THREE.BoxGeometry(0.18, 0.16, 1.15);
-    const barrelMat = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
-      roughness: 0.4,
-      metalness: 0.55,
-    });
-    const barrel = new THREE.Mesh(barrelGeo, barrelMat);
-    barrel.position.set(0, 0.02, -0.62);
-    turretGroup.add(barrel);
-
-    const flashGeo = new THREE.OctahedronGeometry(0.24, 0);
-    const flashMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
     const muzzleFlash = new THREE.Mesh(flashGeo, flashMat);
     muzzleFlash.position.set(0, 0.02, -1.25);
     muzzleFlash.visible = false;
     turretGroup.add(muzzleFlash);
-
     placeholderGroup.add(turretGroup);
     bodyGroup.add(placeholderGroup);
 
-    // Twin exhaust boost flames aligned with Blender Van exhausts (±0.42, 0.34, +1.96)
-    const flameGeometry = new THREE.ConeGeometry(0.13, 0.95, 8);
+    // Volumetric fake headlight cones + local point light illuminating misty ground
+    const coneGeo = new THREE.PlaneGeometry(2.6, 12.0);
+    coneGeo.rotateX(-Math.PI / 2);
+    const coneMat = new THREE.MeshBasicMaterial({
+      map: this.headlightTex,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    for (const sx of [-0.62, 0.62]) {
+      const beam = new THREE.Mesh(coneGeo, coneMat);
+      beam.position.set(sx, 0.24, -vehicle.length / 2 - 6.0);
+      bodyGroup.add(beam);
+    }
+    const headlightPoint = new THREE.PointLight(0xfef3c7, 3.0, 20, 1.4);
+    headlightPoint.position.set(0, 1.6, -vehicle.length / 2 - 3.8);
+    bodyGroup.add(headlightPoint);
+
+    // Twin boost flames (HDR-bright so bloom lights up exhaust!)
+    const flameGeometry = new THREE.ConeGeometry(0.14, 1.05, 8);
     flameGeometry.rotateX(Math.PI / 2);
-    const flameMaterial = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const flameMaterial = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.5, 1.8, 2.8),
+      toneMapped: false,
+    });
     const flameLeft = new THREE.Mesh(flameGeometry, flameMaterial);
     flameLeft.position.set(-0.42, 0.34, 2.38);
     flameLeft.visible = false;
@@ -731,15 +884,15 @@ export class GameRenderer {
     const shadowMaterial = new THREE.MeshBasicMaterial({
       color: 0x020617,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.56,
       depthWrite: false,
     });
     const shadow = new THREE.Mesh(shadowGeometry, shadowMaterial);
     shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.02;
+    shadow.position.y = 0.025;
     root.add(shadow);
 
-    // Auto weapon visual mounts (shown dynamically when item level > 0)
+    // Auto weapon visual mounts
     const sideSawGroup = new THREE.Group();
     sideSawGroup.visible = false;
     const sawFallbackGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.08, 12);
@@ -760,14 +913,20 @@ export class GameRenderer {
     const teslaGroup = new THREE.Group();
     teslaGroup.visible = false;
     const teslaFallbackGeo = new THREE.SphereGeometry(0.24, 10, 8);
-    const teslaFallbackMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const teslaFallbackMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.5, 1.8, 2.8),
+      toneMapped: false,
+    });
     const teslaFallback = new THREE.Mesh(teslaFallbackGeo, teslaFallbackMat);
     teslaFallback.position.set(0, 1.85, 1.12);
     teslaGroup.add(teslaFallback);
     bodyGroup.add(teslaGroup);
 
     const torchFallbackGeo = new THREE.ConeGeometry(0.22, 0.65, 7);
-    const torchFallbackMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+    const torchFallbackMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(2.4, 1.0, 0.25),
+      toneMapped: false,
+    });
     const torchVisuals: THREE.Group[] = [];
     for (let t = 0; t < MAX_ORBIT_TORCHES; t += 1) {
       const holder = new THREE.Group();
@@ -782,18 +941,12 @@ export class GameRenderer {
     this.disposables.push(
       bodyGeometry,
       bodyMaterial,
-      windshieldGeometry,
-      windshieldMaterial,
-      headlightGeometry,
-      headlightMaterial,
-      flameGeometry,
-      flameMaterial,
-      turretBaseGeo,
-      turretBaseMat,
-      barrelGeo,
-      barrelMat,
       flashGeo,
       flashMat,
+      coneGeo,
+      coneMat,
+      flameGeometry,
+      flameMaterial,
       shadowGeometry,
       shadowMaterial,
       sawFallbackGeo,
@@ -833,6 +986,34 @@ export class GameRenderer {
     return visual;
   }
 
+  private consumeVfxEvents(state: Readonly<SimulationState>): void {
+    const latestSeq = state.vfxSeq;
+    if (latestSeq <= this.lastVfxSeq) {
+      return;
+    }
+    const pool = state.vfxEvents;
+    const poolLen = pool.length;
+    const startSeq = Math.max(this.lastVfxSeq + 1, latestSeq - poolLen + 1);
+    for (let seq = startSeq; seq <= latestSeq; seq += 1) {
+      const ev = pool[(seq - 1) & (poolLen - 1)];
+      if (ev.seq !== seq) {
+        continue;
+      }
+      if (ev.kind === 'hit') {
+        this.particles.emitHit(ev.x, ev.y, ev.z);
+      } else if (ev.kind === 'kill') {
+        this.particles.emitKill(ev.x, ev.y, ev.z, ev.scale);
+      } else if (ev.kind === 'ram') {
+        this.particles.emitRam(ev.x, ev.y, ev.z, ev.scale);
+      } else if (ev.kind === 'slam') {
+        this.particles.emitSlam(ev.x, ev.y, ev.z, ev.scale);
+      } else if (ev.kind === 'xp') {
+        this.particles.emitXpPickup(ev.x, ev.y, ev.z);
+      }
+    }
+    this.lastVfxSeq = latestSeq;
+  }
+
   public render(
     state: Readonly<SimulationState>,
     dt: number,
@@ -840,6 +1021,12 @@ export class GameRenderer {
   ): void {
     this.activeVehicleIds.clear();
     this.flamePulseTime += dt;
+
+    // Reset last VFX cursor if run was reset
+    if (state.vfxSeq < this.lastVfxSeq) {
+      this.lastVfxSeq = 0;
+    }
+    this.consumeVfxEvents(state);
 
     for (let i = 0; i < state.vehicles.length; i += 1) {
       const vehicle = state.vehicles[i];
@@ -866,7 +1053,6 @@ export class GameRenderer {
         visual.muzzleFlash.scale.setScalar(s);
       }
 
-      // Spin all 4 wheels according to signed forward speed
       const fwdX = -Math.sin(vehicle.heading);
       const fwdZ = -Math.cos(vehicle.heading);
       const fwdSpeed = vehicle.velocity.x * fwdX + vehicle.velocity.z * fwdZ;
@@ -875,7 +1061,6 @@ export class GameRenderer {
         visual.wheelMeshes[w].rotation.x = visual.wheelSpin;
       }
 
-      // Steer front wheel pivots visually
       const steerVisualAngle = vehicle.steerAngle * 0.42;
       for (let p = 0; p < visual.frontWheelPivots.length; p += 1) {
         visual.frontWheelPivots[p].rotation.y = steerVisualAngle;
@@ -890,7 +1075,16 @@ export class GameRenderer {
         }
       }
 
-      // Auto weapons visual sync
+      if (vehicle.isBoosting && dt > 0) {
+        this.boostDustTimer -= dt;
+        if (this.boostDustTimer <= 0) {
+          this.boostDustTimer = 0.035;
+          const bx = vehicle.position.x - fwdX * 2.1;
+          const bz = vehicle.position.z - fwdZ * 2.1;
+          this.particles.emitBoostDust(bx, 0.35, bz);
+        }
+      }
+
       const sawActive = !vehicle.destroyed && vehicle.autoWeaponLevels.side_saw > 0;
       visual.sideSawGroup.visible = sawActive;
       if (sawActive) {
@@ -932,14 +1126,12 @@ export class GameRenderer {
       }
     }
 
-    // Update instanced bullets (1 draw call for all active bullets)
+    // Update instanced bullets (1 draw call)
     let writeIdx = 0;
     const bullets = state.bullets;
     for (let i = 0; i < bullets.length; i += 1) {
       const bullet = bullets[i];
-      if (!bullet.active) {
-        continue;
-      }
+      if (!bullet.active) continue;
       this.bulletDummy.position.set(
         bullet.position.x,
         MUZZLE_PLANE_Y,
@@ -953,69 +1145,145 @@ export class GameRenderer {
     this.bulletInstances.count = writeIdx;
     this.bulletInstances.instanceMatrix.needsUpdate = true;
 
-    // Update instanced Tuyul enemies + blob shadows (2 + 1 draw calls total)
+    // Reset monster group write counters
+    for (const group of this.monsterGroups.values()) {
+      group.writeCount = 0;
+    }
+    this.fallbackWriteCount = 0;
+    let shadowWriteIdx = 0;
+
     const enemies = state.enemies;
     const elapsed = state.elapsedTime;
-    const useModel =
-      this.tuyulBodyInstances !== null && this.tuyulEyesInstances !== null;
-    const bodyInst = useModel
-      ? this.tuyulBodyInstances!
-      : this.enemyFallbackInstances;
-    const eyesInst = this.tuyulEyesInstances;
-    let enemyWriteIdx = 0;
-
     for (let i = 0; i < enemies.length; i += 1) {
       const enemy = enemies[i];
-      if (!enemy.active) {
-        continue;
-      }
+      if (!enemy.active) continue;
 
       const cfg = MONSTERS[enemy.typeId];
-      const wave = elapsed * 11 + enemy.animPhase;
-      const bobY = Math.abs(Math.sin(wave)) * 0.12;
-      const wobble = Math.sin(wave) * 0.08;
-      const s = cfg.visualScale;
+      let yOffset = 0;
+      let sx = cfg.visualScale;
+      let sy = cfg.visualScale;
+      let sz = cfg.visualScale;
+      let wobble = 0;
 
-      this.enemyDummy.position.set(enemy.position.x, bobY, enemy.position.z);
-      this.enemyDummy.rotation.set(0, enemy.heading, wobble);
-      this.enemyDummy.scale.set(s, s, s);
-      this.enemyDummy.updateMatrix();
-
-      bodyInst.setMatrixAt(enemyWriteIdx, this.enemyDummy.matrix);
-      bodyInst.setColorAt(
-        enemyWriteIdx,
-        enemy.hitFlashTimer > 0 ? this.enemyHitColor : this.enemyNormalColor,
-      );
-      if (useModel && eyesInst) {
-        eyesInst.setMatrixAt(enemyWriteIdx, this.enemyDummy.matrix);
+      if (cfg.behavior === 'hop') {
+        // Pocong jump + squash & stretch!
+        const hp = enemy.hopProgress;
+        yOffset = hp * 1.45;
+        if (hp > 0.02) {
+          sy *= 1 + hp * 0.24;
+          const thin = 1 - hp * 0.12;
+          sx *= thin;
+          sz *= thin;
+        } else {
+          sy *= 0.88;
+          sx *= 1.1;
+          sz *= 1.1;
+        }
+      } else if (cfg.behavior === 'boss_slam') {
+        if (enemy.slamWindup > 0) {
+          const t = 1 - enemy.slamWindup / (cfg.slamTelegraphDuration ?? 1.15);
+          sy *= 1 - t * 0.18;
+          sx *= 1 + t * 0.12;
+          sz *= 1 + t * 0.12;
+        } else {
+          const stride = elapsed * 6 + enemy.animPhase;
+          yOffset = Math.abs(Math.sin(stride)) * 0.14;
+          wobble = Math.sin(stride) * 0.05;
+        }
+      } else {
+        const wave = elapsed * (cfg.mass >= 4 ? 7.5 : 11) + enemy.animPhase;
+        yOffset = Math.abs(Math.sin(wave)) * (cfg.mass >= 4 ? 0.08 : 0.12);
+        wobble = Math.sin(wave) * (cfg.mass >= 4 ? 0.05 : 0.08);
       }
 
-      const shadowScale = cfg.shadowRadius * (1 - bobY * 0.5);
-      this.shadowDummy.position.set(enemy.position.x, 0.025, enemy.position.z);
+      // Impact squash on hit flash
+      if (enemy.hitFlashTimer > 0) {
+        sy *= 0.88;
+        sx *= 1.12;
+        sz *= 1.12;
+      }
+
+      this.enemyDummy.position.set(enemy.position.x, yOffset, enemy.position.z);
+      this.enemyDummy.rotation.set(0, enemy.heading, wobble);
+      this.enemyDummy.scale.set(sx, sy, sz);
+      this.enemyDummy.updateMatrix();
+
+      const group = this.monsterGroups.get(enemy.typeId);
+      if (group && group.writeCount < group.capacity) {
+        const idx = group.writeCount;
+        group.body.setMatrixAt(idx, this.enemyDummy.matrix);
+        group.body.setColorAt(
+          idx,
+          enemy.hitFlashTimer > 0 ? this.enemyHitColor : this.enemyNormalColor,
+        );
+        if (group.glow) {
+          group.glow.setMatrixAt(idx, this.enemyDummy.matrix);
+        }
+        group.writeCount += 1;
+      } else if (this.fallbackWriteCount < ENEMY_POOL_SIZE) {
+        this.enemyFallbackInstances.setMatrixAt(
+          this.fallbackWriteCount,
+          this.enemyDummy.matrix,
+        );
+        this.enemyFallbackInstances.setColorAt(
+          this.fallbackWriteCount,
+          enemy.hitFlashTimer > 0 ? this.enemyHitColor : this.enemyNormalColor,
+        );
+        this.fallbackWriteCount += 1;
+      }
+
+      const shadowScale = cfg.shadowRadius * (1 - Math.min(yOffset * 0.28, 0.45));
+      this.shadowDummy.position.set(enemy.position.x, 0.03, enemy.position.z);
       this.shadowDummy.rotation.set(0, 0, 0);
       this.shadowDummy.scale.set(shadowScale, 1, shadowScale);
       this.shadowDummy.updateMatrix();
-      this.enemyShadowInstances.setMatrixAt(
-        enemyWriteIdx,
-        this.shadowDummy.matrix,
-      );
-
-      enemyWriteIdx += 1;
+      this.enemyShadowInstances.setMatrixAt(shadowWriteIdx, this.shadowDummy.matrix);
+      shadowWriteIdx += 1;
     }
 
-    bodyInst.count = enemyWriteIdx;
-    bodyInst.instanceMatrix.needsUpdate = true;
-    if (bodyInst.instanceColor) {
-      bodyInst.instanceColor.needsUpdate = true;
+    for (const group of this.monsterGroups.values()) {
+      group.body.count = group.writeCount;
+      group.body.instanceMatrix.needsUpdate = true;
+      if (group.body.instanceColor) group.body.instanceColor.needsUpdate = true;
+      if (group.glow) {
+        group.glow.count = group.writeCount;
+        group.glow.instanceMatrix.needsUpdate = true;
+      }
     }
-    if (useModel && eyesInst) {
-      eyesInst.count = enemyWriteIdx;
-      eyesInst.instanceMatrix.needsUpdate = true;
+    this.enemyFallbackInstances.count = this.fallbackWriteCount;
+    this.enemyFallbackInstances.instanceMatrix.needsUpdate = true;
+    if (this.enemyFallbackInstances.instanceColor) {
+      this.enemyFallbackInstances.instanceColor.needsUpdate = true;
     }
-    this.enemyShadowInstances.count = enemyWriteIdx;
+    this.enemyShadowInstances.count = shadowWriteIdx;
     this.enemyShadowInstances.instanceMatrix.needsUpdate = true;
 
-    // Update instanced XP orbs (small + large)
+    // Update boss ground telegraph warning rings
+    for (let i = 0; i < this.telegraphs.length; i += 1) {
+      const simT = state.telegraphs[i];
+      const visT = this.telegraphs[i];
+      if (simT && simT.active) {
+        visT.group.visible = true;
+        visT.group.position.set(simT.x, 0, simT.z);
+        visT.border.scale.setScalar(simT.radius);
+        const fillScale = Math.max(0.1, simT.radius * simT.progress);
+        visT.fill.scale.setScalar(fillScale);
+        visT.fillMat.opacity = 0.16 + simT.progress * 0.34;
+        visT.borderMat.opacity = 0.72 + Math.sin(elapsed * 22) * 0.25;
+      } else if (simT && simT.burstTimer > 0) {
+        const b = simT.burstTimer / 0.35;
+        visT.group.visible = true;
+        visT.group.position.set(simT.x, 0, simT.z);
+        visT.border.scale.setScalar(simT.radius * (1.28 - b * 0.28));
+        visT.fill.scale.setScalar(simT.radius);
+        visT.fillMat.opacity = b * 0.48;
+        visT.borderMat.opacity = b;
+      } else {
+        visT.group.visible = false;
+      }
+    }
+
+    // Update instanced XP orbs
     const orbs = state.xpOrbs;
     const useSmallModel = this.xpSmallInstances !== null;
     const useLargeModel =
@@ -1032,10 +1300,8 @@ export class GameRenderer {
     let largeIdx = 0;
     for (let i = 0; i < orbs.length; i += 1) {
       const orb = orbs[i];
-      if (!orb.active) {
-        continue;
-      }
-      const bob = Math.sin(elapsed * 4.5 + i * 0.7) * 0.1 + 0.18;
+      if (!orb.active) continue;
+      const bob = Math.sin(elapsed * 4.5 + i * 0.7) * 0.1 + 0.22;
       this.orbDummy.position.set(orb.position.x, bob, orb.position.z);
       this.orbDummy.rotation.set(0, elapsed * 2.4 + i, 0);
       const scale = orb.isLarge ? 1.35 : 1.15;
@@ -1053,7 +1319,6 @@ export class GameRenderer {
         smallIdx += 1;
       }
     }
-
     smallInst.count = smallIdx;
     smallInst.instanceMatrix.needsUpdate = true;
     largePrimaryInst.count = largeIdx;
@@ -1069,9 +1334,7 @@ export class GameRenderer {
     let floatCursor = 0;
     for (let i = 0; i < bolts.length; i += 1) {
       const bolt = bolts[i];
-      if (!bolt.active) {
-        continue;
-      }
+      if (!bolt.active) continue;
       const dx = bolt.x2 - bolt.x1;
       const dz = bolt.z2 - bolt.z1;
       const len = Math.hypot(dx, dz) || 1;
@@ -1111,6 +1374,8 @@ export class GameRenderer {
     this.lightningLines.geometry.setDrawRange(0, floatCursor / 3);
 
     const primary = state.vehicles[0];
+    let focusX = 0;
+    let focusZ = 0;
     if (primary) {
       const config = VEHICLES[primary.typeId];
       const targetDistance =
@@ -1144,23 +1409,20 @@ export class GameRenderer {
           (targetAimShiftZ - this.currentAimShiftZ) * aimShiftBlend;
       }
 
-      // Subtle screen shake on vehicle hit
       let shakeX = 0;
       let shakeZ = 0;
-      if (primary.hitFlashTimer > 0) {
-        const strength = (primary.hitFlashTimer / 0.16) * 0.16;
-        shakeX = Math.sin(elapsed * 95) * strength;
-        shakeZ = Math.cos(elapsed * 83) * strength;
+      if (state.screenShake > 0.005) {
+        shakeX = Math.sin(elapsed * 95) * state.screenShake;
+        shakeZ = Math.cos(elapsed * 83) * state.screenShake;
       }
 
-      const focusX = this.cameraTargetX + this.currentAimShiftX + shakeX;
-      const focusZ = this.cameraTargetZ + this.currentAimShiftZ + shakeZ;
+      focusX = this.cameraTargetX + this.currentAimShiftX + shakeX;
+      focusZ = this.cameraTargetZ + this.currentAimShiftZ + shakeZ;
       const offsetY = this.currentCameraDistance * CAMERA_SIN_PITCH;
       const offsetZ = this.currentCameraDistance * CAMERA_COS_PITCH;
       this.camera.position.set(focusX, offsetY, focusZ + offsetZ);
       this.camera.lookAt(focusX, 0, focusZ);
 
-      // Update ground reticle
       if (this.reticleAutoActive !== primary.autoMode) {
         this.reticleAutoActive = primary.autoMode;
         this.reticleMaterial.color.setHex(
@@ -1171,39 +1433,37 @@ export class GameRenderer {
       if (primary.autoMode && primary.autoTargetActive) {
         this.reticleMesh.position.set(
           primary.autoTargetPos.x,
-          0.04,
+          0.05,
           primary.autoTargetPos.z,
         );
       } else if (!primary.autoMode && aimWorldPoint) {
-        this.reticleMesh.position.set(aimWorldPoint.x, 0.04, aimWorldPoint.z);
+        this.reticleMesh.position.set(aimWorldPoint.x, 0.05, aimWorldPoint.z);
       } else {
         this.reticleMesh.position.set(
           primary.position.x + primary.aimDir.x * 8,
-          0.04,
+          0.05,
           primary.position.z + primary.aimDir.z * 8,
         );
       }
 
-      // Snap floor and dual-scale grids to their respective cell boundaries
-      const minorSnapX =
-        Math.round(primary.position.x / MINOR_GRID_CELL_SIZE) *
-        MINOR_GRID_CELL_SIZE;
-      const minorSnapZ =
-        Math.round(primary.position.z / MINOR_GRID_CELL_SIZE) *
-        MINOR_GRID_CELL_SIZE;
-      this.floorMesh.position.set(minorSnapX, 0, minorSnapZ);
-      this.minorGrid.position.set(minorSnapX, 0.01, minorSnapZ);
-
-      const majorSnapX =
-        Math.round(primary.position.x / MAJOR_GRID_CELL_SIZE) *
-        MAJOR_GRID_CELL_SIZE;
-      const majorSnapZ =
-        Math.round(primary.position.z / MAJOR_GRID_CELL_SIZE) *
-        MAJOR_GRID_CELL_SIZE;
-      this.majorGrid.position.set(majorSnapX, 0.015, majorSnapZ);
+      // Snap floor seamlessly to its texture repeat stride (no texture swimming!)
+      const snapX =
+        Math.round(primary.position.x / this.floorTileStride) *
+        this.floorTileStride;
+      const snapZ =
+        Math.round(primary.position.z / this.floorTileStride) *
+        this.floorTileStride;
+      this.floorMesh.position.set(snapX, 0, snapZ);
+      this.faintGrid.position.set(snapX, 0.01, snapZ);
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.particles.update(dt, elapsed, focusX, focusZ);
+
+    if (this.highVfxEnabled) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   public getDrawCalls(): number {
@@ -1229,16 +1489,26 @@ export class GameRenderer {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    this.composer.setSize(width, height);
+    this.bloomPass.setSize(
+      Math.max(1, Math.floor(width / 2)),
+      Math.max(1, Math.floor(height / 2)),
+    );
   }
 
   public dispose(): void {
     this.disposed = true;
     window.removeEventListener('resize', this.onResizeBound);
+    this.particles.dispose();
     for (let i = 0; i < this.disposables.length; i += 1) {
       this.disposables[i].dispose();
     }
     this.disposables.length = 0;
+    this.monsterGroups.clear();
     this.vehicleVisuals.clear();
+    this.envRT.dispose();
+    this.pmremGenerator.dispose();
+    this.composer.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

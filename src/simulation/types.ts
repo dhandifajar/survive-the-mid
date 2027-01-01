@@ -14,6 +14,28 @@ export interface Vec2 {
   z: number;
 }
 
+export type VfxEventKind = 'hit' | 'kill' | 'ram' | 'slam' | 'xp';
+
+export interface VfxEvent {
+  seq: number;
+  kind: VfxEventKind;
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+}
+
+export interface GroundTelegraph {
+  active: boolean;
+  x: number;
+  z: number;
+  radius: number;
+  progress: number;
+  elapsed: number;
+  duration: number;
+  burstTimer: number;
+}
+
 export interface OrbitTorchPos {
   active: boolean;
   x: number;
@@ -125,6 +147,10 @@ export interface EnemyState {
   ramCooldown: number;
   torchHitCooldown: number;
   animPhase: number;
+  hopProgress: number;
+  slamTimer: number;
+  slamWindup: number;
+  telegraphIndex: number;
 }
 
 export interface SimulationState {
@@ -143,6 +169,13 @@ export interface SimulationState {
   xpOrbs: XpOrbState[];
   activeXpOrbCount: number;
   lightningBolts: LightningBoltFx[];
+  telegraphs: GroundTelegraph[];
+  vfxEvents: VfxEvent[];
+  vfxSeq: number;
+  hitstopTimer: number;
+  screenShake: number;
+  bossSpawnedOnce: boolean;
+  activeBossIndex: number;
   level: number;
   xp: number;
   xpToNext: number;

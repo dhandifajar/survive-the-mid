@@ -19,6 +19,10 @@ export function createEnemyPool(capacity: number): EnemyState[] {
       ramCooldown: 0,
       torchHitCooldown: 0,
       animPhase: 0,
+      hopProgress: 0,
+      slamTimer: 3.2,
+      slamWindup: 0,
+      telegraphIndex: -1,
     };
   }
   return pool;
@@ -53,7 +57,14 @@ export function spawnEnemy(
       enemy.ramCooldown = 0;
       enemy.torchHitCooldown = 0;
       enemy.animPhase = animPhase;
+      enemy.hopProgress = 0;
+      enemy.slamTimer = config.isBoss ? 2.6 : 0;
+      enemy.slamWindup = 0;
+      enemy.telegraphIndex = -1;
       state.activeEnemyCount += 1;
+      if (config.isBoss) {
+        state.activeBossIndex = i;
+      }
       return true;
     }
   }
@@ -65,6 +76,8 @@ export function clearAllEnemies(state: SimulationState): void {
   const pool = state.enemies;
   for (let i = 0; i < pool.length; i += 1) {
     pool[i].active = false;
+    pool[i].telegraphIndex = -1;
   }
   state.activeEnemyCount = 0;
+  state.activeBossIndex = -1;
 }

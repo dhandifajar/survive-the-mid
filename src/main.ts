@@ -15,6 +15,7 @@ import {
   rerollLevelUpChoices,
   resetPrototypeRun,
   setTargetEnemyCount,
+  spawnMiniBossNow,
   stepSimulation,
 } from './simulation/world';
 
@@ -25,12 +26,21 @@ if (!container) {
 
 const state = createSimulationState();
 const gameRenderer = new GameRenderer(container);
+const rendererInfo = gameRenderer.getRendererInfo();
+const isSoftwareGpu =
+  /swiftshader|llvmpipe|softpipe|microsoft basic render|software/i.test(
+    rendererInfo,
+  );
+if (isSoftwareGpu) {
+  gameRenderer.setHighVfx(false);
+}
+
 const fpsCounter = new FpsCounter(container);
 const handleRestart = () => {
   resetPrototypeRun(state);
 };
 const driveHud = new DriveHud(container, handleRestart);
-new GpuWarning(container, gameRenderer.getRendererInfo());
+new GpuWarning(container, rendererInfo);
 
 let autoToggle: AutoToggle | null = null;
 const inputManager = new InputManager(
@@ -46,7 +56,16 @@ autoToggle = new AutoToggle(container, inputManager.getAutoMode(), () =>
 new StressControls(
   container,
   state.targetEnemyCount,
+  gameRenderer.isHighVfx(),
   (count) => setTargetEnemyCount(state, count),
+  () => {
+    spawnMiniBossNow(state);
+  },
+  () => {
+    const next = !gameRenderer.isHighVfx();
+    gameRenderer.setHighVfx(next);
+    return next;
+  },
   handleRestart,
 );
 const levelUpModal = new LevelUpModal(

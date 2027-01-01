@@ -3,13 +3,18 @@ import { SPAWN_CONFIG } from '../data/monsters';
 export class StressControls {
   private readonly element: HTMLDivElement;
   private readonly presetButtons = new Map<number, HTMLButtonElement>();
+  private readonly bossButton: HTMLButtonElement;
+  private readonly vfxButton: HTMLButtonElement;
   private readonly resetButton: HTMLButtonElement;
   private readonly cleanups: Array<() => void> = [];
 
   constructor(
     container: HTMLElement,
     initialTarget: number,
+    initialVfx: boolean,
     onSelectCount: (count: number) => void,
+    onSpawnBoss: () => void,
+    onToggleVfx: () => boolean,
     onReset: () => void,
   ) {
     this.element = document.createElement('div');
@@ -17,7 +22,7 @@ export class StressControls {
 
     const label = document.createElement('span');
     label.className = 'stress-label';
-    label.textContent = 'MONSTER:';
+    label.textContent = 'WAVE:';
     this.element.appendChild(label);
 
     const preventMouseFire = (event: PointerEvent) => {
@@ -45,6 +50,39 @@ export class StressControls {
       this.element.appendChild(btn);
     }
 
+    this.bossButton = document.createElement('button');
+    this.bossButton.type = 'button';
+    this.bossButton.className = 'stress-btn is-boss';
+    this.bossButton.textContent = 'BOSS';
+    const onBossClick = () => {
+      onSpawnBoss();
+      this.bossButton.blur();
+    };
+    this.bossButton.addEventListener('pointerdown', preventMouseFire);
+    this.bossButton.addEventListener('click', onBossClick);
+    this.cleanups.push(() => {
+      this.bossButton.removeEventListener('pointerdown', preventMouseFire);
+      this.bossButton.removeEventListener('click', onBossClick);
+    });
+    this.element.appendChild(this.bossButton);
+
+    this.vfxButton = document.createElement('button');
+    this.vfxButton.type = 'button';
+    this.vfxButton.className = 'stress-btn is-vfx';
+    this.setVfxEnabled(initialVfx);
+    const onVfxClick = () => {
+      const next = onToggleVfx();
+      this.setVfxEnabled(next);
+      this.vfxButton.blur();
+    };
+    this.vfxButton.addEventListener('pointerdown', preventMouseFire);
+    this.vfxButton.addEventListener('click', onVfxClick);
+    this.cleanups.push(() => {
+      this.vfxButton.removeEventListener('pointerdown', preventMouseFire);
+      this.vfxButton.removeEventListener('click', onVfxClick);
+    });
+    this.element.appendChild(this.vfxButton);
+
     this.resetButton = document.createElement('button');
     this.resetButton.type = 'button';
     this.resetButton.className = 'stress-btn is-reset';
@@ -69,6 +107,11 @@ export class StressControls {
     for (const [preset, btn] of this.presetButtons) {
       btn.classList.toggle('is-active', preset === count);
     }
+  }
+
+  public setVfxEnabled(enabled: boolean): void {
+    this.vfxButton.textContent = enabled ? 'VFX: ON' : 'VFX: OFF';
+    this.vfxButton.classList.toggle('is-active', enabled);
   }
 
   public dispose(): void {

@@ -5,8 +5,8 @@ File ini mencatat progres, keputusan desain/teknis, dan hasil uji performa linta
 ## Status Saat Ini
 
 * **Tahap aktif:** Tahap 1 — Versi Mini Solo
-* **Tugas terakhir selesai:** Tahap 1, Tugas 1.1 & 1.2 (Data upgrade/3 senjata otomatis/3 pasif, *object pool* Orb XP + penggabungan + magnet Van +25%, Level Up pause/3 pilihan/2× acak ulang, & visual 3D `pickups.glb` + `auto_weapons.glb` + petir)
-* **Tugas berikutnya:** Tahap 1, Tugas 1.3 (Tiga monster gelombang 1: Tuyul, Pocong, Genderuwo + mini boss Raja Genderuwo)
+* **Tugas terakhir selesai:** Tahap 1, Tugas 1.3 (Wave 1: Tuyul, Pocong melompat, Genderuwo berat, mini boss **Raja Genderuwo** + telegraph slam) sekaligus cicilan upgrade visual & VFX (HDR/IBL, *emissive bloom*, lantai hutan PBR prosedural, *Fresnel rim light*, sorot lampu depan volumetrik, partikel + kunang-kunang, *squash & stretch*, dan *hitstop* mikro)
+* **Tugas berikutnya:** Tahap 1, Tugas 1.4 (Peta *chunk* procedural + rintangan hutan `forest_props.glb` & transparansi pohon yang menutupi kendaraan)
 
 ---
 
@@ -74,6 +74,7 @@ Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/bl
 | Tanggal | Tahap / Tugas | Perangkat | Jumlah Monster | FPS | Catatan |
 | --- | --- | --- | --- | --- | --- |
 | 1 Jan 2027 | Tahap 0.6 (Simulasi CPU headless) | Node.js v22 (PC dev) | 400 Tuyul | N/A | Rata-rata **0,180 ms/tick** (120 tick, 0 NaN) — ~1% budget 60 FPS |
+| 1 Jan 2027 | Tahap 1.3 (Simulasi CPU headless) | Node.js v22 (PC dev) | 400 Wave 1 campuran + 3 senjata otomatis Lv.3 | N/A | Rata-rata **0,565 ms/tick** (120 tick, 0 NaN) |
 | 1 Jan 2027 | Tahap 1.2 (Simulasi CPU headless) | Node.js v22 (PC dev) | 400 Tuyul + 3 senjata otomatis Lv.5 | N/A | Rata-rata **0,162 ms/tick** (120 tick, 27 kill → 14 orb tergabung) |
 | - | Tahap 0.6 (Render PC) | - | 200 / 400 | - | Menunggu uji manual pengguna |
 | - | Tahap 0.6 (Render HP) | - | 200 | - | Menunggu uji manual pengguna (target ≥30 FPS) |
@@ -117,3 +118,10 @@ Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/bl
   * Tuning: merapatkan radius `orbit_torch` (`2.75–3.45m`) & mengubah arah knockback obor menjauhi kendaraan sehingga efektif menjadi cincin pelindung.
   * Verifikasi: `npm run build` exit 0, isolasi `src/simulation/` = `CLEAN`, uji simulasi headless lulus **6/6** (400 Tuyul + 3 senjata otomatis Lv.5 rata-rata `0,162 ms/tick`).
 * Mencatat & mengurasi 27 referensi teknik grafis/VFX & *game feel* dari pemilik proyek ke `PRD.md` (Bagian 19 & 20) dan `IMPLEMENTATION_PLAN.md` (Tugas `1.6` & `2.5`) sebagai acuan peningkatan visual ke depan (prioritas: *emissive bloom*, *Fresnel rim light*, *HDR/IBL + color grading*, *procedural terrain + PBR normal/roughness*, *GPU particles*, *decals*, *vertex animation*, *volumetric headlight cones*, *soft shadows* selektif, *squash & stretch*, *hitstop* mikro, dan *secondary motion*; opsi Tinggi: tiruan SSS/GI, DoF menu, dan model AI 3D Tripo yang wajib dioptimasi di Blender; dilewati: *Gerstner waves*, *caustics*, *coyote time*).
+* Menyelesaikan Tahap 1, Tugas 1.3 sekaligus mencicil upgrade visual & VFX (sebagian `1.6` & `2.5`):
+  * Menambahkan stat **Pocong** (lompat siklus `hopCycle: 0.95s`), **Genderuwo** (berat `mass: 4.5`, menahan laju kendaraan), **Raja Genderuwo** (mini boss `1100 HP`, hentakan tanah radius `6.5m` dengan telegraph `1.15s`, drop 5 orb besar), dan jadwal `WAVE1_CONFIG` (`src/data/monsters.ts`).
+  * Mengimplementasikan perilaku monster gelombang 1, *telegraph* hentakan boss, *ring buffer* event VFX 64 slot zero-GC, *hitstop* mikro (25–50 ms pada momen besar), `screenShake`, serta `spawnMiniBossNow()` (`src/simulation/world.ts`, `types.ts`, `enemyPool.ts`).
+  * Menambahkan lantai hutan PBR prosedural *seamless* (`map`, Sobel `normalMap`, `roughnessMap`) di `src/render/forestFloor.ts` dan sistem partikel instanced 300 slot + 120 kunang-kunang di `src/render/particleSystem.ts`.
+  * Mengupgrade `src/render/gameRenderer.ts` dengan **HDR/IBL** (`PMREMGenerator` + `RoomEnvironment`), **Emissive Bloom** (`EffectComposer` + `UnrealBloomPass` + `OutputPass`, toggle `VFX: ON/OFF` & otomatis mati di *software renderer*), **Fresnel rim light** (`onBeforeCompile`) pada seluruh monster, sorot lampu depan volumetrik + `PointLight`, 4 model `.glb` gelombang 1 via `InstancedMesh`, **squash & stretch** lompat/impact, dan cincin telegraph boss.
+  * Menambahkan **Boss HP Bar** di `DriveHud`, tombol **`BOSS`** dan **`VFX: ON/OFF`** di `StressControls`, serta menghubungkannya di `src/main.ts` & `src/style.css`.
+  * Verifikasi: `npm run build` exit 0, isolasi `src/simulation/` = `CLEAN`, uji simulasi headless lulus **5/5** (400 Wave 1 campuran rata-rata `0,565 ms/tick`).
