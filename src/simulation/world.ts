@@ -1378,7 +1378,13 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
   state.activeBulletCount = activeBulletCount;
 
   // Auto Weapons (Side Saw, Orbit Torch, Tesla Coil)
-  stepAutoWeapons(state, dt, killEnemy, damageTreeProp);
+  stepAutoWeapons(state, dt, killEnemy, damageTreeProp, (st, x, z, lvl, hopIndex) => {
+    emitVfx(st, 'lightning', x, 1.0, z, lvl);
+    if (hopIndex === 0) {
+      const shake = lvl >= 5 ? 0.1 : lvl >= 3 ? 0.065 : 0.04;
+      st.screenShake = Math.max(st.screenShake, shake);
+    }
+  });
 
   // Vehicle <-> Enemy collisions (ramming & contact damage)
   for (let vIdx = 0; vIdx < vehicles.length; vIdx += 1) {

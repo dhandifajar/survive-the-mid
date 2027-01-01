@@ -56,7 +56,10 @@ const RETICLE_COLOR_MANUAL = 0x38bdf8;
 const RETICLE_COLOR_AUTO = 0xfacc15;
 const MUZZLE_PLANE_Y = PRIMARY_WEAPONS.machine_gun.muzzleOffsetY;
 const VAN_WHEEL_RADIUS = 0.38;
-const LIGHTNING_SUB_SEGMENTS = 4;
+const LIGHTNING_SUB_SEGMENTS = 6;
+// Per bolt worst-case ribbon quads: outer+core main (2) + twin arc (1) + Lv5 sky outer+core (2) = 5, use 6 headroom
+const LIGHTNING_MAX_RIBBON_QUADS = LIGHTNING_POOL_SIZE * 6 * LIGHTNING_SUB_SEGMENTS * 2;
+const LIGHTNING_FORK_MAX_SEGMENTS = LIGHTNING_POOL_SIZE * 8;
 
 interface VehicleVisual {
   typeId: VehicleState['typeId'];
@@ -361,6 +364,15 @@ export class GameRenderer {
   private lightningLines!: THREE.LineSegments;
   private lightningPositions!: Float32Array;
   private lightningColors!: Float32Array;
+  private lightningRibbonMesh!: THREE.Mesh;
+  private lightningRibbonPos!: Float32Array;
+  private lightningRibbonColors!: Float32Array;
+  private lightningRingInstances!: THREE.InstancedMesh;
+  private lightningOrbInstances!: THREE.InstancedMesh;
+  private lightningFlashLight!: THREE.PointLight;
+  private readonly lightningColorTmp = new THREE.Color();
+  private readonly lightningDummy = new THREE.Object3D();
+  private coilSparkTimer = 0;
   private reticleMesh!: THREE.Mesh;
   private reticleMaterial!: THREE.MeshBasicMaterial;
   private reticleAutoActive = false;
@@ -1242,7 +1254,34 @@ export class GameRenderer {
   }
 
   private setupLightning(): void {
-    const vertexCount = LIGHTNING_POOL_SIZE * LIGHTNING_SUB_SEGMENTS * 4;
+    // 1. Thick volumetric cross-ribbon mesh for main bolts, twin arcs & Lv5 sky thunderbolt
+    const totalRibbonVerts = LIGHTNING_MAX_RIBBON_QUADS * 6;
+    this.lightningRibbonPos = new Float32Array(totalRibbonVerts * 3);
+    this.lightningRibbonColors = new Float32Array(totalRibbonVerts * 4);
+    const ribbonGeo = new THREE.BufferGeometry();
+    const rPosAttr = new THREE.BufferAttribute(this.lightningRibbonPos, 3);
+    rPosAttr.setUsage(THREE.DynamicDrawUsage);
+    const rColAttr = new THREE.BufferAttribute(this.lightningRibbonColors, 4);
+    rColAttr.setUsage(THREE.DynamicDrawUsage);
+    ribbonGeo.setAttribute('position', rPosAttr);
+    ribbonGeo.setAttribute('color', rColAttr);
+    ribbonGeo.setDrawRange(0, 0);
+
+    const ribbonMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    this.lightningRibbonMesh = new THREE.Mesh(ribbonGeo, ribbonMat);
+    this.lightningRibbonMesh.frustumCulled = false;
+    this.lightningRibbonMesh.renderOrder = 3;
+    this.scene.add(this.lightningRibbonMesh);
+
+    // 2. Sharp crackle side-fork branches sprouting from mid-segments
+    const vertexCount = LIGHTNING_FORK_MAX_SEGMENTS * 2;
     this.lightningPositions = new Float32Array(vertexCount * 3);
     this.lightningColors = new Float32Array(vertexCount * 3);
     const geo = new THREE.BufferGeometry();
@@ -1258,13 +1297,73 @@ export class GameRenderer {
       vertexColors: true,
       transparent: true,
       opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
       toneMapped: false,
     });
     this.lightningLines = new THREE.LineSegments(geo, mat);
     this.lightningLines.frustumCulled = false;
+    this.lightningLines.renderOrder = 3;
     this.scene.add(this.lightningLines);
 
-    this.disposables.push(geo, mat);
+    // 3. Expanding ground shock rings at each lightning impact target
+    const ringGeo = new THREE.RingGeometry(0.62, 1.0, 20);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    this.lightningRingInstances = new THREE.InstancedMesh(
+      ringGeo,
+      ringMat,
+      LIGHTNING_POOL_SIZE,
+    );
+    this.lightningRingInstances.count = 0;
+    this.lightningRingInstances.frustumCulled = false;
+    this.lightningRingInstances.renderOrder = 2;
+    this.lightningRingInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < LIGHTNING_POOL_SIZE; i += 1) {
+      this.lightningRingInstances.setColorAt(i, this.lightningColorTmp.setRGB(1, 1, 1));
+    }
+    if (this.lightningRingInstances.instanceColor) {
+      this.lightningRingInstances.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    }
+    this.scene.add(this.lightningRingInstances);
+
+    // 4. Plasma flash cores at strike targets & roof coil discharge tip
+    const orbCap = LIGHTNING_POOL_SIZE * 2;
+    const orbGeo = new THREE.OctahedronGeometry(0.42, 1);
+    const orbMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    this.lightningOrbInstances = new THREE.InstancedMesh(orbGeo, orbMat, orbCap);
+    this.lightningOrbInstances.count = 0;
+    this.lightningOrbInstances.frustumCulled = false;
+    this.lightningOrbInstances.renderOrder = 3;
+    this.lightningOrbInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < orbCap; i += 1) {
+      this.lightningOrbInstances.setColorAt(i, this.lightningColorTmp.setRGB(1, 1, 1));
+    }
+    if (this.lightningOrbInstances.instanceColor) {
+      this.lightningOrbInstances.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    }
+    this.scene.add(this.lightningOrbInstances);
+
+    // 5. Dynamic strike flash point light illuminating ground & nearby monsters
+    this.lightningFlashLight = new THREE.PointLight(0x06b6d4, 0, 15, 1.5);
+    this.scene.add(this.lightningFlashLight);
+
+    this.disposables.push(ribbonGeo, ribbonMat, geo, mat, ringGeo, ringMat, orbGeo, orbMat);
   }
 
   private loadAutoWeaponsModel(): void {
@@ -1749,6 +1848,13 @@ export class GameRenderer {
           ev.z,
           ev.scale,
         );
+      } else if (ev.kind === 'lightning') {
+        this.particles.emitLightningSparks(
+          ev.x,
+          ev.y + getTerrainHeight(ev.x, ev.z, this.lastHealSeed),
+          ev.z,
+          Math.round(ev.scale),
+        );
       }
     }
     this.lastVfxSeq = latestSeq;
@@ -1980,6 +2086,20 @@ export class GameRenderer {
           2.6 + Math.sin(this.flamePulseTime * 28 + i) * 0.8;
         if (visual.teslaCoilObj) {
           visual.teslaCoilObj.scale.setScalar(1.0 + teslaLvl * 0.11);
+        }
+        if (dt > 0) {
+          this.coilSparkTimer -= dt;
+          if (this.coilSparkTimer <= 0) {
+            this.coilSparkTimer = teslaLvl >= 5 ? 0.08 : 0.14;
+            const coilWorldX = vehicle.position.x - fwdX * 1.12;
+            const coilWorldZ = vehicle.position.z - fwdZ * 1.12;
+            this.particles.emitCoilCrackle(
+              coilWorldX,
+              vehRideY + 2.05,
+              coilWorldZ,
+              teslaLvl,
+            );
+          }
         }
       } else {
         visual.teslaLight.intensity = 0;
@@ -2338,72 +2458,282 @@ export class GameRenderer {
     }
 
     const bolts = state.lightningBolts;
+    const rPos = this.lightningRibbonPos;
+    const rCol = this.lightningRibbonColors;
+    const rPosMax = rPos.length - 18;
+    const rColMax = rCol.length - 24;
+    let rPosCur = 0;
+    let rColCur = 0;
+    let ribbonVertCount = 0;
+
+    const writeCrossQuad = (
+      x1: number,
+      y1: number,
+      z1: number,
+      x2: number,
+      y2: number,
+      z2: number,
+      ox: number,
+      oy: number,
+      oz: number,
+      r: number,
+      g: number,
+      b: number,
+      a: number,
+    ) => {
+      if (rPosCur > rPosMax || rColCur > rColMax) return;
+      const x1a = x1 - ox;
+      const y1a = y1 - oy;
+      const z1a = z1 - oz;
+      const x1b = x1 + ox;
+      const y1b = y1 + oy;
+      const z1b = z1 + oz;
+      const x2a = x2 - ox;
+      const y2a = y2 - oy;
+      const z2a = z2 - oz;
+      const x2b = x2 + ox;
+      const y2b = y2 + oy;
+      const z2b = z2 + oz;
+
+      rPos[rPosCur] = x1a; rPos[rPosCur + 1] = y1a; rPos[rPosCur + 2] = z1a;
+      rPos[rPosCur + 3] = x2a; rPos[rPosCur + 4] = y2a; rPos[rPosCur + 5] = z2a;
+      rPos[rPosCur + 6] = x1b; rPos[rPosCur + 7] = y1b; rPos[rPosCur + 8] = z1b;
+      rPos[rPosCur + 9] = x1b; rPos[rPosCur + 10] = y1b; rPos[rPosCur + 11] = z1b;
+      rPos[rPosCur + 12] = x2a; rPos[rPosCur + 13] = y2a; rPos[rPosCur + 14] = z2a;
+      rPos[rPosCur + 15] = x2b; rPos[rPosCur + 16] = y2b; rPos[rPosCur + 17] = z2b;
+      rPosCur += 18;
+
+      for (let k = 0; k < 6; k += 1) {
+        const ci = rColCur + k * 4;
+        rCol[ci] = r; rCol[ci + 1] = g; rCol[ci + 2] = b; rCol[ci + 3] = a;
+      }
+      rColCur += 24;
+      ribbonVertCount += 6;
+    };
+
     const pos = this.lightningPositions;
     const cols = this.lightningColors;
+    const lineMax = pos.length - 6;
     let floatCursor = 0;
+
+    let ringIdx = 0;
+    let orbIdx = 0;
+    const maxOrbs = LIGHTNING_POOL_SIZE * 2;
+    let bestFlashLife = 0;
+    let bestFlashX = 0;
+    let bestFlashY = 0;
+    let bestFlashZ = 0;
+    let bestFlashHex = 0x06b6d4;
+    let bestFlashLevel = 1;
+
+    const flickerTick = Math.floor(elapsed * 42) * 13.7;
+
     for (let i = 0; i < bolts.length; i += 1) {
       const bolt = bolts[i];
       if (!bolt.active) continue;
+
+      const lifeRatio = Math.max(0, Math.min(1, bolt.ttl / Math.max(0.01, bolt.maxTtl)));
+      const stepSeed = flickerTick + i * 7.3;
+
       const dx = bolt.x2 - bolt.x1;
       const dz = bolt.z2 - bolt.z1;
       const len = Math.hypot(dx, dz) || 1;
       const perpX = -dz / len;
       const perpZ = dx / len;
 
-      let cr = 0.08;
-      let cg = 1.15;
-      let cb = 1.85;
+      let auraR = 0.06;
+      let auraG = 0.95;
+      let auraB = 1.75;
+      let coreR = 0.65;
+      let coreG = 1.55;
+      let coreB = 2.15;
+      let lightHex = 0x06b6d4;
       if (bolt.level >= 5) {
-        cr = 1.85;
-        cg = 1.18;
-        cb = 0.12;
+        auraR = 1.75; auraG = 0.98; auraB = 0.1;
+        coreR = 2.15; coreG = 1.65; coreB = 0.45;
+        lightHex = 0xf59e0b;
       } else if (bolt.level >= 3) {
-        cr = 1.05;
-        cg = 0.32;
-        cb = 1.85;
+        auraR = 0.95; auraG = 0.25; auraB = 1.75;
+        coreR = 1.45; coreG = 0.78; coreB = 2.15;
+        lightHex = 0xa855f7;
       }
 
       const gy1 = Math.max(getTerrainHeight(bolt.x1, bolt.z1, seed), TERRAIN_WATER_LEVEL);
       const gy2 = Math.max(getTerrainHeight(bolt.x2, bolt.z2, seed), TERRAIN_WATER_LEVEL);
-      const branches = bolt.level >= 3 ? 2 : 1;
-      for (let br = 0; br < branches; br += 1) {
-        let prevX = bolt.x1;
-        let prevY = gy1 + 1.65;
-        let prevZ = bolt.z1;
-        const amp = br === 0 ? 0.45 : 0.72;
-        const phaseShift = br * 3.1;
+      const startY = bolt.hopIndex === 0 ? gy1 + 2.0 : gy1 + 0.95;
+      const endY = gy2 + 0.95;
+
+      const outerHalfW = (0.22 + (bolt.level - 1) * 0.03) * (0.55 + lifeRatio * 0.65);
+      const coreHalfW = (0.075 + (bolt.level - 1) * 0.012) * (0.6 + lifeRatio * 0.5);
+      const outerAlpha = 0.72 * lifeRatio;
+      const coreAlpha = 0.95 * lifeRatio;
+
+      // Primary volumetric cross-ribbon (outer aura + hot core)
+      let prevX = bolt.x1;
+      let prevY = startY;
+      let prevZ = bolt.z1;
+      for (let s = 1; s <= LIGHTNING_SUB_SEGMENTS; s += 1) {
+        const t = s / LIGHTNING_SUB_SEGMENTS;
+        const isMid = s < LIGHTNING_SUB_SEGMENTS;
+        const jag = isMid ? Math.sin(stepSeed + s * 11.7) * 0.62 : 0;
+        const jagY = isMid ? Math.cos(stepSeed * 0.8 + s * 9.1) * 0.34 : 0;
+        const nx = bolt.x1 + dx * t + perpX * jag;
+        const ny = startY + (endY - startY) * t + jagY;
+        const nz = bolt.z1 + dz * t + perpZ * jag;
+
+        // Horizontal + vertical crossed quads so bolts stay thick from any angle
+        writeCrossQuad(prevX, prevY, prevZ, nx, ny, nz, perpX * outerHalfW, 0, perpZ * outerHalfW, auraR, auraG, auraB, outerAlpha);
+        writeCrossQuad(prevX, prevY, prevZ, nx, ny, nz, 0, outerHalfW * 0.9, 0, auraR, auraG, auraB, outerAlpha * 0.8);
+        writeCrossQuad(prevX, prevY, prevZ, nx, ny, nz, perpX * coreHalfW, 0, perpZ * coreHalfW, coreR, coreG, coreB, coreAlpha);
+        writeCrossQuad(prevX, prevY, prevZ, nx, ny, nz, 0, coreHalfW * 0.9, 0, coreR, coreG, coreB, coreAlpha);
+
+        // Crackle side-fork lines sprouting from mid-points (s = 2, 4)
+        if ((s === 2 || s === 4) && floatCursor <= lineMax - 6) {
+          const sideSign = ((i + s) & 1) === 0 ? 1 : -1;
+          const forkLen = 0.95 + Math.abs(Math.sin(stepSeed + s * 5.3)) * 1.1;
+          const mx = nx + (perpX * sideSign * 0.85 + (dx / len) * 0.35) * forkLen * 0.5;
+          const my = ny + Math.sin(stepSeed + s * 4.1) * 0.5;
+          const mz = nz + (perpZ * sideSign * 0.85 + (dz / len) * 0.35) * forkLen * 0.5;
+          const fx = mx + (perpX * sideSign * 0.7 - (dx / len) * 0.25) * forkLen * 0.55;
+          const fy = my - 0.25 + Math.cos(stepSeed + s * 3.7) * 0.45;
+          const fz = mz + (perpZ * sideSign * 0.7 - (dz / len) * 0.25) * forkLen * 0.55;
+
+          const lr = coreR * lifeRatio;
+          const lg = coreG * lifeRatio;
+          const lb = coreB * lifeRatio;
+          pos[floatCursor] = nx; pos[floatCursor + 1] = ny; pos[floatCursor + 2] = nz;
+          pos[floatCursor + 3] = mx; pos[floatCursor + 4] = my; pos[floatCursor + 5] = mz;
+          cols[floatCursor] = lr; cols[floatCursor + 1] = lg; cols[floatCursor + 2] = lb;
+          cols[floatCursor + 3] = lr; cols[floatCursor + 4] = lg; cols[floatCursor + 5] = lb;
+          floatCursor += 6;
+
+          pos[floatCursor] = mx; pos[floatCursor + 1] = my; pos[floatCursor + 2] = mz;
+          pos[floatCursor + 3] = fx; pos[floatCursor + 4] = fy; pos[floatCursor + 5] = fz;
+          cols[floatCursor] = lr; cols[floatCursor + 1] = lg; cols[floatCursor + 2] = lb;
+          cols[floatCursor + 3] = auraR * lifeRatio * 0.5; cols[floatCursor + 4] = auraG * lifeRatio * 0.5; cols[floatCursor + 5] = auraB * lifeRatio * 0.5;
+          floatCursor += 6;
+        }
+
+        prevX = nx;
+        prevY = ny;
+        prevZ = nz;
+      }
+
+      // Twin intertwining arc for Lv 3+
+      if (bolt.level >= 3) {
+        let tx = bolt.x1;
+        let ty = startY;
+        let tz = bolt.z1;
+        const twinW = outerHalfW * 0.58;
         for (let s = 1; s <= LIGHTNING_SUB_SEGMENTS; s += 1) {
           const t = s / LIGHTNING_SUB_SEGMENTS;
-          const jitter =
-            s < LIGHTNING_SUB_SEGMENTS
-              ? Math.sin(elapsed * 95 + i * 7.3 + s * 11.7 + phaseShift) * amp
-              : 0;
-          const nx = bolt.x1 + dx * t + perpX * jitter;
-          const ny =
-            gy1 + 1.65 + (gy2 - gy1 - 0.7) * t + (s < LIGHTNING_SUB_SEGMENTS ? jitter * 0.3 : 0);
-          const nz = bolt.z1 + dz * t + perpZ * jitter;
-
-          pos[floatCursor] = prevX;
-          pos[floatCursor + 1] = prevY;
-          pos[floatCursor + 2] = prevZ;
-          pos[floatCursor + 3] = nx;
-          pos[floatCursor + 4] = ny;
-          pos[floatCursor + 5] = nz;
-
-          cols[floatCursor] = cr;
-          cols[floatCursor + 1] = cg;
-          cols[floatCursor + 2] = cb;
-          cols[floatCursor + 3] = cr;
-          cols[floatCursor + 4] = cg;
-          cols[floatCursor + 5] = cb;
-
-          floatCursor += 6;
-          prevX = nx;
-          prevY = ny;
-          prevZ = nz;
+          const isMid = s < LIGHTNING_SUB_SEGMENTS;
+          const jag2 = isMid ? Math.sin(stepSeed + s * 11.7 + 2.85) * 0.85 : 0;
+          const jagY2 = isMid ? Math.sin(stepSeed * 0.9 + s * 8.3 + 1.9) * 0.42 : 0;
+          const nx = bolt.x1 + dx * t + perpX * jag2;
+          const ny = startY + (endY - startY) * t + jagY2;
+          const nz = bolt.z1 + dz * t + perpZ * jag2;
+          writeCrossQuad(tx, ty, tz, nx, ny, nz, perpX * twinW, 0, perpZ * twinW, auraR, auraG, auraB, outerAlpha * 0.85);
+          writeCrossQuad(tx, ty, tz, nx, ny, nz, 0, twinW, 0, coreR, coreG, coreB, coreAlpha * 0.65);
+          tx = nx; ty = ny; tz = nz;
         }
       }
+
+      // Lv 5 MAX dramatic Sky Thunderbolt Pillar slamming down onto first target
+      if (bolt.level >= 5 && bolt.hopIndex === 0) {
+        let sx = bolt.x2;
+        let sy = gy2 + 15.0;
+        let sz = bolt.z2;
+        const pillarOuter = 0.38 * (0.55 + lifeRatio * 0.65);
+        const pillarCore = 0.14 * (0.6 + lifeRatio * 0.5);
+        for (let s = 1; s <= LIGHTNING_SUB_SEGMENTS; s += 1) {
+          const t = s / LIGHTNING_SUB_SEGMENTS;
+          const isMid = s < LIGHTNING_SUB_SEGMENTS;
+          const jx = isMid ? Math.sin(stepSeed * 1.1 + s * 9.7) * 0.72 : 0;
+          const jz = isMid ? Math.cos(stepSeed * 1.3 + s * 11.3) * 0.72 : 0;
+          const nx = bolt.x2 + jx;
+          const ny = gy2 + 15.0 - 14.6 * t;
+          const nz = bolt.z2 + jz;
+          writeCrossQuad(sx, sy, sz, nx, ny, nz, pillarOuter, 0, 0, auraR, auraG, auraB, outerAlpha * 0.9);
+          writeCrossQuad(sx, sy, sz, nx, ny, nz, 0, 0, pillarOuter, auraR, auraG, auraB, outerAlpha * 0.9);
+          writeCrossQuad(sx, sy, sz, nx, ny, nz, pillarCore, 0, 0, coreR, coreG, coreB, coreAlpha);
+          writeCrossQuad(sx, sy, sz, nx, ny, nz, 0, 0, pillarCore, coreR, coreG, coreB, coreAlpha);
+          sx = nx; sy = ny; sz = nz;
+        }
+      }
+
+      // Expanding ground shock ring at target
+      if (ringIdx < LIGHTNING_POOL_SIZE) {
+        const ringScale =
+          0.45 + (1 - lifeRatio) * (1.2 + (bolt.level - 1) * 0.15);
+        this.lightningDummy.position.set(bolt.x2, gy2 + 0.09, bolt.z2);
+        this.lightningDummy.rotation.set(0, elapsed * 3 + i, 0);
+        this.lightningDummy.scale.set(ringScale, 1, ringScale);
+        this.lightningDummy.updateMatrix();
+        this.lightningRingInstances.setMatrixAt(ringIdx, this.lightningDummy.matrix);
+        this.lightningColorTmp.setRGB(
+          auraR * lifeRatio,
+          auraG * lifeRatio,
+          auraB * lifeRatio,
+        );
+        this.lightningRingInstances.setColorAt(ringIdx, this.lightningColorTmp);
+        ringIdx += 1;
+      }
+
+      // Plasma flash core at impact target
+      if (orbIdx < maxOrbs) {
+        const oScale = (0.55 + bolt.level * 0.08) * lifeRatio;
+        this.lightningDummy.position.set(bolt.x2, endY, bolt.z2);
+        this.lightningDummy.rotation.set(elapsed * 22 + i, elapsed * 18, i);
+        this.lightningDummy.scale.setScalar(oScale);
+        this.lightningDummy.updateMatrix();
+        this.lightningOrbInstances.setMatrixAt(orbIdx, this.lightningDummy.matrix);
+        this.lightningColorTmp.setRGB(
+          coreR * lifeRatio,
+          coreG * lifeRatio,
+          coreB * lifeRatio,
+        );
+        this.lightningOrbInstances.setColorAt(orbIdx, this.lightningColorTmp);
+        orbIdx += 1;
+      }
+
+      // Coil discharge flash orb on roof mount for hop 0
+      if (bolt.hopIndex === 0 && orbIdx < maxOrbs) {
+        const cScale = (0.48 + bolt.level * 0.07) * lifeRatio;
+        this.lightningDummy.position.set(bolt.x1, startY, bolt.z1);
+        this.lightningDummy.rotation.set(elapsed * 28, elapsed * 16 + i, 0);
+        this.lightningDummy.scale.setScalar(cScale);
+        this.lightningDummy.updateMatrix();
+        this.lightningOrbInstances.setMatrixAt(orbIdx, this.lightningDummy.matrix);
+        this.lightningColorTmp.setRGB(
+          coreR * lifeRatio,
+          coreG * lifeRatio,
+          coreB * lifeRatio,
+        );
+        this.lightningOrbInstances.setColorAt(orbIdx, this.lightningColorTmp);
+        orbIdx += 1;
+      }
+
+      if (lifeRatio > bestFlashLife) {
+        bestFlashLife = lifeRatio;
+        bestFlashX = bolt.x2;
+        bestFlashY = endY;
+        bestFlashZ = bolt.z2;
+        bestFlashHex = lightHex;
+        bestFlashLevel = bolt.level;
+      }
     }
+
+    const rPosAttr = this.lightningRibbonMesh.geometry.getAttribute(
+      'position',
+    ) as THREE.BufferAttribute;
+    const rColAttr = this.lightningRibbonMesh.geometry.getAttribute(
+      'color',
+    ) as THREE.BufferAttribute;
+    rPosAttr.needsUpdate = true;
+    rColAttr.needsUpdate = true;
+    this.lightningRibbonMesh.geometry.setDrawRange(0, ribbonVertCount);
+
     const linePosAttr = this.lightningLines.geometry.getAttribute(
       'position',
     ) as THREE.BufferAttribute;
@@ -2413,6 +2743,26 @@ export class GameRenderer {
     linePosAttr.needsUpdate = true;
     lineColAttr.needsUpdate = true;
     this.lightningLines.geometry.setDrawRange(0, floatCursor / 3);
+
+    this.lightningRingInstances.count = ringIdx;
+    this.lightningRingInstances.instanceMatrix.needsUpdate = true;
+    if (this.lightningRingInstances.instanceColor) {
+      this.lightningRingInstances.instanceColor.needsUpdate = true;
+    }
+
+    this.lightningOrbInstances.count = orbIdx;
+    this.lightningOrbInstances.instanceMatrix.needsUpdate = true;
+    if (this.lightningOrbInstances.instanceColor) {
+      this.lightningOrbInstances.instanceColor.needsUpdate = true;
+    }
+
+    if (bestFlashLife > 0.01) {
+      this.lightningFlashLight.position.set(bestFlashX, bestFlashY + 1.5, bestFlashZ);
+      this.lightningFlashLight.color.setHex(bestFlashHex);
+      this.lightningFlashLight.intensity = (8 + bestFlashLevel * 1.4) * bestFlashLife;
+    } else {
+      this.lightningFlashLight.intensity = 0;
+    }
 
     const primary =
       (this.focusVehicleId

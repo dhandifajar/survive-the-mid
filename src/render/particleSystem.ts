@@ -399,6 +399,75 @@ export class ParticleSystem {
     }
   }
 
+  public emitLightningSparks(x: number, y: number, z: number, level = 1): void {
+    const count = level >= 5 ? 11 : level >= 3 ? 9 : 7;
+    for (let i = 0; i < count; i += 1) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 3.5 + Math.random() * 6.5;
+      const alt = i % 2 === 0;
+      let r = alt ? 0.12 : 0.55;
+      let g = alt ? 1.45 : 1.85;
+      let b = alt ? 2.2 : 2.35;
+      if (level >= 5) {
+        r = alt ? 2.2 : 2.35;
+        g = alt ? 1.38 : 1.78;
+        b = alt ? 0.18 : 0.45;
+      } else if (level >= 3) {
+        r = alt ? 1.25 : 1.65;
+        g = alt ? 0.38 : 0.72;
+        b = alt ? 2.2 : 2.35;
+      }
+      this.spawn(
+        x + (Math.random() - 0.5) * 0.4,
+        y + (Math.random() - 0.5) * 0.3,
+        z + (Math.random() - 0.5) * 0.4,
+        Math.cos(a) * spd,
+        2.4 + Math.random() * 4.2,
+        Math.sin(a) * spd,
+        0.18 + Math.random() * 0.16,
+        0.15 + Math.random() * 0.1,
+        10,
+        r,
+        g,
+        b,
+      );
+    }
+  }
+
+  public emitCoilCrackle(x: number, y: number, z: number, level = 1): void {
+    const count = level >= 5 ? 2 : 1;
+    for (let i = 0; i < count; i += 1) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 1.2 + Math.random() * 2.2;
+      let r = 0.12;
+      let g = 1.4;
+      let b = 2.2;
+      if (level >= 5) {
+        r = 2.2;
+        g = 1.4;
+        b = 0.2;
+      } else if (level >= 3) {
+        r = 1.35;
+        g = 0.42;
+        b = 2.2;
+      }
+      this.spawn(
+        x + (Math.random() - 0.5) * 0.32,
+        y + (Math.random() - 0.5) * 0.24,
+        z + (Math.random() - 0.5) * 0.32,
+        Math.cos(a) * spd,
+        0.8 + Math.random() * 1.6,
+        Math.sin(a) * spd,
+        0.14 + Math.random() * 0.08,
+        0.11 + Math.random() * 0.05,
+        2.5,
+        r,
+        g,
+        b,
+      );
+    }
+  }
+
   public update(dt: number, elapsed: number, focusX: number, focusZ: number): void {
     // Update action particles
     let writeIdx = 0;

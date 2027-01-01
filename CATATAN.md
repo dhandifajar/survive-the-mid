@@ -188,3 +188,13 @@ Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/bl
     * Audit isolasi `src/simulation/*.ts`: `SIM_ISOLATION_CLEAN`.
     * Uji E2E Colyseus 2 klien nyata (`verify_colyseus_spike.ts`, port `2577`): **`COLYSEUS_SPIKE_E2E_PASSED`** — 2 klien terhubung, spawn X berbeda, bergerak ke arah berlawanan (`A:(-2.25,0.00)->(-16.78,-9.24)`, `B:(2.25,0.00)->(11.46,1.82)`), `boost=true`, `bullets=true`, `ammoA=22/30`, posisi tersinkronisasi di kedua klien, dan saat B keluar A melihat 1 kendaraan tersisa.
   * **Status:** Seluruh tugas **Tahap 1 (`1.1`–`1.7`) selesai**. Berikutnya: **Tahap 2, Tugas 2.1 (Kendaraan lengkap: Pikap & Truk + tabrakan massa penuh)**.
+* **Upgrade VFX & SFX Sambaran Petir (Kumparan Petir):**
+  * **Simulasi (`src/simulation/types.ts`, `autoWeapons.ts`, `world.ts`):** menambahkan `'lightning'` ke `VfxEventKind`, `hopIndex` pada `LightningBoltFx` (`0` = ujung kumparan atap → target pertama, `1..6` = rantai antar monster), durasi tampil `0.26s`, callback `onLightningStrike` dengan *micro-shake* proporsional tier (`0.04` / `0.065` / `0.10`).
+  * **Renderer volumetrik (`src/render/gameRenderer.ts`):** mengganti garis tipis tunggal menjadi kombinasi:
+    * **Pita 3D volumetrik silang** (*cross-ribbon* aura luar + inti panas, `6` sub-segmen, *re-jag* cepat `42×/dtk`) + **busur kembar melilit** mulai **Lv 3+**.
+    * **Pilar Petir Langit** vertikal (`+15 m`) menyambar target pertama pada **Lv 5 MAX**.
+    * **Cabang percikan samping** (`LineSegments`) dari titik tengah petir.
+    * **Cincin kejut tanah mengembang** (`lightningRingInstances`), **bola kilat plasma** di ujung kumparan & target (`lightningOrbInstances`), dan **`PointLight` kilat dinamis** (`lightningFlashLight`).
+    * Tetap zero-GC dan hemat (*draw call* tambah ~3).
+  * **Partikel & Audio (`src/render/particleSystem.ts`, `soundSystem.ts`):** menambahkan `emitLightningSparks()` & `emitCoilCrackle()` di pool partikel yang sudah ada (cyan/ungu/emas sesuai tier), serta melapisi `playLightning()` dengan *crackle bandpass noise* (`2400 Hz`) + hentakan *sub-thunder* (`135→46 Hz`).
+  * **Verifikasi:** `npm run build` exit 0 (`401ms`, `dist/assets/index-DUqljWo-.js` `1.055,91 kB`), `npm run typecheck:server` exit 0, `SIM_ISOLATION_CLEAN`, dan uji headless **`LIGHTNING_VFX_TEST_PASSED`** (`Lv 1: bolts=2, hops=0,1, vfx=2, shake=0.040`; `Lv 5: bolts=3, hops=0,1,2, vfx=3, shake=0.100`).

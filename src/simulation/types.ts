@@ -16,7 +16,7 @@ export interface Vec2 {
   z: number;
 }
 
-export type VfxEventKind = 'hit' | 'kill' | 'ram' | 'slam' | 'xp' | 'heal' | 'tree_break';
+export type VfxEventKind = 'hit' | 'kill' | 'ram' | 'slam' | 'xp' | 'heal' | 'tree_break' | 'lightning';
 
 export interface VfxEvent {
   seq: number;
@@ -53,6 +53,7 @@ export interface LightningBoltFx {
   ttl: number;
   maxTtl: number;
   level: number;
+  hopIndex: number;
 }
 
 export interface EnemyProjectileState {

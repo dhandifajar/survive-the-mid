@@ -36,8 +36,9 @@ export function createLightningPool(
       x2: 0,
       z2: 0,
       ttl: 0,
-      maxTtl: 0.16,
+      maxTtl: 0.26,
       level: 1,
+      hopIndex: 0,
     };
   }
   return pool;
@@ -58,7 +59,8 @@ function spawnLightningSegment(
   x2: number,
   z2: number,
   level = 1,
-  duration = 0.2,
+  duration = 0.26,
+  hopIndex = 0,
 ): void {
   for (let i = 0; i < pool.length; i += 1) {
     const bolt = pool[i];
@@ -69,6 +71,7 @@ function spawnLightningSegment(
       bolt.x2 = x2;
       bolt.z2 = z2;
       bolt.level = level;
+      bolt.hopIndex = hopIndex;
       bolt.ttl = duration;
       bolt.maxTtl = duration;
       return;
@@ -93,6 +96,13 @@ export function stepAutoWeapons(
     state: SimulationState,
     prop: MapPropInstance,
     damage: number,
+  ) => void,
+  onLightningStrike?: (
+    state: SimulationState,
+    x: number,
+    z: number,
+    level: number,
+    hopIndex: number,
   ) => void,
 ): void {
   const bolts = state.lightningBolts;
@@ -310,7 +320,15 @@ export function stepAutoWeapons(
             target.position.x,
             target.position.z,
             teslaLvl,
-            0.22,
+            0.26,
+            step,
+          );
+          onLightningStrike?.(
+            state,
+            target.position.x,
+            target.position.z,
+            teslaLvl,
+            step,
           );
 
           target.hp -= damage;

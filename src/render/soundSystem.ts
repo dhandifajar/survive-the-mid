@@ -311,20 +311,51 @@ export class SoundSystem {
   }
 
   public playLightning(): void {
-    if (!this.canPlay('zap', 100) || !this.noiseBuffer) return;
+    if (!this.canPlay('zap', 95) || !this.noiseBuffer) return;
     const ctx = this.ctx!;
     const t = ctx.currentTime;
+
+    // Electric chirp snap
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(1450, t);
     osc.frequency.exponentialRampToValueAtTime(220, t + 0.11);
-    g.gain.setValueAtTime(0.15, t);
+    g.gain.setValueAtTime(0.14, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
     osc.connect(g);
     g.connect(this.masterGain!);
     osc.start(t);
     osc.stop(t + 0.13);
+
+    // Crisp high-frequency electric crackle noise
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2400, t);
+    bp.Q.value = 1.6;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.22, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.masterGain!);
+    src.start(t);
+    src.stop(t + 0.14);
+
+    // Brief low thunder punch
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(135, t);
+    sub.frequency.exponentialRampToValueAtTime(46, t + 0.16);
+    sg.gain.setValueAtTime(0.2, t);
+    sg.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
+    sub.connect(sg);
+    sg.connect(this.masterGain!);
+    sub.start(t);
+    sub.stop(t + 0.18);
   }
 
   public playBoost(): void {
