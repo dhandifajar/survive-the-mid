@@ -23,6 +23,7 @@ export function formatTimeMMSS(
 
 export interface MenuOverlayCallbacks {
   onStart: (difficulty: DifficultyId, durationMinutes: number) => void;
+  onStartCoopSpike?: () => void;
   onResume: () => void;
   onRestart: () => void;
   onReturnToMenu: () => void;
@@ -163,6 +164,9 @@ export class MenuOverlay {
   private readonly difficultyBtns = new Map<DifficultyId, HTMLButtonElement>();
   private readonly difficultyHintEl: HTMLDivElement;
   private readonly durationBtns = new Map<number, HTMLButtonElement>();
+  private readonly coopBtn: HTMLButtonElement | null = null;
+  private readonly coopTitleEl: HTMLSpanElement | null = null;
+  private readonly coopStatusEl: HTMLDivElement;
 
   private readonly pauseStatusEl: HTMLDivElement;
   private readonly pauseAudioBtn: HTMLButtonElement;
@@ -315,6 +319,28 @@ export class MenuOverlay {
       `<span class="comic-mini-key"><kbd>ESC</kbd> Jeda</span>`;
 
     menuStack.appendChild(startBtn);
+
+    if (callbacks.onStartCoopSpike) {
+      const coopBtn = this.createComicButton({
+        variant: 'is-teal',
+        tilt: 'tilt-b',
+        iconSvg: ICONS.bolt,
+        title: 'UJI MABAR (2 TAB)',
+        caption: 'Spike Colyseus · 2+ Van gerak bareng (butuh npm run server)',
+        stagger: 1,
+        onClick: () => {
+          callbacks.onStartCoopSpike?.();
+        },
+      });
+      this.coopBtn = coopBtn;
+      this.coopTitleEl = coopBtn.querySelector('.comic-btn-title');
+      menuStack.appendChild(coopBtn);
+    }
+
+    this.coopStatusEl = document.createElement('div');
+    this.coopStatusEl.className = 'comic-coop-status';
+    menuStack.appendChild(this.coopStatusEl);
+
     menuStack.appendChild(diffPanel);
     menuStack.appendChild(durPanel);
     menuStack.appendChild(keysPanel);
@@ -594,6 +620,29 @@ export class MenuOverlay {
     this.pauseAudioBtn.classList.toggle('is-muted', !enabled);
   }
 
+  public setCoopStatus(text: string | null, isError = false): void {
+    if (!text) {
+      this.coopStatusEl.textContent = '';
+      this.coopStatusEl.classList.remove('is-visible', 'is-error');
+      return;
+    }
+    this.coopStatusEl.textContent = text;
+    this.coopStatusEl.classList.add('is-visible');
+    this.coopStatusEl.classList.toggle('is-error', isError);
+  }
+
+  public setCoopBusy(busy: boolean): void {
+    if (this.coopBtn) {
+      this.coopBtn.disabled = busy;
+      this.coopBtn.classList.toggle('is-busy', busy);
+    }
+    if (this.coopTitleEl) {
+      this.coopTitleEl.textContent = busy
+        ? 'MENGHUBUNGKAN...'
+        : 'UJI MABAR (2 TAB)';
+    }
+  }
+
   public setVfxEnabled(enabled: boolean): void {
     this.pauseVfxTitleEl.textContent = enabled
       ? 'GRAFIK VFX: ON'
@@ -683,7 +732,7 @@ export class MenuOverlay {
   }
 
   private createComicButton(opts: {
-    variant: 'is-gold' | 'is-crimson';
+    variant: 'is-gold' | 'is-crimson' | 'is-teal';
     tilt: 'tilt-a' | 'tilt-b' | 'tilt-c' | 'tilt-d';
     iconSvg: string;
     title: string;

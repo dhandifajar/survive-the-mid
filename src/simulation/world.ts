@@ -1914,6 +1914,45 @@ export function stepSimulation(
     }
   }
 
+  // Pairwise vehicle-to-vehicle circle separation (zero cost in solo, keeps mabar convoys solid)
+  if (state.vehicles.length > 1) {
+    for (let i = 0; i < state.vehicles.length; i += 1) {
+      const vA = state.vehicles[i];
+      if (vA.destroyed) continue;
+      for (let j = i + 1; j < state.vehicles.length; j += 1) {
+        const vB = state.vehicles[j];
+        if (vB.destroyed) continue;
+        const dx = vB.position.x - vA.position.x;
+        const dz = vB.position.z - vA.position.z;
+        const minDist = vA.collisionRadius + vB.collisionRadius;
+        const distSq = dx * dx + dz * dz;
+        if (distSq >= minDist * minDist) continue;
+
+        const dist = distSq > 0.0001 ? Math.sqrt(distSq) : 0;
+        const nx = dist > 0 ? dx / dist : 1;
+        const nz = dist > 0 ? dz / dist : 0;
+        const halfOverlap = (minDist - dist) * 0.5;
+        vA.position.x -= nx * halfOverlap;
+        vA.position.z -= nz * halfOverlap;
+        vB.position.x += nx * halfOverlap;
+        vB.position.z += nz * halfOverlap;
+
+        const rvx = vB.velocity.x - vA.velocity.x;
+        const rvz = vB.velocity.z - vA.velocity.z;
+        const vn = rvx * nx + rvz * nz;
+        if (vn < 0) {
+          const impulse = -vn * 0.65;
+          vA.velocity.x -= nx * impulse;
+          vA.velocity.z -= nz * impulse;
+          vB.velocity.x += nx * impulse;
+          vB.velocity.z += nz * impulse;
+          vA.speed = Math.hypot(vA.velocity.x, vA.velocity.z);
+          vB.speed = Math.hypot(vB.velocity.x, vB.velocity.z);
+        }
+      }
+    }
+  }
+
   stepBullets(state, dt);
   stepEnemiesAndCollisions(state, dt);
 

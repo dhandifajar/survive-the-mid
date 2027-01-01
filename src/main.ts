@@ -2,6 +2,7 @@ import './style.css';
 import type { DifficultyId } from './data/gameConfig';
 import { VEHICLES } from './data/vehicles';
 import { InputManager } from './input/inputManager';
+import { CoopSpikeClient } from './net/coopSpikeClient';
 import { AutoToggle } from './render/autoToggle';
 import { DriveHud } from './render/driveHud';
 import { FpsCounter } from './render/fpsCounter';
@@ -11,10 +12,11 @@ import { LevelUpModal } from './render/levelUpModal';
 import { MenuOverlay } from './render/menuOverlay';
 import { SoundSystem } from './render/soundSystem';
 import { StressControls } from './render/stressControls';
-import type { Vec2 } from './simulation/types';
+import type { Vec2, VehicleState } from './simulation/types';
 import {
   chooseLevelUpUpgrade,
   createSimulationState,
+  createVehicle,
   rerollLevelUpChoices,
   resetPrototypeRun,
   setGamePhase,
@@ -31,7 +33,28 @@ if (!container) {
 }
 
 const state = createSimulationState();
+let appMode: 'solo' | 'coop-spike' = 'solo';
+let localVehicleId = state.vehicles[0]?.id ?? 'local-1';
 container.dataset.phase = state.phase;
+container.dataset.mode = appMode;
+
+const coopClient = new CoopSpikeClient();
+
+// Compact top-center banner visible only in Mabar Spike mode
+const coopBanner = document.createElement('div');
+coopBanner.id = 'coop-spike-banner';
+const coopDot = document.createElement('span');
+coopDot.className = 'coop-spike-dot';
+const coopBannerText = document.createElement('span');
+coopBannerText.textContent = 'MABAR SPIKE · 1 PEMAIN';
+const coopLeaveBtn = document.createElement('button');
+coopLeaveBtn.type = 'button';
+coopLeaveBtn.className = 'coop-spike-leave-btn';
+coopLeaveBtn.textContent = 'KELUAR';
+coopBanner.appendChild(coopDot);
+coopBanner.appendChild(coopBannerText);
+coopBanner.appendChild(coopLeaveBtn);
+container.appendChild(coopBanner);
 
 const gameRenderer = new GameRenderer(container);
 const rendererInfo = gameRenderer.getRendererInfo();
@@ -47,6 +70,80 @@ const fpsCounter = new FpsCounter(container);
 const soundSystem = new SoundSystem();
 let stressControls: StressControls | null = null;
 let menuOverlay: MenuOverlay | null = null;
+let inputManager: InputManager | null = null;
+let coopConnecting = false;
+let lastCoopBannerKey = '';
+
+function findLocalVehicle(): VehicleState | undefined {
+  return (
+    state.vehicles.find((v) => v.id === localVehicleId) ?? state.vehicles[0]
+  );
+}
+
+function restoreSoloState(errorMsg?: string): void {
+  appMode = 'solo';
+  localVehicleId = 'local-1';
+  container!.dataset.mode = appMode;
+  state.vehicles = [createVehicle('local-1', 'van', 0, 0, 'machine_gun')];
+  inputManager?.setLocalVehicleId('local-1');
+  gameRenderer.setFocusVehicleId(null);
+  resetPrototypeRun(state);
+  setGamePhase(state, 'menu');
+  stressControls?.setActiveCount(state.targetEnemyCount);
+  lastCoopBannerKey = '';
+  menuOverlay?.setCoopBusy(false);
+  menuOverlay?.setCoopStatus(errorMsg ?? null, Boolean(errorMsg));
+}
+
+const handleLeaveCoopSpike = () => {
+  soundSystem.playUiClick();
+  void coopClient.disconnect();
+  restoreSoloState();
+};
+coopLeaveBtn.addEventListener('click', () => {
+  handleLeaveCoopSpike();
+  coopLeaveBtn.blur();
+});
+
+const handleStartCoopSpike = async () => {
+  if (coopConnecting) {
+    return;
+  }
+  soundSystem.unlock();
+  soundSystem.playUiClick();
+  coopConnecting = true;
+  menuOverlay?.setCoopBusy(true);
+  menuOverlay?.setCoopStatus('Menghubungkan ke server Colyseus...');
+
+  try {
+    const sessionId = await coopClient.connect((reason) => {
+      if (appMode === 'coop-spike') {
+        restoreSoloState(reason);
+      }
+    });
+    appMode = 'coop-spike';
+    localVehicleId = sessionId;
+    container!.dataset.mode = appMode;
+    state.vehicles = [];
+    for (let i = 0; i < state.enemies.length; i += 1) {
+      state.enemies[i].active = false;
+    }
+    state.activeEnemyCount = 0;
+    state.isPausedForLevelUp = false;
+    setGamePhase(state, 'playing');
+    inputManager?.setLocalVehicleId(sessionId);
+    gameRenderer.setFocusVehicleId(sessionId);
+    lastCoopBannerKey = '';
+    menuOverlay?.setCoopStatus(null);
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : 'Gagal terhubung ke server mabar.';
+    menuOverlay?.setCoopStatus(msg, true);
+  } finally {
+    coopConnecting = false;
+    menuOverlay?.setCoopBusy(false);
+  }
+};
 
 const handleToggleAudio = () => {
   const enabled = soundSystem.toggleMuted();
@@ -69,21 +166,38 @@ const handleToggleVfx = () => {
 const handleStart = (difficulty: DifficultyId, durationMinutes: number) => {
   soundSystem.unlock();
   soundSystem.playUiClick();
+  if (appMode === 'coop-spike') {
+    void coopClient.disconnect();
+    restoreSoloState();
+  }
+  menuOverlay?.setCoopStatus(null);
   startRun(state, difficulty, durationMinutes);
   stressControls?.setActiveCount(state.targetEnemyCount);
 };
 const handleRestart = () => {
   soundSystem.unlock();
   soundSystem.playUiClick();
+  if (appMode === 'coop-spike') {
+    return;
+  }
   resetPrototypeRun(state);
   stressControls?.setActiveCount(state.targetEnemyCount);
 };
 const handleTogglePause = () => {
+  if (appMode === 'coop-spike') {
+    handleLeaveCoopSpike();
+    return;
+  }
   soundSystem.playUiClick();
   togglePauseRun(state);
 };
 const handleReturnToMenu = () => {
   soundSystem.playUiClick();
+  if (appMode === 'coop-spike') {
+    void coopClient.disconnect();
+    restoreSoloState();
+    return;
+  }
   resetPrototypeRun(state);
   setGamePhase(state, 'menu');
   stressControls?.setActiveCount(state.targetEnemyCount);
@@ -94,6 +208,9 @@ menuOverlay = new MenuOverlay(
   container,
   {
     onStart: handleStart,
+    onStartCoopSpike: () => {
+      void handleStartCoopSpike();
+    },
     onResume: () => {
       if (state.phase === 'paused') {
         soundSystem.playUiClick();
@@ -113,7 +230,7 @@ menuOverlay.update(state);
 new GpuWarning(container, rendererInfo);
 
 let autoToggle: AutoToggle | null = null;
-const inputManager = new InputManager(
+inputManager = new InputManager(
   state.vehicles.map((vehicle) => vehicle.id),
   container,
   (enabled) => {
@@ -121,7 +238,7 @@ const inputManager = new InputManager(
   },
 );
 autoToggle = new AutoToggle(container, inputManager.getAutoMode(), () =>
-  inputManager.toggleAutoMode(),
+  inputManager!.toggleAutoMode(),
 );
 stressControls = new StressControls(
   container,
@@ -167,12 +284,20 @@ window.addEventListener('keydown', (event) => {
         menuOverlay.getSelectedDifficulty(),
         menuOverlay.getSelectedDuration(),
       );
-    } else if (state.phase === 'victory' || state.phase === 'defeat') {
+    } else if (
+      appMode === 'solo' &&
+      (state.phase === 'victory' || state.phase === 'defeat')
+    ) {
       event.preventDefault();
       handleRestart();
     }
   }
 });
+
+// Support ?mabar=1 query param for instant 2-tab Colyseus spike testing
+if (new URLSearchParams(window.location.search).get('mabar') === '1') {
+  void handleStartCoopSpike();
+}
 
 const projectAim = (clientX: number, clientY: number, out: Vec2): boolean =>
   gameRenderer.screenToAimPlane(clientX, clientY, out);
@@ -186,15 +311,32 @@ function loop(now: number): void {
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
 
   const isSimFrozen = state.phase !== 'playing' || state.isPausedForLevelUp;
-  inputManager.setPaused(isSimFrozen);
+  inputManager!.setPaused(isSimFrozen);
 
-  const primary = state.vehicles[0];
+  const primary = findLocalVehicle();
   if (primary && !isSimFrozen) {
-    inputManager.update(primary.position, projectAim, dt);
+    inputManager!.update(primary.position, projectAim, dt);
   }
 
-  stepSimulation(state, inputManager.getCommands(), dt);
-  soundSystem.updateFromState(state);
+  if (appMode === 'coop-spike') {
+    const cmd = inputManager!.getCommands()[0];
+    if (cmd && !isSimFrozen) {
+      coopClient.sendInput(cmd, dt);
+    }
+    coopClient.applyToSimulationState(state, dt);
+
+    const playerCount = coopClient.getPlayerCount();
+    const roomId = coopClient.getRoomId();
+    const bannerKey = `${roomId}:${playerCount}`;
+    if (bannerKey !== lastCoopBannerKey) {
+      lastCoopBannerKey = bannerKey;
+      coopBannerText.textContent = `MABAR SPIKE · ${playerCount}/4 PEMAIN · ROOM ${roomId}`;
+    }
+  } else {
+    stepSimulation(state, inputManager!.getCommands(), dt);
+  }
+
+  soundSystem.updateFromState(state, appMode === 'coop-spike' ? localVehicleId : null);
 
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;
@@ -204,31 +346,32 @@ function loop(now: number): void {
   // Keep subtle ambient animation running on the main menu (dt for fireflies/fog)
   const renderDt =
     state.phase === 'menu' ? dt * 0.65 : isSimFrozen ? 0 : dt;
-  gameRenderer.render(state, renderDt, inputManager.getAimWorldPoint());
+  gameRenderer.render(state, renderDt, inputManager!.getAimWorldPoint());
   fpsCounter.update(
     rawDt,
     gameRenderer.getDrawCalls(),
-    state.activeEnemyCount,
+    appMode === 'coop-spike' ? coopClient.getPlayerCount() : state.activeEnemyCount,
   );
   levelUpModal.update(state);
   menuOverlay?.update(state);
 
-  if (primary) {
-    const config = VEHICLES[primary.typeId];
+  const hudVehicle = findLocalVehicle();
+  if (hudVehicle) {
+    const config = VEHICLES[hudVehicle.typeId];
     const cooldownRatio =
       config.boostCooldown > 0
-        ? Math.max(0, Math.min(1, primary.boostCooldown / config.boostCooldown))
+        ? Math.max(0, Math.min(1, hudVehicle.boostCooldown / config.boostCooldown))
         : 0;
     const ammoRatio =
-      primary.maxAmmo > 0 ? primary.ammo / primary.maxAmmo : 0;
+      hudVehicle.maxAmmo > 0 ? hudVehicle.ammo / hudVehicle.maxAmmo : 0;
 
-    driveHud.update(primary, state);
-    inputManager.syncHudFeedback(
-      primary.isBoosting,
+    driveHud.update(hudVehicle, state);
+    inputManager!.syncHudFeedback(
+      hudVehicle.isBoosting,
       cooldownRatio,
-      primary.reloadRemaining > 0,
+      hudVehicle.reloadRemaining > 0,
       ammoRatio,
-      primary.autoMode,
+      hudVehicle.autoMode,
     );
   }
 

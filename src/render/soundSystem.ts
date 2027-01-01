@@ -413,7 +413,10 @@ export class SoundSystem {
     }
   }
 
-  public updateFromState(state: Readonly<SimulationState>): void {
+  public updateFromState(
+    state: Readonly<SimulationState>,
+    focusVehicleId?: string | null,
+  ): void {
     // Handle VFX ring-buffer events
     if (state.vfxSeq < this.lastVfxSeq) {
       this.lastVfxSeq = state.vfxSeq;
@@ -435,7 +438,10 @@ export class SoundSystem {
       this.lastVfxSeq = state.vfxSeq;
     }
 
-    const primary = state.vehicles[0];
+    const primary =
+      (focusVehicleId
+        ? state.vehicles.find((v) => v.id === focusVehicleId)
+        : undefined) ?? state.vehicles[0];
     if (primary) {
       if (primary.muzzleFlashTimer > this.lastMuzzleTimer && primary.muzzleFlashTimer > 0) {
         this.playShoot(primary.weaponLevel);

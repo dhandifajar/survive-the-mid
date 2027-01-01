@@ -5,15 +5,22 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host",
+    "server": "tsx watch server/index.ts",
+    "server:once": "tsx server/index.ts",
     "typecheck": "tsc --noEmit",
+    "typecheck:server": "tsc -p server/tsconfig.json --noEmit",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host"
   },
   "dependencies": {
+    "@colyseus/core": "^0.18.33",
+    "@colyseus/sdk": "^0.18.11",
+    "@colyseus/ws-transport": "^0.18.7",
     "three": "^0.188.0"
   },
   "devDependencies": {
     "@types/three": "^0.188.0",
+    "tsx": "^4.23.18",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
   }

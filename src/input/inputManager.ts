@@ -150,6 +150,12 @@ export class InputManager {
     return this.autoMode;
   }
 
+  public setLocalVehicleId(vehicleId: string): void {
+    if (this.commands[0]) {
+      this.commands[0].vehicleId = vehicleId;
+    }
+  }
+
   public setPaused(paused: boolean): void {
     if (this.paused === paused) {
       return;

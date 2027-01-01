@@ -25,7 +25,7 @@ Checklist pengerjaan bertahap dari Tahap 0 hingga Tahap 4. Kerjakan berurutan da
 * [x] **1.4 Peta chunk & rintangan:** Peta procedural berbasis *seed* dengan chunk di sekitar pemain, rintangan pohon/batu, dan transparansi pohon yang menutupi kendaraan.
 * [x] **1.5 Alur UI & layar hasil:** Menu utama, pilih durasi (10 menit), **pemilihan tingkat kesulitan (`Mudah / Normal / Sulit`)**, HUD bermain (HP, XP, timer, peluru, tombol Auto), layar jeda, dan layar hasil.
 * [x] **1.6 Rasa bermain & VFX dasar (*game feel*):** Kedipan & pantulan saat monster kena pukul, *squash & stretch* ringan, *hitstop* mikro pada momen besar, bodi kendaraan miring saat belok, getaran layar, sorot kerucut lampu depan kendaraan, partikel percikan/hit, dan audio sintesis dasar (Web Audio).
-* [ ] **1.7 Uji teknis mabar (Spike):** Eksperimen kecil Colyseus: 2 kendaraan bergerak bersama di 2 tab/browser berbeda untuk memvalidasi pemisahan `simulation/` sebelum masuk Tahap 2.
+* [x] **1.7 Uji teknis mabar (Spike):** Eksperimen kecil Colyseus: 2 kendaraan bergerak bersama di 2 tab/browser berbeda untuk memvalidasi pemisahan `simulation/` sebelum masuk Tahap 2.
 
 ---
 

@@ -75,7 +75,12 @@ interface VehicleVisual {
   sideSawBladeMat: THREE.MeshStandardMaterial;
   teslaGroup: THREE.Group;
   teslaCoilObj: THREE.Object3D | null;
+  teslaGlowMat: THREE.MeshStandardMaterial;
+  teslaFallbackMat: THREE.MeshBasicMaterial;
+  teslaLight: THREE.PointLight;
   teslaModelAttached: boolean;
+  playerRing: THREE.Mesh;
+  playerRingMat: THREE.MeshBasicMaterial;
   torchRing: THREE.Mesh;
   torchRingMat: THREE.MeshBasicMaterial;
   torchVisuals: THREE.Group[];
@@ -88,6 +93,7 @@ interface VehicleVisual {
   shadow: THREE.Mesh;
   lastSawLevel: number;
   lastTorchLevel: number;
+  lastTeslaLevel: number;
 }
 
 interface MonsterInstanceGroup {
@@ -373,7 +379,13 @@ export class GameRenderer {
   private lastRenderedElapsed = 0;
   private boostDustTimer = 0;
   private highVfxEnabled = true;
+  private focusVehicleId: string | null = null;
   private disposed = false;
+
+  public setFocusVehicleId(id: string | null): void {
+    this.focusVehicleId = id;
+    this.cameraInitialized = false;
+  }
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -1283,7 +1295,19 @@ export class GameRenderer {
       const coil = this.teslaTemplate.clone(true);
       coil.position.set(0, 1.56, 1.12);
       coil.scale.setScalar(1.15);
+      // Replace pure-white GLB AutoWepGlowMat on Tesla Coil with saturated electric glow material
+      coil.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          const matName = Array.isArray(child.material)
+            ? child.material[0]?.name ?? ''
+            : child.material?.name ?? '';
+          if (child.name.includes('Glow') || matName.includes('Glow')) {
+            child.material = visual.teslaGlowMat;
+          }
+        }
+      });
       visual.teslaGroup.add(coil);
+      visual.teslaGroup.add(visual.teslaLight);
       visual.teslaCoilObj = coil;
       visual.teslaModelAttached = true;
     }
@@ -1518,15 +1542,41 @@ export class GameRenderer {
 
     const teslaGroup = new THREE.Group();
     teslaGroup.visible = false;
+    const teslaGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x0284c7,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 1.45,
+      roughness: 0.25,
+      metalness: 0.1,
+      vertexColors: false,
+    });
     const teslaFallbackGeo = new THREE.SphereGeometry(0.24, 10, 8);
     const teslaFallbackMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0.5, 1.8, 2.8),
+      color: new THREE.Color(0.08, 0.85, 1.45),
       toneMapped: false,
     });
     const teslaFallback = new THREE.Mesh(teslaFallbackGeo, teslaFallbackMat);
     teslaFallback.position.set(0, 1.85, 1.12);
+    const teslaLight = new THREE.PointLight(0x06b6d4, 0, 7.5, 1.6);
+    teslaLight.position.set(0, 2.15, 1.12);
     teslaGroup.add(teslaFallback);
+    teslaGroup.add(teslaLight);
     bodyGroup.add(teslaGroup);
+
+    // Subtle ground ring shown only when multiple vehicles share the session (mabar spike)
+    const playerRingGeo = new THREE.RingGeometry(1.75, 2.02, 32);
+    playerRingGeo.rotateX(-Math.PI / 2);
+    const playerRingMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const playerRing = new THREE.Mesh(playerRingGeo, playerRingMat);
+    playerRing.position.y = 0.06;
+    playerRing.visible = false;
+    root.add(playerRing);
 
     const torchRingGeo = new THREE.RingGeometry(0.94, 1.0, 48);
     torchRingGeo.rotateX(-Math.PI / 2);
@@ -1603,8 +1653,11 @@ export class GameRenderer {
       armMat,
       sawBladeGeo,
       sideSawBladeMat,
+      teslaGlowMat,
       teslaFallbackGeo,
       teslaFallbackMat,
+      playerRingGeo,
+      playerRingMat,
       torchRingGeo,
       torchRingMat,
       torchFlameMat,
@@ -1631,7 +1684,12 @@ export class GameRenderer {
       sideSawBladeMat,
       teslaGroup,
       teslaCoilObj: null,
+      teslaGlowMat,
+      teslaFallbackMat,
+      teslaLight,
       teslaModelAttached: false,
+      playerRing,
+      playerRingMat,
       torchRing,
       torchRingMat,
       torchVisuals,
@@ -1644,6 +1702,7 @@ export class GameRenderer {
       shadow,
       lastSawLevel: 0,
       lastTorchLevel: 0,
+      lastTeslaLevel: 0,
     };
 
     if (vehicle.typeId === 'van' && this.vanTemplate) {
@@ -1714,6 +1773,7 @@ export class GameRenderer {
       for (const visual of this.vehicleVisuals.values()) {
         visual.lastSawLevel = 0;
         visual.lastTorchLevel = 0;
+        visual.lastTeslaLevel = 0;
       }
     } else if (state.vfxSeq < this.lastVfxSeq) {
       this.lastVfxSeq = 0;
@@ -1774,6 +1834,20 @@ export class GameRenderer {
       visual.root.rotation.y = vehicle.heading;
       visual.shadow.visible = !inWater;
       visual.shadow.position.y = Math.max(vehGroundY, TERRAIN_WATER_LEVEL) - vehRideY + 0.03;
+
+      if (state.vehicles.length > 1) {
+        const isLocal = this.focusVehicleId
+          ? vehicle.id === this.focusVehicleId
+          : i === 0;
+        const ringPalette = [0x22c55e, 0xf59e0b, 0xe879f9];
+        const ringColor = isLocal ? 0x38bdf8 : ringPalette[i % ringPalette.length];
+        visual.playerRing.visible = !vehicle.destroyed;
+        visual.playerRingMat.color.setHex(ringColor);
+        visual.playerRing.position.y =
+          Math.max(vehGroundY, TERRAIN_WATER_LEVEL) - vehRideY + 0.06;
+      } else {
+        visual.playerRing.visible = false;
+      }
 
       const fwdX = -Math.sin(vehicle.heading);
       const fwdZ = -Math.cos(vehicle.heading);
@@ -1876,8 +1950,39 @@ export class GameRenderer {
       const teslaLvl = vehicle.autoWeaponLevels.tesla_coil;
       const teslaActive = !vehicle.destroyed && teslaLvl > 0;
       visual.teslaGroup.visible = teslaActive;
-      if (teslaActive && visual.teslaCoilObj) {
-        visual.teslaCoilObj.scale.setScalar(1.0 + teslaLvl * 0.11);
+      if (teslaLvl !== visual.lastTeslaLevel) {
+        visual.lastTeslaLevel = teslaLvl;
+        if (teslaLvl <= 2) {
+          visual.teslaGlowMat.color.setHex(0x0284c7);
+          visual.teslaGlowMat.emissive.setHex(0x06b6d4);
+          visual.teslaGlowMat.emissiveIntensity = 1.45;
+          visual.teslaFallbackMat.color.setRGB(0.08, 0.85, 1.45);
+          visual.teslaLight.color.setHex(0x06b6d4);
+        } else if (teslaLvl <= 4) {
+          visual.teslaGlowMat.color.setHex(0x7c3aed);
+          visual.teslaGlowMat.emissive.setHex(0xa855f7);
+          visual.teslaGlowMat.emissiveIntensity = 1.65;
+          visual.teslaFallbackMat.color.setRGB(0.85, 0.3, 1.55);
+          visual.teslaLight.color.setHex(0xa855f7);
+        } else {
+          visual.teslaGlowMat.color.setHex(0xd97706);
+          visual.teslaGlowMat.emissive.setHex(0xf59e0b);
+          visual.teslaGlowMat.emissiveIntensity = 1.8;
+          visual.teslaFallbackMat.color.setRGB(1.55, 1.05, 0.15);
+          visual.teslaLight.color.setHex(0xf59e0b);
+        }
+      }
+      if (teslaActive) {
+        const baseIntensity = teslaLvl >= 5 ? 1.8 : teslaLvl >= 3 ? 1.65 : 1.45;
+        visual.teslaGlowMat.emissiveIntensity =
+          baseIntensity + Math.sin(this.flamePulseTime * 24 + i) * 0.22;
+        visual.teslaLight.intensity =
+          2.6 + Math.sin(this.flamePulseTime * 28 + i) * 0.8;
+        if (visual.teslaCoilObj) {
+          visual.teslaCoilObj.scale.setScalar(1.0 + teslaLvl * 0.11);
+        }
+      } else {
+        visual.teslaLight.intensity = 0;
       }
 
       const torchLvl = vehicle.autoWeaponLevels.orbit_torch;
@@ -1986,7 +2091,10 @@ export class GameRenderer {
       }
     }
 
-    const primaryVeh = state.vehicles[0];
+    const primaryVeh =
+      (this.focusVehicleId
+        ? state.vehicles.find((v) => v.id === this.focusVehicleId)
+        : undefined) ?? state.vehicles[0];
     if (primaryVeh && primaryVeh.weaponLevel !== this.lastBulletTier) {
       this.lastBulletTier = primaryVeh.weaponLevel;
       if (primaryVeh.weaponLevel <= 1) {
@@ -2242,17 +2350,17 @@ export class GameRenderer {
       const perpX = -dz / len;
       const perpZ = dx / len;
 
-      let cr = 0.5;
-      let cg = 2.0;
-      let cb = 2.8;
+      let cr = 0.08;
+      let cg = 1.15;
+      let cb = 1.85;
       if (bolt.level >= 5) {
-        cr = 2.8;
-        cg = 2.3;
-        cb = 0.85;
+        cr = 1.85;
+        cg = 1.18;
+        cb = 0.12;
       } else if (bolt.level >= 3) {
-        cr = 1.65;
-        cg = 0.95;
-        cb = 2.8;
+        cr = 1.05;
+        cg = 0.32;
+        cb = 1.85;
       }
 
       const gy1 = Math.max(getTerrainHeight(bolt.x1, bolt.z1, seed), TERRAIN_WATER_LEVEL);
@@ -2306,7 +2414,10 @@ export class GameRenderer {
     lineColAttr.needsUpdate = true;
     this.lightningLines.geometry.setDrawRange(0, floatCursor / 3);
 
-    const primary = state.vehicles[0];
+    const primary =
+      (this.focusVehicleId
+        ? state.vehicles.find((v) => v.id === this.focusVehicleId)
+        : undefined) ?? state.vehicles[0];
     let focusX = 0;
     let focusZ = 0;
     if (primary) {
