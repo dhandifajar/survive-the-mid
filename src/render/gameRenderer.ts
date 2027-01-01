@@ -19,7 +19,10 @@ import {
   MAP_CONFIG,
   MAP_PROPS,
   MAP_PROP_IDS,
+  POI_CONFIGS,
+  POI_IDS,
   type MapPropTypeId,
+  type PoiTypeId,
 } from '../data/map';
 import {
   ELITE_CONFIG,
@@ -140,6 +143,13 @@ interface PropInstanceGroup {
   secondary?: THREE.InstancedMesh;
   faded?: THREE.InstancedMesh;
   fadedCapacity: number;
+}
+
+interface PoiInstanceGroup {
+  typeId: PoiTypeId;
+  capacity: number;
+  body: THREE.InstancedMesh;
+  glow: THREE.InstancedMesh | null;
 }
 
 const MONSTER_SSS_COLORS: Partial<Record<MonsterTypeId, number>> = {
@@ -305,6 +315,11 @@ export class GameRenderer {
   private readonly activeVehicleIds = new Set<string>();
   private readonly monsterGroups = new Map<MonsterTypeId, MonsterInstanceGroup>();
   private readonly propGroups = new Map<MapPropTypeId, PropInstanceGroup>();
+  private readonly poiGroups = new Map<PoiTypeId, PoiInstanceGroup>();
+  private poiRingInstances!: THREE.InstancedMesh;
+  private poiBeaconInstances!: THREE.InstancedMesh;
+  private readonly poiColorTmp = new THREE.Color();
+  private readonly projTmp = new THREE.Vector3();
   private readonly telegraphs: TelegraphVisual[] = [];
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private readonly onResizeBound: () => void;
@@ -481,6 +496,7 @@ export class GameRenderer {
     this.loadVehicleModels();
     this.loadMonsterModels();
     this.loadForestPropsModel();
+    this.loadPoiModels();
     this.loadPickupsModel();
     this.loadAutoWeaponsModel();
 
@@ -668,7 +684,56 @@ export class GameRenderer {
     this.healthHaloInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(this.healthHaloInstances);
 
-    this.disposables.push(crossGeo, crossMat, haloGeo, haloMat);
+    // POI luminous ground ring + tall skyward mist beacon for visibility
+    const poiRingGeo = new THREE.RingGeometry(1.9, 2.32, 28);
+    poiRingGeo.rotateX(-Math.PI / 2);
+    const poiRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    this.poiRingInstances = new THREE.InstancedMesh(poiRingGeo, poiRingMat, 24);
+    this.poiRingInstances.count = 0;
+    this.poiRingInstances.frustumCulled = false;
+    this.poiRingInstances.renderOrder = 2;
+    this.poiRingInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < 24; i += 1) {
+      this.poiRingInstances.setColorAt(i, this.poiColorTmp.setHex(0xffffff));
+    }
+    if (this.poiRingInstances.instanceColor) {
+      this.poiRingInstances.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    }
+    this.scene.add(this.poiRingInstances);
+
+    const poiBeaconGeo = new THREE.CylinderGeometry(0.18, 0.72, 10.0, 12, 1, true);
+    poiBeaconGeo.translate(0, 5.0, 0);
+    const poiBeaconMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    this.poiBeaconInstances = new THREE.InstancedMesh(poiBeaconGeo, poiBeaconMat, 24);
+    this.poiBeaconInstances.count = 0;
+    this.poiBeaconInstances.frustumCulled = false;
+    this.poiBeaconInstances.renderOrder = 4;
+    this.poiBeaconInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < 24; i += 1) {
+      this.poiBeaconInstances.setColorAt(i, this.poiColorTmp.setHex(0xffffff));
+    }
+    if (this.poiBeaconInstances.instanceColor) {
+      this.poiBeaconInstances.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    }
+    this.scene.add(this.poiBeaconInstances);
+
+    this.disposables.push(crossGeo, crossMat, haloGeo, haloMat, poiRingGeo, poiRingMat, poiBeaconGeo, poiBeaconMat);
   }
 
   private updateTerrainGeometry(snapX: number, snapZ: number, seed: number): void {
@@ -853,6 +918,66 @@ export class GameRenderer {
       undefined,
       (error) => {
         console.warn(`Gagal memuat ${PROP_PACKS.forest}:`, error);
+      },
+    );
+  }
+
+  private loadPoiModels(): void {
+    const loader = new GLTFLoader();
+    loader.load(
+      PROP_PACKS.poi,
+      (gltf) => {
+        if (this.disposed) return;
+        for (const id of POI_IDS) {
+          const cfg = POI_CONFIGS[id];
+          const bodyObj = gltf.scene.getObjectByName(cfg.bodyMeshName);
+          if (!(bodyObj instanceof THREE.Mesh)) {
+            console.warn(`Mesh ${cfg.bodyMeshName} tidak ditemukan di ${PROP_PACKS.poi}`);
+            continue;
+          }
+          const bGeo = bodyObj.geometry.clone();
+          const bRaw = Array.isArray(bodyObj.material) ? bodyObj.material[0] : bodyObj.material;
+          const bMat = bRaw.clone() as THREE.MeshStandardMaterial;
+          if (bGeo.getAttribute('color')) bMat.vertexColors = true;
+          const body = new THREE.InstancedMesh(bGeo, bMat, cfg.instanceCapacity);
+          body.count = 0;
+          body.frustumCulled = false;
+          body.castShadow = true;
+          body.receiveShadow = true;
+          body.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          this.scene.add(body);
+          this.disposables.push(bGeo, bMat);
+
+          let glow: THREE.InstancedMesh | null = null;
+          const glowObj = gltf.scene.getObjectByName(cfg.glowMeshName);
+          if (glowObj instanceof THREE.Mesh) {
+            const gGeo = glowObj.geometry.clone();
+            const gMat = new THREE.MeshStandardMaterial({
+              color: cfg.accentHex,
+              emissive: cfg.accentHex,
+              emissiveIntensity: 1.55,
+              roughness: 0.25,
+              metalness: 0.1,
+            });
+            glow = new THREE.InstancedMesh(gGeo, gMat, cfg.instanceCapacity);
+            glow.count = 0;
+            glow.frustumCulled = false;
+            glow.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            this.scene.add(glow);
+            this.disposables.push(gGeo, gMat);
+          }
+
+          this.poiGroups.set(id, {
+            typeId: id,
+            capacity: cfg.instanceCapacity,
+            body,
+            glow,
+          });
+        }
+      },
+      undefined,
+      (error) => {
+        console.warn(`Gagal memuat ${PROP_PACKS.poi}:`, error);
       },
     );
   }
@@ -3401,6 +3526,74 @@ export class GameRenderer {
     this.healthHaloInstances.count = pWrite;
     this.healthHaloInstances.instanceMatrix.needsUpdate = true;
 
+    // Update Points of Interest (Peti Suplai, Pos Ronda, Altar Keramat)
+    const pois = state.chunkMap.activePois;
+    const poiCounts: Record<PoiTypeId, number> = {
+      supply_crate: 0,
+      pos_ronda: 0,
+      altar: 0,
+    };
+    let poiFxWrite = 0;
+    for (let i = 0; i < pois.length; i += 1) {
+      const poi = pois[i];
+      if (poi.claimed) continue;
+      const cfg = POI_CONFIGS[poi.typeId];
+      const group = this.poiGroups.get(poi.typeId);
+      const pgy = Math.max(getTerrainHeight(poi.x, poi.z, seed), TERRAIN_WATER_LEVEL);
+
+      if (group && poiCounts[poi.typeId] < group.capacity) {
+        const idx = poiCounts[poi.typeId];
+        this.pickupDummy.position.set(poi.x, pgy + 0.02, poi.z);
+        this.pickupDummy.rotation.set(0, poi.rotY, 0);
+        this.pickupDummy.scale.setScalar(cfg.visualScale);
+        this.pickupDummy.updateMatrix();
+        group.body.setMatrixAt(idx, this.pickupDummy.matrix);
+        if (group.glow) {
+          group.glow.setMatrixAt(idx, this.pickupDummy.matrix);
+        }
+        poiCounts[poi.typeId] += 1;
+      }
+
+      if (poiFxWrite < 24) {
+        const pulse = 0.92 + Math.sin(this.flamePulseTime * 3.8 + i * 1.3) * 0.12;
+        const rScale = (cfg.triggerRadius * 0.56) * pulse;
+        this.pickupDummy.position.set(poi.x, pgy + 0.08, poi.z);
+        this.pickupDummy.rotation.set(0, this.flamePulseTime * 0.6 + i, 0);
+        this.pickupDummy.scale.set(rScale, 1, rScale);
+        this.pickupDummy.updateMatrix();
+        this.poiRingInstances.setMatrixAt(poiFxWrite, this.pickupDummy.matrix);
+        this.poiColorTmp.setHex(cfg.accentHex).multiplyScalar(1.35);
+        this.poiRingInstances.setColorAt(poiFxWrite, this.poiColorTmp);
+
+        this.pickupDummy.position.set(poi.x, pgy, poi.z);
+        this.pickupDummy.rotation.set(0, 0, 0);
+        this.pickupDummy.scale.set(pulse, 1, pulse);
+        this.pickupDummy.updateMatrix();
+        this.poiBeaconInstances.setMatrixAt(poiFxWrite, this.pickupDummy.matrix);
+        this.poiColorTmp.setHex(cfg.accentHex).multiplyScalar(1.1);
+        this.poiBeaconInstances.setColorAt(poiFxWrite, this.poiColorTmp);
+        poiFxWrite += 1;
+      }
+    }
+    for (const [id, group] of this.poiGroups) {
+      group.body.count = poiCounts[id];
+      group.body.instanceMatrix.needsUpdate = true;
+      if (group.glow) {
+        group.glow.count = poiCounts[id];
+        group.glow.instanceMatrix.needsUpdate = true;
+      }
+    }
+    this.poiRingInstances.count = poiFxWrite;
+    this.poiRingInstances.instanceMatrix.needsUpdate = true;
+    if (this.poiRingInstances.instanceColor) {
+      this.poiRingInstances.instanceColor.needsUpdate = true;
+    }
+    this.poiBeaconInstances.count = poiFxWrite;
+    this.poiBeaconInstances.instanceMatrix.needsUpdate = true;
+    if (this.poiBeaconInstances.instanceColor) {
+      this.poiBeaconInstances.instanceColor.needsUpdate = true;
+    }
+
     this.tireTracks.update(state.vehicles, dt, seed);
     this.particles.update(dt, this.flamePulseTime, focusX, focusZ, seed);
 
@@ -3456,6 +3649,22 @@ export class GameRenderer {
     return this.renderer.info.render.calls;
   }
 
+  public projectWorldToScreen(
+    x: number,
+    y: number,
+    z: number,
+    out: { x: number; y: number; inFront: boolean; width: number; height: number },
+  ): void {
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.projTmp.set(x, y, z).project(this.camera);
+    out.width = width;
+    out.height = height;
+    out.inFront = this.projTmp.z >= -1 && this.projTmp.z <= 1;
+    out.x = (this.projTmp.x * 0.5 + 0.5) * width;
+    out.y = (-this.projTmp.y * 0.5 + 0.5) * height;
+  }
+
   public getRendererInfo(): string {
     const gl = this.renderer.getContext();
     const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
@@ -3495,6 +3704,7 @@ export class GameRenderer {
     this.disposables.length = 0;
     this.monsterGroups.clear();
     this.propGroups.clear();
+    this.poiGroups.clear();
     this.vehicleVisuals.clear();
     this.envRT.dispose();
     this.pmremGenerator.dispose();

@@ -3,7 +3,11 @@ import {
   MAP_CONFIG,
   MAP_PROPS,
   MAP_PROP_IDS,
+  POI_IDS,
+  POI_CONFIGS,
+  POI_SPAWN_CONFIG,
   type MapPropTypeId,
+  type PoiTypeId,
 } from '../data/map';
 import { sampleTerrain } from './terrain';
 import type { VehicleState } from './types';
@@ -13,6 +17,15 @@ export interface HealthPickupInstance {
   x: number;
   z: number;
   collected: boolean;
+}
+
+export interface PoiInstance {
+  id: number;
+  typeId: PoiTypeId;
+  x: number;
+  z: number;
+  rotY: number;
+  claimed: boolean;
 }
 
 export interface MapPropInstance {
@@ -38,6 +51,7 @@ export interface MapChunk {
   key: string;
   props: MapPropInstance[];
   healthPickup: HealthPickupInstance | null;
+  poi: PoiInstance | null;
 }
 
 export interface ChunkMapState {
@@ -46,12 +60,18 @@ export interface ChunkMapState {
   chunks: Map<string, MapChunk>;
   activeProps: MapPropInstance[];
   activeHealthPickups: HealthPickupInstance[];
+  activePois: PoiInstance[];
   collectedPickupIds: Set<number>;
+  claimedPoiIds: Set<number>;
   destroyedPropIds: Set<number>;
 }
 
 const TOTAL_PROP_WEIGHT = MAP_PROP_IDS.reduce(
   (sum, id) => sum + MAP_PROPS[id].spawnWeight,
+  0,
+);
+const TOTAL_POI_WEIGHT = POI_IDS.reduce(
+  (sum, id) => sum + POI_CONFIGS[id].spawnWeight,
   0,
 );
 
@@ -84,6 +104,18 @@ function pickPropType(rng: { s: number }): MapPropTypeId {
     }
   }
   return 'tree_pine';
+}
+
+function pickPoiType(rng: { s: number }): PoiTypeId {
+  let roll = nextRng(rng) * TOTAL_POI_WEIGHT;
+  for (let i = 0; i < POI_IDS.length; i += 1) {
+    const id = POI_IDS[i];
+    roll -= POI_CONFIGS[id].spawnWeight;
+    if (roll <= 0) {
+      return id;
+    }
+  }
+  return 'supply_crate';
 }
 
 function generateChunk(seed: number, cx: number, cz: number): MapChunk {
@@ -162,7 +194,77 @@ function generateChunk(seed: number, cx: number, cz: number): MapChunk {
     });
   }
 
-  // Dedicated RNG stream for rare scattered terrain Health Buffs (leaves prop layouts untouched)
+  // Deterministic macro-block POI placement (1 POI per 2x2 chunk block = 64m x 64m)
+  // Plus 3 guaranteed starter POIs framing spawn so players discover all 3 immediately
+  let poi: PoiInstance | null = null;
+  const macro = POI_SPAWN_CONFIG.macroBlockChunks;
+  const bx = Math.floor(cx / macro);
+  const bz = Math.floor(cz / macro);
+
+  let wantsPoi = false;
+  let forcedType: PoiTypeId | null = null;
+
+  if (bx === 0 && bz === -1) {
+    wantsPoi = cx === 0 && cz === -1;
+    forcedType = 'supply_crate';
+  } else if (bx === 1 && bz === 0) {
+    wantsPoi = cx === 2 && cz === 0;
+    forcedType = 'pos_ronda';
+  } else if (bx === -1 && bz === 0) {
+    wantsPoi = cx === -1 && cz === 0;
+    forcedType = 'altar';
+  } else if (bx === 0 && bz === 0) {
+    wantsPoi = false;
+  } else {
+    const bRng = { s: hashChunkSeed(seed + 311, bx, bz) };
+    const subX = Math.floor(nextRng(bRng) * macro);
+    const subZ = Math.floor(nextRng(bRng) * macro);
+    wantsPoi = cx === bx * macro + subX && cz === bz * macro + subZ;
+  }
+
+  if (wantsPoi) {
+    const pRng = { s: hashChunkSeed(seed + 389, cx, cz) };
+    const poiType = forcedType ?? pickPoiType(pRng);
+    const minDistSq =
+      POI_SPAWN_CONFIG.minSpawnDistance * POI_SPAWN_CONFIG.minSpawnDistance;
+    let px = originX + size * 0.5;
+    let pz = originZ + size * 0.5;
+
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const tx = originX + 7 + nextRng(pRng) * (size - 14);
+      const tz = originZ + 7 + nextRng(pRng) * (size - 14);
+      if (tx * tx + tz * tz < minDistSq) continue;
+      if (sampleTerrain(tx, tz, seed).riverFactor <= 0.2) {
+        px = tx;
+        pz = tz;
+        break;
+      }
+    }
+
+    // Clear solid props around the POI so vehicles always have a clean entry lane
+    const clearSq = POI_SPAWN_CONFIG.clearingRadius * POI_SPAWN_CONFIG.clearingRadius;
+    for (let i = props.length - 1; i >= 0; i -= 1) {
+      const pr = props[i];
+      if (!pr.isSolid) continue;
+      const dx = pr.x - px;
+      const dz = pr.z - pz;
+      if (dx * dx + dz * dz < clearSq) {
+        props.splice(i, 1);
+      }
+    }
+
+    const id = (hashChunkSeed(seed + 419, cx, cz) & 0x7fffffff) | 1;
+    poi = {
+      id,
+      typeId: poiType,
+      x: px,
+      z: pz,
+      rotY: nextRng(pRng) * Math.PI * 2,
+      claimed: false,
+    };
+  }
+
+  // Dedicated RNG stream for rare scattered terrain Health Buffs
   const pickupRng = { s: hashChunkSeed(seed + 91, cx, cz) };
   let healthPickup: HealthPickupInstance | null = null;
   if (nextRng(pickupRng) < HEALTH_PICKUP_CONFIG.spawnChancePerChunk) {
@@ -177,6 +279,9 @@ function generateChunk(seed: number, cx: number, cz: number): MapChunk {
         continue;
       }
       if (sampleTerrain(px, pz, seed).riverFactor > 0.25) {
+        continue;
+      }
+      if (poi && (px - poi.x) * (px - poi.x) + (pz - poi.z) * (pz - poi.z) < 25) {
         continue;
       }
       let blocked = false;
@@ -198,7 +303,7 @@ function generateChunk(seed: number, cx: number, cz: number): MapChunk {
     }
   }
 
-  return { cx, cz, key: chunkKey(cx, cz), props, healthPickup };
+  return { cx, cz, key: chunkKey(cx, cz), props, healthPickup, poi };
 }
 
 export function createChunkMap(seed = MAP_CONFIG.defaultSeed): ChunkMapState {
@@ -208,7 +313,9 @@ export function createChunkMap(seed = MAP_CONFIG.defaultSeed): ChunkMapState {
     chunks: new Map(),
     activeProps: [],
     activeHealthPickups: [],
+    activePois: [],
     collectedPickupIds: new Set(),
+    claimedPoiIds: new Set(),
     destroyedPropIds: new Set(),
   };
 }
@@ -219,9 +326,11 @@ export function resetChunkMap(
 ): void {
   map.chunks.clear();
   map.collectedPickupIds.clear();
+  map.claimedPoiIds.clear();
   map.destroyedPropIds.clear();
   map.activeProps = [];
   map.activeHealthPickups = [];
+  map.activePois = [];
   map.version += 1;
   syncActiveChunks(map, vehicles);
 }
@@ -267,6 +376,7 @@ export function syncActiveChunks(
   if (changed) {
     const flat: MapPropInstance[] = [];
     const pickups: HealthPickupInstance[] = [];
+    const pois: PoiInstance[] = [];
     for (const chunk of map.chunks.values()) {
       for (let i = 0; i < chunk.props.length; i += 1) {
         const prop = chunk.props[i];
@@ -285,9 +395,17 @@ export function syncActiveChunks(
           pickups.push(hp);
         }
       }
+      if (chunk.poi) {
+        const p = chunk.poi;
+        p.claimed = map.claimedPoiIds.has(p.id);
+        if (!p.claimed) {
+          pois.push(p);
+        }
+      }
     }
     map.activeProps = flat;
     map.activeHealthPickups = pickups;
+    map.activePois = pois;
     map.version += 1;
   }
 

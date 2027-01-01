@@ -35,7 +35,7 @@ Checklist pengerjaan bertahap dari Tahap 0 hingga Tahap 4. Kerjakan berurutan da
 * [x] **2.1 Kendaraan lengkap:** Tambahkan Pikap dan Truk (ukuran kendaraan lebih besar, slot senjata atap tambahan) dengan mekanik tabrakan penuh (monster kecil terpental, monster besar menahan laju).
 * [x] **2.2 Senjata, modul, & evolusi:** Implementasi seluruh senjata utama, senjata otomatis, modul pasif, visual senjata di bodi kendaraan, dan 12 kombo evolusi Pusaka.
 * [x] **2.3 Monster & boss gelombang 2–3:** Tambahkan monster lanjutan, sifat monster elite, boss lanjutan hingga Buto Ijo, dan mode 15 & 20 menit.
-* [ ] **2.4 Titik menarik peta:** Peti suplai, pos ronda (pulihkan HP), altar (upgrade langka + gerombolan), lumpur, dan panah penunjuk di tepi layar.
+* [x] **2.4 Titik menarik peta:** Peti suplai, pos ronda (pulihkan HP), altar (upgrade langka + gerombolan), lumpur, dan panah penunjuk di tepi layar.
 * [ ] **2.5 Grafis, VFX lanjutan & pengaturan:** Terapkan seluruh aset `.glb` Blender teroptimasi (opsi upgrade hero/monster via Blender atau AI 3D seperti Tripo yang sudah di-*retopo*), ACES tone mapping + *color grading* (*mood shift*), HDR/IBL 512 px, *emissive bloom* selektif, *Fresnel rim light*, tekstur tanah *procedural noise* + normal/roughness map, *GPU particles* (kunang-kunang/bara/cipratan lumpur), *decals* jejak ban & ledakan, *vertex animation* angin daun/kain, *soft shadows* selektif, *secondary motion*, opsi preset Tinggi (tiruan SSS/GI & DoF menu), preset kualitas (Rendah/Sedang/Tinggi) dengan penurunan otomatis jika FPS < 30, deteksi *software renderer* + pemberitahuan nyalakan akselerasi GPU di Chrome, dan pengaturan ukuran joystick.
 
 ---

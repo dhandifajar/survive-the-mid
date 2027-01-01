@@ -1,5 +1,6 @@
 import type { EvolutionId } from '../data/evolutions';
 import type { DifficultyId, GamePhase } from '../data/gameConfig';
+import type { PoiTypeId } from '../data/map';
 import type { EliteTraitId, MonsterTypeId } from '../data/monsters';
 import type {
   AutoWeaponId,
@@ -360,4 +361,8 @@ export interface SimulationState {
   isPausedForLevelUp: boolean;
   rerollsRemaining: number;
   levelUpChoices: UpgradeChoice[];
+  nextLevelUpRareBoost: boolean;
+  poiBannerText: string;
+  poiBannerTimer: number;
+  poiBannerKind: PoiTypeId | '';
 }

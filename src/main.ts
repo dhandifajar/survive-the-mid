@@ -6,6 +6,7 @@ import { InputManager } from './input/inputManager';
 import { CoopSpikeClient } from './net/coopSpikeClient';
 import { AutoToggle } from './render/autoToggle';
 import { DriveHud } from './render/driveHud';
+import { EdgeIndicators } from './render/edgeIndicators';
 import { FpsCounter } from './render/fpsCounter';
 import { GameRenderer } from './render/gameRenderer';
 import { GpuWarning } from './render/gpuWarning';
@@ -217,6 +218,13 @@ const handleReturnToMenu = () => {
 };
 
 const driveHud = new DriveHud(container, handleTogglePause);
+const edgeIndicators = new EdgeIndicators(container);
+const projectWorld = (
+  x: number,
+  y: number,
+  z: number,
+  out: { x: number; y: number; inFront: boolean; width: number; height: number },
+) => gameRenderer.projectWorldToScreen(x, y, z, out);
 menuOverlay = new MenuOverlay(
   container,
   {
@@ -338,6 +346,7 @@ window.addEventListener('pagehide', () => {
   menuOverlay?.dispose();
   levelUpModal.dispose();
   driveHud.dispose();
+  edgeIndicators.dispose();
   inputManager?.dispose();
   soundSystem.dispose();
   gameRenderer.dispose();
@@ -394,6 +403,7 @@ function loop(now: number): void {
     appMode === 'coop-spike' ? coopClient.getPlayerCount() : state.activeEnemyCount,
   );
   levelUpModal.update(state);
+  edgeIndicators.update(state, localVehicleId, projectWorld);
   menuOverlay?.update(state);
 
   const hudVehicle = findLocalVehicle();

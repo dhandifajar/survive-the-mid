@@ -21,6 +21,7 @@ export class DriveHud {
   private readonly bossNameText: HTMLSpanElement;
   private readonly bossHpText: HTMLSpanElement;
   private readonly bossHpFill: HTMLDivElement;
+  private readonly poiToastEl: HTMLDivElement;
   private readonly pauseButton: HTMLButtonElement;
   private readonly onPausePointerDownBound: (event: PointerEvent) => void;
   private readonly onPauseClickBound: () => void;
@@ -47,6 +48,7 @@ export class DriveHud {
   private lastAmmoFillKey = '';
   private lastXpKey = '';
   private lastBossKey = '';
+  private lastPoiToastKey = '';
 
   constructor(container: HTMLElement, onPause: () => void) {
     // Top-center stacked dock (XP bar + optional Boss HP bar)
@@ -108,6 +110,10 @@ export class DriveHud {
     this.bossHud.appendChild(bossRow);
     this.bossHud.appendChild(bossTrack);
     this.topCenterDock.appendChild(this.bossHud);
+
+    this.poiToastEl = document.createElement('div');
+    this.poiToastEl.id = 'poi-toast-banner';
+    this.topCenterDock.appendChild(this.poiToastEl);
     container.appendChild(this.topCenterDock);
 
     // Top-right Vehicle status card (Nusantara theme)
@@ -343,6 +349,20 @@ export class DriveHud {
     } else if (this.lastBossKey !== '') {
       this.lastBossKey = '';
       this.bossHud.classList.remove('is-visible');
+    }
+
+    const poiToastKey =
+      state.poiBannerTimer > 0 && state.poiBannerText
+        ? `${state.poiBannerKind}:${state.poiBannerText}`
+        : '';
+    if (poiToastKey !== this.lastPoiToastKey) {
+      this.lastPoiToastKey = poiToastKey;
+      if (poiToastKey) {
+        this.poiToastEl.textContent = state.poiBannerText;
+        this.poiToastEl.className = `is-visible is-${state.poiBannerKind}`;
+      } else {
+        this.poiToastEl.className = '';
+      }
     }
 
     const hpRounded = Math.ceil(vehicle.hp);

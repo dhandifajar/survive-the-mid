@@ -177,3 +177,76 @@ export const HEALTH_PICKUP_CONFIG = {
   maxHpBonus: 6,
   instanceCapacity: 24,
 } as const;
+
+export type PoiTypeId = 'supply_crate' | 'pos_ronda' | 'altar';
+
+export const POI_IDS: readonly PoiTypeId[] = [
+  'supply_crate',
+  'pos_ronda',
+  'altar',
+];
+
+export interface PoiConfig {
+  id: PoiTypeId;
+  name: string;
+  shortLabel: string;
+  bodyMeshName: string;
+  glowMeshName: string;
+  triggerRadius: number;
+  visualScale: number;
+  accentHex: number;
+  spawnWeight: number;
+  instanceCapacity: number;
+}
+
+export const POI_CONFIGS: Record<PoiTypeId, PoiConfig> = {
+  supply_crate: {
+    id: 'supply_crate',
+    name: 'Peti Suplai',
+    shortLabel: 'PETI',
+    bodyMeshName: 'POI_SupplyCrateBody',
+    glowMeshName: 'POI_SupplyCrateGlow',
+    triggerRadius: 2.9,
+    visualScale: 1.25,
+    accentHex: 0xf59e0b,
+    spawnWeight: 45,
+    instanceCapacity: 12,
+  },
+  pos_ronda: {
+    id: 'pos_ronda',
+    name: 'Pos Ronda',
+    shortLabel: 'POS RONDA',
+    bodyMeshName: 'POI_PosRondaBody',
+    glowMeshName: 'POI_PosRondaGlow',
+    triggerRadius: 4.1,
+    visualScale: 1.15,
+    accentHex: 0x34d399,
+    spawnWeight: 32,
+    instanceCapacity: 12,
+  },
+  altar: {
+    id: 'altar',
+    name: 'Altar Keramat',
+    shortLabel: 'ALTAR',
+    bodyMeshName: 'POI_AltarBody',
+    glowMeshName: 'POI_AltarGlow',
+    triggerRadius: 3.5,
+    visualScale: 1.22,
+    accentHex: 0xc084fc,
+    spawnWeight: 23,
+    instanceCapacity: 12,
+  },
+};
+
+export const POI_SPAWN_CONFIG = {
+  macroBlockChunks: 2,
+  minSpawnDistance: 24,
+  clearingRadius: 4.2,
+  posRondaHealRatio: 0.55,
+  posRondaPushRadius: 9.0,
+  supplyHealAmount: 15,
+  supplyOrbCount: 3,
+  supplyOrbValue: 12,
+  altarHordeCount: 10,
+  altarRareWeightMul: 4.5,
+} as const;

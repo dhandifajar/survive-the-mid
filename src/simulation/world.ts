@@ -11,7 +11,12 @@ import {
   type DifficultyId,
   type GamePhase,
 } from '../data/gameConfig';
-import { HEALTH_PICKUP_CONFIG, MAP_CONFIG } from '../data/map';
+import {
+  HEALTH_PICKUP_CONFIG,
+  MAP_CONFIG,
+  POI_CONFIGS,
+  POI_SPAWN_CONFIG,
+} from '../data/map';
 import {
   BOSS_PROGRESSION_ORDER,
   BOSS_SCHEDULE_FRACTIONS,
@@ -597,8 +602,13 @@ function buildLevelUpChoices(
   const ownedPassives = countOwnedPassives(vehicle);
   const maxAuto = VEHICLES[vehicle.typeId].maxAutoWeapons;
   const luckyLvl = vehicle.passiveLevels.lucky_charm;
+  const rareBoostMul = state.nextLevelUpRareBoost
+    ? POI_SPAWN_CONFIG.altarRareWeightMul
+    : 1;
+  state.nextLevelUpRareBoost = false;
   const rareWeight =
-    1 + (luckyLvl > 0 ? PASSIVE_STATS.lucky_charm.rareWeightBonus[luckyLvl - 1] : 0);
+    (1 + (luckyLvl > 0 ? PASSIVE_STATS.lucky_charm.rareWeightBonus[luckyLvl - 1] : 0)) *
+    rareBoostMul;
 
   const eligible: UpgradeChoice[] = [];
   for (let i = 0; i < UPGRADE_CATALOG.length; i += 1) {
@@ -1139,6 +1149,10 @@ export function createSimulationState(): SimulationState {
     isPausedForLevelUp: false,
     rerollsRemaining: INITIAL_REROLLS,
     levelUpChoices: [],
+    nextLevelUpRareBoost: false,
+    poiBannerText: '',
+    poiBannerTimer: 0,
+    poiBannerKind: '',
   };
 }
 
@@ -1285,6 +1299,10 @@ export function resetPrototypeRun(state: SimulationState): void {
   state.isPausedForLevelUp = false;
   state.rerollsRemaining = INITIAL_REROLLS;
   state.levelUpChoices = [];
+  state.nextLevelUpRareBoost = false;
+  state.poiBannerText = '';
+  state.poiBannerTimer = 0;
+  state.poiBannerKind = '';
   const diff = DIFFICULTIES[state.difficulty];
   state.targetEnemyCount = clamp(
     Math.round(SPAWN_CONFIG.defaultTargetCount * diff.targetCountMul),
@@ -2567,6 +2585,13 @@ export function stepSimulation(
   }
 
   state.screenShake = Math.max(0, state.screenShake - dt * 1.45);
+  if (state.poiBannerTimer > 0) {
+    state.poiBannerTimer = Math.max(0, state.poiBannerTimer - dt);
+    if (state.poiBannerTimer <= 0) {
+      state.poiBannerText = '';
+      state.poiBannerKind = '';
+    }
+  }
 
   if (state.hitstopTimer > 0) {
     state.hitstopTimer = Math.max(0, state.hitstopTimer - dt);
@@ -2806,6 +2831,124 @@ export function stepSimulation(
         );
         vehicle.healFlashTimer = 0.65;
         emitVfx(state, 'heal', pickup.x, 0.9, pickup.z, 1.3);
+      }
+    }
+
+    // Trigger Points of Interest (Peti Suplai, Pos Ronda, Altar Keramat)
+    const pois = state.chunkMap.activePois;
+    for (let poiIdx = pois.length - 1; poiIdx >= 0; poiIdx -= 1) {
+      const poi = pois[poiIdx];
+      if (poi.claimed) continue;
+      const pCfg = POI_CONFIGS[poi.typeId];
+      const pdx = vehicle.position.x - poi.x;
+      const pdz = vehicle.position.z - poi.z;
+      const trigR = vehicle.collisionRadius + pCfg.triggerRadius;
+      if (pdx * pdx + pdz * pdz > trigR * trigR) continue;
+
+      poi.claimed = true;
+      state.chunkMap.claimedPoiIds.add(poi.id);
+      state.chunkMap.version += 1;
+
+      const diff = DIFFICULTIES[state.difficulty];
+      const xpMulTotal =
+        diff.xpMul * getDurationXpMul(state.targetDurationSec, state.isEndless);
+
+      if (poi.typeId === 'supply_crate') {
+        vehicle.ammo = vehicle.maxAmmo;
+        vehicle.reloadRemaining = 0;
+        vehicle.boostCooldown = 0;
+        vehicle.hp = Math.min(
+          vehicle.maxHp,
+          vehicle.hp + POI_SPAWN_CONFIG.supplyHealAmount,
+        );
+        vehicle.healFlashTimer = 0.55;
+        const orbXp = Math.max(
+          4,
+          Math.round(POI_SPAWN_CONFIG.supplyOrbValue * xpMulTotal),
+        );
+        for (let o = 0; o < POI_SPAWN_CONFIG.supplyOrbCount; o += 1) {
+          const a = (o / POI_SPAWN_CONFIG.supplyOrbCount) * Math.PI * 2;
+          spawnOrMergeXpOrb(
+            state,
+            poi.x + Math.cos(a) * 1.5,
+            poi.z + Math.sin(a) * 1.5,
+            orbXp,
+          );
+        }
+        spawnShockwave(state, 'revive', poi.x, poi.z, 5.8, 0.45, 0xf59e0b);
+        emitVfx(state, 'heal', poi.x, 1.0, poi.z, 1.5);
+        state.poiBannerKind = 'supply_crate';
+        state.poiBannerText = 'PETI SUPLAI! Amunisi Penuh, Boost Siap & Bonus XP!';
+        state.poiBannerTimer = 3.4;
+      } else if (poi.typeId === 'pos_ronda') {
+        for (let v2 = 0; v2 < state.vehicles.length; v2 += 1) {
+          const ally = state.vehicles[v2];
+          if (ally.destroyed) continue;
+          const adx = ally.position.x - poi.x;
+          const adz = ally.position.z - poi.z;
+          if (ally.id === vehicle.id || adx * adx + adz * adz <= 144) {
+            ally.hp = Math.min(
+              ally.maxHp,
+              ally.hp + Math.round(ally.maxHp * POI_SPAWN_CONFIG.posRondaHealRatio),
+            );
+            ally.healFlashTimer = 0.85;
+          }
+        }
+        const pushR = POI_SPAWN_CONFIG.posRondaPushRadius;
+        const pushRSq = pushR * pushR;
+        const allEnemies = state.enemies;
+        for (let ei = 0; ei < allEnemies.length; ei += 1) {
+          const e = allEnemies[ei];
+          if (!e.active) continue;
+          const ex = e.position.x - poi.x;
+          const ez = e.position.z - poi.z;
+          const dSq = ex * ex + ez * ez;
+          if (dSq > pushRSq) continue;
+          const inv = 1 / (dSq > 0.0001 ? Math.sqrt(dSq) : 1);
+          e.knockbackVx += ex * inv * 16;
+          e.knockbackVz += ez * inv * 16;
+        }
+        spawnShockwave(state, 'kentongan', poi.x, poi.z, pushR, 0.52, 0x34d399);
+        emitVfx(state, 'heal', poi.x, 1.2, poi.z, 1.9);
+        state.poiBannerKind = 'pos_ronda';
+        state.poiBannerText = 'POS RONDA! Kendaraan Diperbaiki (+55% HP)!';
+        state.poiBannerTimer = 3.4;
+      } else {
+        // Altar Keramat: guaranteed rare-boosted upgrade + cursed ambush horde!
+        state.nextLevelUpRareBoost = true;
+        state.pendingLevelUps += 1;
+        const hordeCount = POI_SPAWN_CONFIG.altarHordeCount;
+        for (let h = 0; h < hordeCount; h += 1) {
+          if (state.activeEnemyCount >= ENEMY_POOL_SIZE - 2) break;
+          const a = (h / hordeCount) * Math.PI * 2 + nextRandom(state) * 0.35;
+          const d = 13 + nextRandom(state) * 4;
+          spawnEnemy(
+            state,
+            pickScheduledMonsterType(state),
+            poi.x + Math.cos(a) * d,
+            poi.z + Math.sin(a) * d,
+            nextRandom(state) * Math.PI * 2,
+          );
+        }
+        if (state.activeEnemyCount < ENEMY_POOL_SIZE - 1) {
+          spawnEnemy(
+            state,
+            pickScheduledMonsterType(state),
+            poi.x + 14.5,
+            poi.z,
+            0.5,
+            pickRandomEliteTrait(state),
+          );
+        }
+        spawnShockwave(state, 'horn', poi.x, poi.z, 10.5, 0.55, 0xc084fc);
+        emitVfx(state, 'slam', poi.x, 1.0, poi.z, 1.8);
+        state.screenShake = Math.max(state.screenShake, 0.35);
+        state.poiBannerKind = 'altar';
+        state.poiBannerText = 'ALTAR KERAMAT! Upgrade Langka + Gerombolan Terbangun!';
+        state.poiBannerTimer = 3.8;
+        if (!state.isPausedForLevelUp && state.phase === 'playing') {
+          openNextLevelUp(state);
+        }
       }
     }
 
