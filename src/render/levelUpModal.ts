@@ -3,26 +3,8 @@ import {
   MAX_ITEM_LEVEL,
   MAX_PASSIVE_MODULES,
   getUpgradeStatDeltas,
-  type UpgradeId,
 } from '../data/upgrades';
 import type { SimulationState } from '../simulation/types';
-
-const SVG_ICONS: Record<UpgradeId, string> = {
-  machine_gun:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h13l2-2h5v4h-5l-2-2"/><path d="M7 12v6"/><path d="M11 12v3l2 4"/><path d="M17 7l3-3"/><path d="M18 12h4"/></svg>',
-  side_saw:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><path d="M12 1.8l2.2 3.2 3.9-.3-.4 3.9 3.2 2.2-2.7 2.8 1.2 3.7-3.8.8-1.4 3.6-3.2-2-3.3 2-1.4-3.5-3.8-.7 1.2-3.8L1.1 10.7l3.3-2.2-.4-3.8 3.9.3z"/></svg>',
-  orbit_torch:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5c2.8 2.8 4.6 5.6 4.6 8.3a4.6 4.6 0 1 1-9.2 0c0-2.7 1.8-5.5 4.6-8.3z"/><path d="M12 7.5c1.1 1.4 1.8 2.7 1.8 3.8a1.8 1.8 0 0 1-3.6 0c0-1.1.7-2.4 1.8-3.8z" fill="currentColor"/><path d="M10.2 15.2l-.9 6.8h5.4l-.9-6.8"/></svg>',
-  tesla_coil:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 1.8L4.5 13h6.2l-1.2 9.2L19.5 10.5h-6.4l1.4-8.7z"/><circle cx="12" cy="12" r="9.5" stroke-dasharray="2 3" opacity="0.5"/></svg>',
-  magnet:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4v7.5a6.5 6.5 0 0 0 13 0V4"/><path d="M5.5 8.2h4"/><path d="M14.5 8.2h4"/><path d="M5.5 4h4v4.2h-4z" fill="currentColor" opacity="0.35"/><path d="M14.5 4h4v4.2h-4z" fill="currentColor" opacity="0.35"/></svg>',
-  armor_plate:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.6l8.5 3.4v5.8c0 4.9-3.4 8.6-8.5 10-5.1-1.4-8.5-5.1-8.5-10V6L12 2.6z"/><path d="M12 6.8v11"/><path d="M8 11h8"/></svg>',
-  turbo_engine:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19a7.5 7.5 0 1 1 6-3"/><path d="M12 12l4.8-3.8"/><path d="M4 19h16"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><path d="M7.5 7.5l1.4 1.4M12 4.5v2"/></svg>',
-};
 
 const ROMAN_LEVELS = ['', 'I', 'II', 'III', 'IV', 'V'];
 
@@ -223,7 +205,12 @@ export class LevelUpModal {
 
       const iconWrap = document.createElement('div');
       iconWrap.className = 'tarot-art-icon';
-      iconWrap.innerHTML = SVG_ICONS[choice.id];
+      const iconImg = document.createElement('img');
+      iconImg.className = 'tarot-art-img';
+      iconImg.src = `/images/cards/${choice.id}.png`;
+      iconImg.alt = choice.name;
+      iconImg.draggable = false;
+      iconWrap.appendChild(iconImg);
 
       const pips = document.createElement('div');
       pips.className = 'tarot-pips';
@@ -292,10 +279,24 @@ export class LevelUpModal {
       scroll.appendChild(divider);
       scroll.appendChild(descEl);
 
+      const sheet = document.createElement('div');
+      sheet.className = 'tarot-sheet';
+
+      const fold = document.createElement('span');
+      fold.className = 'tarot-fold';
+      fold.setAttribute('aria-hidden', 'true');
+
+      const crease = document.createElement('span');
+      crease.className = 'tarot-crease';
+      crease.setAttribute('aria-hidden', 'true');
+
       inner.appendChild(ribbon);
       inner.appendChild(artBox);
       inner.appendChild(scroll);
-      card.appendChild(inner);
+      sheet.appendChild(inner);
+      sheet.appendChild(fold);
+      sheet.appendChild(crease);
+      card.appendChild(sheet);
       card.appendChild(keyStamp);
 
       card.addEventListener('click', () => {

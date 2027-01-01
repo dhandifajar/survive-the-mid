@@ -36,6 +36,8 @@ export class InputManager {
   private autoMode = false;
   private reloadQueued = false;
   private paused = false;
+  private smoothKbX = 0;
+  private smoothKbZ = 0;
 
   private hasMousePos = false;
   private mouseClientX = 0;
@@ -129,6 +131,8 @@ export class InputManager {
 
     this.onBlurBound = () => {
       this.keys.clear();
+      this.smoothKbX = 0;
+      this.smoothKbZ = 0;
       this.mouseFiring = false;
     };
 
@@ -154,6 +158,8 @@ export class InputManager {
     if (paused) {
       this.touchControls.resetInput();
       this.keys.clear();
+      this.smoothKbX = 0;
+      this.smoothKbZ = 0;
       this.mouseFiring = false;
       this.reloadQueued = false;
       for (let i = 0; i < this.commands.length; i += 1) {
@@ -180,6 +186,7 @@ export class InputManager {
   public update(
     primaryPosition: Readonly<Vec2>,
     projectScreenToWorld: AimProjector,
+    dt: number,
   ): void {
     const cmd = this.commands[0];
     if (!cmd) {
@@ -198,6 +205,17 @@ export class InputManager {
       const len = Math.hypot(kbX, kbZ);
       kbX /= len;
       kbZ /= len;
+      const blend = 1 - Math.exp(-16 * Math.max(dt, 0.001));
+      this.smoothKbX += (kbX - this.smoothKbX) * blend;
+      this.smoothKbZ += (kbZ - this.smoothKbZ) * blend;
+    } else {
+      const decay = 1 - Math.exp(-18 * Math.max(dt, 0.001));
+      this.smoothKbX += (0 - this.smoothKbX) * decay;
+      this.smoothKbZ += (0 - this.smoothKbZ) * decay;
+      if (Math.hypot(this.smoothKbX, this.smoothKbZ) < 0.02) {
+        this.smoothKbX = 0;
+        this.smoothKbZ = 0;
+      }
     }
 
     const touchX = this.touchControls.moveX;
@@ -207,8 +225,8 @@ export class InputManager {
       cmd.moveX = touchX;
       cmd.moveZ = touchZ;
     } else {
-      cmd.moveX = kbX;
-      cmd.moveZ = kbZ;
+      cmd.moveX = this.smoothKbX;
+      cmd.moveZ = this.smoothKbZ;
     }
 
     cmd.boost = this.keys.has('Space') || this.touchControls.boostPressed;

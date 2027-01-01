@@ -33,8 +33,14 @@ import {
 } from '../data/upgrades';
 import { VEHICLES } from '../data/vehicles';
 import { BULLET_POOL_SIZE, PRIMARY_WEAPONS } from '../data/weapons';
+import {
+  TERRAIN_WATER_LEVEL,
+  getTerrainHeight,
+  sampleTerrain,
+  type TerrainSample,
+} from '../simulation/terrain';
 import type { SimulationState, Vec2, VehicleState } from '../simulation/types';
-import { createForestFloor } from './forestFloor';
+import { createForestFloor, createRiverWaterAssets } from './forestFloor';
 import { ParticleSystem } from './particleSystem';
 
 const CAMERA_PITCH_RAD = (CAMERA_CONFIG.pitchDeg * Math.PI) / 180;
@@ -42,6 +48,7 @@ const CAMERA_SIN_PITCH = Math.sin(CAMERA_PITCH_RAD);
 const CAMERA_COS_PITCH = Math.cos(CAMERA_PITCH_RAD);
 
 const FLOOR_SIZE = 160;
+const FLOOR_SEGMENTS = 96;
 const RETICLE_COLOR_MANUAL = 0x38bdf8;
 const RETICLE_COLOR_AUTO = 0xfacc15;
 const MUZZLE_PLANE_Y = PRIMARY_WEAPONS.machine_gun.muzzleOffsetY;
@@ -69,8 +76,13 @@ interface VehicleVisual {
   torchRing: THREE.Mesh;
   torchRingMat: THREE.MeshBasicMaterial;
   torchVisuals: THREE.Group[];
-  torchFallbackMat: THREE.MeshBasicMaterial;
+  torchFlameMat: THREE.MeshStandardMaterial;
+  torchOuterFlameMat: THREE.MeshBasicMaterial;
+  torchInnerFlameMat: THREE.MeshBasicMaterial;
+  torchFlameCones: THREE.Mesh[];
+  torchLight: THREE.PointLight;
   torchModelsAttached: boolean;
+  shadow: THREE.Mesh;
   lastSawLevel: number;
   lastTorchLevel: number;
 }
@@ -295,8 +307,22 @@ export class GameRenderer {
   private lastOccludedKey = '';
   private forestPropsLoaded = false;
   private floorMesh!: THREE.Mesh;
+  private floorGeo!: THREE.PlaneGeometry;
+  private floorColorAttr!: THREE.BufferAttribute;
+  private waterMesh!: THREE.Mesh;
+  private waterNormalTex!: THREE.CanvasTexture;
   private floorTileStride = 8;
-  private faintGrid!: THREE.GridHelper;
+  private lastFloorSnapX = NaN;
+  private lastFloorSnapZ = NaN;
+  private terrainSplashTimer = 0;
+  private readonly terrainTmp: TerrainSample = {
+    height: 0,
+    riverFactor: 0,
+    roadFactor: 0,
+    mudFactor: 0,
+    slopeX: 0,
+    slopeZ: 0,
+  };
   private bulletInstances!: THREE.InstancedMesh;
   private bulletMaterial!: THREE.MeshBasicMaterial;
   private enemyProjectileInstances!: THREE.InstancedMesh;
@@ -458,30 +484,92 @@ export class GameRenderer {
     const floorAssets = createForestFloor(FLOOR_SIZE);
     this.floorTileStride = floorAssets.tileStride;
 
-    const floorGeometry = new THREE.PlaneGeometry(FLOOR_SIZE, FLOOR_SIZE);
-    this.floorMesh = new THREE.Mesh(floorGeometry, floorAssets.material);
-    this.floorMesh.rotation.x = -Math.PI / 2;
+    // Subdivided terrain mesh rotated into X-Z plane so vertex Y is world height directly
+    this.floorGeo = new THREE.PlaneGeometry(
+      FLOOR_SIZE,
+      FLOOR_SIZE,
+      FLOOR_SEGMENTS,
+      FLOOR_SEGMENTS,
+    );
+    this.floorGeo.rotateX(-Math.PI / 2);
+    const vCount = this.floorGeo.attributes.position.count;
+    const colors = new Float32Array(vCount * 3);
+    colors.fill(1);
+    this.floorColorAttr = new THREE.BufferAttribute(colors, 3);
+    this.floorGeo.setAttribute('color', this.floorColorAttr);
+
+    this.floorMesh = new THREE.Mesh(this.floorGeo, floorAssets.material);
     this.scene.add(this.floorMesh);
 
-    // Subtle tactical reference grid blended very softly over forest soil
-    this.faintGrid = new THREE.GridHelper(FLOOR_SIZE, 20, 0x334155, 0x1e293b);
-    this.faintGrid.position.y = 0.01;
-    const gridMats = Array.isArray(this.faintGrid.material)
-      ? this.faintGrid.material
-      : [this.faintGrid.material];
-    for (const gm of gridMats) {
-      gm.transparent = true;
-      gm.opacity = 0.08;
-      gm.depthWrite = false;
-    }
-    this.scene.add(this.faintGrid);
+    // Translucent flowing forest river water plane
+    const waterAssets = createRiverWaterAssets();
+    this.waterNormalTex = waterAssets.normalTex;
+    const waterGeo = new THREE.PlaneGeometry(FLOOR_SIZE, FLOOR_SIZE, 1, 1);
+    waterGeo.rotateX(-Math.PI / 2);
+    this.waterMesh = new THREE.Mesh(waterGeo, waterAssets.material);
+    this.waterMesh.position.y = TERRAIN_WATER_LEVEL;
+    this.scene.add(this.waterMesh);
 
     this.disposables.push(
-      floorGeometry,
+      this.floorGeo,
       floorAssets.material,
       ...floorAssets.textures,
-      this.faintGrid,
+      waterGeo,
+      waterAssets.material,
+      ...waterAssets.textures,
     );
+  }
+
+  private updateTerrainGeometry(snapX: number, snapZ: number, seed: number): void {
+    const pos = this.floorGeo.attributes.position as THREE.BufferAttribute;
+    const col = this.floorColorAttr;
+    const t = this.terrainTmp;
+
+    for (let i = 0; i < pos.count; i += 1) {
+      const lx = pos.getX(i);
+      const lz = pos.getZ(i);
+      const wx = snapX + lx;
+      const wz = snapZ + lz;
+      sampleTerrain(wx, wz, seed, t);
+      pos.setY(i, t.height);
+
+      // Rich organic Nusantara terrain tinting over PBR soil map
+      // Base forest soil/moss
+      const hillTint = Math.max(0, Math.min(1, (t.height + 0.2) / 1.8));
+      let r = 0.72 + hillTint * 0.24;
+      let g = 0.88 + hillTint * 0.26;
+      let b = 0.72 + hillTint * 0.08;
+
+      // Muddy forestry dirt road (warm brown clay)
+      if (t.roadFactor > 0.01) {
+        const rf = t.roadFactor;
+        r = r * (1 - rf) + 1.28 * rf;
+        g = g * (1 - rf) + 0.96 * rf;
+        b = b * (1 - rf) + 0.66 * rf;
+      }
+
+      // Slick dark wet mud stretches along road & riverbanks
+      if (t.mudFactor > 0.01) {
+        const mf = t.mudFactor * 0.85;
+        r = r * (1 - mf) + 0.56 * mf;
+        g = g * (1 - mf) + 0.42 * mf;
+        b = b * (1 - mf) + 0.28 * mf;
+      }
+
+      // Riverbank gravel & dark riverbed underwater
+      if (t.riverFactor > 0.05) {
+        const rv = Math.min(1, t.riverFactor);
+        r = r * (1 - rv) + 0.36 * rv;
+        g = g * (1 - rv) + 0.52 * rv;
+        b = b * (1 - rv) + 0.58 * rv;
+      }
+
+      col.setXYZ(i, r, g, b);
+    }
+
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+    this.floorGeo.computeVertexNormals();
   }
 
   private setupPropShadows(): void {
@@ -654,6 +742,7 @@ export class GameRenderer {
     }
 
     let shadowIdx = 0;
+    const seed = state.chunkMap.seed;
     for (let i = 0; i < props.length; i += 1) {
       const p = props[i];
       const cfg = MAP_PROPS[p.typeId];
@@ -664,7 +753,9 @@ export class GameRenderer {
         continue;
       }
 
-      this.propDummy.position.set(p.x, 0, p.z);
+      const gy = getTerrainHeight(p.x, p.z, seed);
+      const ySink = cfg.isTree ? 0.14 : cfg.isMud ? -0.02 : 0.06;
+      this.propDummy.position.set(p.x, gy - ySink, p.z);
       this.propDummy.rotation.set(0, p.rotY, 0);
       this.propDummy.scale.setScalar(p.scale);
       this.propDummy.updateMatrix();
@@ -688,7 +779,7 @@ export class GameRenderer {
 
       if (chunksDirty && cfg.shadowRadius > 0 && shadowIdx < MAP_CONFIG.propShadowCapacity) {
         const sr = cfg.shadowRadius * p.scale;
-        this.shadowDummy.position.set(p.x, 0.02, p.z);
+        this.shadowDummy.position.set(p.x, gy + 0.03, p.z);
         this.shadowDummy.rotation.set(0, 0, 0);
         this.shadowDummy.scale.set(sr, 1, sr);
         this.shadowDummy.updateMatrix();
@@ -1090,7 +1181,26 @@ export class GameRenderer {
         holder.clear();
         const torch = this.torchTemplate.clone(true);
         torch.scale.setScalar(1.25);
+        // Replace pure-white GLB emissive material on torch flame with vivid red-orange fire!
+        torch.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            const matName = Array.isArray(child.material)
+              ? child.material[0]?.name ?? ''
+              : child.material?.name ?? '';
+            if (child.name.includes('Glow') || matName.includes('Glow')) {
+              child.material = visual.torchFlameMat;
+            }
+          }
+        });
         holder.add(torch);
+
+        // Attach 2-layer flickering fire tongue so orbiting torches burn vivid red-orange
+        const outerCone = visual.torchFlameCones[i * 2];
+        const innerCone = visual.torchFlameCones[i * 2 + 1];
+        if (outerCone && innerCone) {
+          holder.add(outerCone);
+          holder.add(innerCone);
+        }
       }
       visual.torchModelsAttached = true;
     }
@@ -1308,7 +1418,7 @@ export class GameRenderer {
     const torchRingGeo = new THREE.RingGeometry(0.94, 1.0, 48);
     torchRingGeo.rotateX(-Math.PI / 2);
     const torchRingMat = new THREE.MeshBasicMaterial({
-      color: 0xf97316,
+      color: 0xdc2626,
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -1319,20 +1429,50 @@ export class GameRenderer {
     torchRing.visible = false;
     this.scene.add(torchRing);
 
-    const torchFallbackGeo = new THREE.ConeGeometry(0.22, 0.65, 7);
-    const torchFallbackMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(2.4, 1.0, 0.25),
-      toneMapped: false,
+    const torchFlameMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      emissive: 0xff2200,
+      emissiveIntensity: 1.45,
+      roughness: 0.35,
+      vertexColors: false,
     });
+
+    const outerFlameGeo = new THREE.ConeGeometry(0.24, 0.88, 7);
+    const innerFlameGeo = new THREE.ConeGeometry(0.13, 0.54, 6);
+    const torchOuterFlameMat = new THREE.MeshBasicMaterial({
+      color: 0xdc2626,
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const torchInnerFlameMat = new THREE.MeshBasicMaterial({
+      color: 0xf97316,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+
+    const torchLight = new THREE.PointLight(0xff3b00, 0, 11, 1.5);
+    torchLight.position.set(0, 1.35, 0);
+    root.add(torchLight);
+
     const torchVisuals: THREE.Group[] = [];
+    const torchFlameCones: THREE.Mesh[] = [];
     for (let t = 0; t < MAX_ORBIT_TORCHES; t += 1) {
       const holder = new THREE.Group();
       holder.visible = false;
-      const flame = new THREE.Mesh(torchFallbackGeo, torchFallbackMat);
-      flame.position.y = 0.32;
-      holder.add(flame);
+
+      const outerFlame = new THREE.Mesh(outerFlameGeo, torchOuterFlameMat);
+      outerFlame.position.set(0, 0.72, 0);
+      const innerFlame = new THREE.Mesh(innerFlameGeo, torchInnerFlameMat);
+      innerFlame.position.set(0, 0.62, 0);
+
+      holder.add(outerFlame);
+      holder.add(innerFlame);
       this.scene.add(holder);
       torchVisuals.push(holder);
+      torchFlameCones.push(outerFlame, innerFlame);
     }
 
     this.disposables.push(
@@ -1354,8 +1494,11 @@ export class GameRenderer {
       teslaFallbackMat,
       torchRingGeo,
       torchRingMat,
-      torchFallbackGeo,
-      torchFallbackMat,
+      torchFlameMat,
+      outerFlameGeo,
+      innerFlameGeo,
+      torchOuterFlameMat,
+      torchInnerFlameMat,
     );
 
     const visual: VehicleVisual = {
@@ -1379,8 +1522,13 @@ export class GameRenderer {
       torchRing,
       torchRingMat,
       torchVisuals,
-      torchFallbackMat,
+      torchFlameMat,
+      torchOuterFlameMat,
+      torchInnerFlameMat,
+      torchFlameCones,
+      torchLight,
       torchModelsAttached: false,
+      shadow,
       lastSawLevel: 0,
       lastTorchLevel: 0,
     };
@@ -1445,6 +1593,13 @@ export class GameRenderer {
     }
     this.lastRenderedElapsed = state.elapsedTime;
     this.consumeVfxEvents(state);
+    const seed = state.chunkMap.seed;
+
+    // Animate flowing forest river ripples
+    if (dt > 0) {
+      this.waterNormalTex.offset.y -= dt * 0.22;
+      this.waterNormalTex.offset.x += dt * 0.05;
+    }
 
     for (let i = 0; i < state.vehicles.length; i += 1) {
       const vehicle = state.vehicles[i];
@@ -1458,11 +1613,27 @@ export class GameRenderer {
         this.scene.add(visual.root);
       }
 
-      visual.root.position.set(vehicle.position.x, 0, vehicle.position.z);
+      sampleTerrain(vehicle.position.x, vehicle.position.z, seed, this.terrainTmp);
+      const vehGroundY = this.terrainTmp.height;
+      const vehRideY = Math.max(vehGroundY, TERRAIN_WATER_LEVEL - 0.18);
+      visual.root.position.set(vehicle.position.x, vehRideY, vehicle.position.z);
       visual.root.rotation.y = vehicle.heading;
+      visual.shadow.position.y = Math.max(vehGroundY, TERRAIN_WATER_LEVEL) - vehRideY + 0.03;
 
+      const fwdX = -Math.sin(vehicle.heading);
+      const fwdZ = -Math.cos(vehicle.heading);
+      const rightX = Math.cos(vehicle.heading);
+      const rightZ = -Math.sin(vehicle.heading);
+
+      // Conform vehicle chassis pitch/roll smoothly to hills & slopes + dynamic body lean
+      const slopeFwd = this.terrainTmp.slopeX * fwdX + this.terrainTmp.slopeZ * fwdZ;
+      const slopeRight = this.terrainTmp.slopeX * rightX + this.terrainTmp.slopeZ * rightZ;
       const speedRatio = Math.min(vehicle.speed / config.maxSpeed, 1);
-      visual.bodyGroup.rotation.z = vehicle.steerAngle * speedRatio * 0.14;
+      const targetPitch = Math.atan(slopeFwd) + (vehicle.isBoosting ? 0.045 : 0);
+      const targetRoll = -Math.atan(slopeRight) + vehicle.steerAngle * speedRatio * 0.16;
+      const leanBlend = dt > 0 ? Math.min(1, dt * 10) : 1;
+      visual.bodyGroup.rotation.x += (targetPitch - visual.bodyGroup.rotation.x) * leanBlend;
+      visual.bodyGroup.rotation.z += (targetRoll - visual.bodyGroup.rotation.z) * leanBlend;
 
       visual.turretPivot.rotation.y = vehicle.aimAngle - vehicle.heading;
       visual.muzzleFlash.visible = vehicle.muzzleFlashTimer > 0;
@@ -1471,8 +1642,6 @@ export class GameRenderer {
         visual.muzzleFlash.scale.setScalar(s);
       }
 
-      const fwdX = -Math.sin(vehicle.heading);
-      const fwdZ = -Math.cos(vehicle.heading);
       const fwdSpeed = vehicle.velocity.x * fwdX + vehicle.velocity.z * fwdZ;
       visual.wheelSpin -= (fwdSpeed / VAN_WHEEL_RADIUS) * dt;
       for (let w = 0; w < visual.wheelMeshes.length; w += 1) {
@@ -1499,7 +1668,23 @@ export class GameRenderer {
           this.boostDustTimer = 0.035;
           const bx = vehicle.position.x - fwdX * 2.1;
           const bz = vehicle.position.z - fwdZ * 2.1;
-          this.particles.emitBoostDust(bx, 0.35, bz);
+          this.particles.emitBoostDust(bx, vehRideY + 0.35, bz);
+        }
+      }
+
+      // Splash droplets when speeding through river, mud, or hard cornering
+      if (dt > 0 && vehicle.speed > 4.5 && (vehicle.inRiver || vehicle.inMud)) {
+        this.terrainSplashTimer -= dt;
+        if (this.terrainSplashTimer <= 0) {
+          this.terrainSplashTimer = vehicle.inRiver ? 0.05 : 0.07;
+          const sideOff = (Math.random() < 0.5 ? -1 : 1) * 0.95;
+          const sx = vehicle.position.x + rightX * sideOff - fwdX * 0.8;
+          const sz = vehicle.position.z + rightZ * sideOff - fwdZ * 0.8;
+          if (vehicle.inRiver) {
+            this.particles.emitWaterSplash(sx, TERRAIN_WATER_LEVEL, sz);
+          } else {
+            this.particles.emitMudSplash(sx, vehGroundY, sz);
+          }
         }
       }
 
@@ -1543,24 +1728,48 @@ export class GameRenderer {
       const torchActive = !vehicle.destroyed && torchLvl > 0;
       if (torchLvl !== visual.lastTorchLevel) {
         visual.lastTorchLevel = torchLvl;
+        // Vivid fiery crimson-red -> scarlet-orange -> blazing red-gold evolution (never white/cyan!)
         if (torchLvl <= 2) {
-          visual.torchRingMat.color.setHex(0xf97316);
-          visual.torchFallbackMat.color.setRGB(2.2, 0.95, 0.2);
+          visual.torchRingMat.color.setHex(0xdc2626);
+          visual.torchFlameMat.color.setHex(0xdc2626);
+          visual.torchFlameMat.emissive.setHex(0xff1e00);
+          visual.torchFlameMat.emissiveIntensity = 1.45;
+          visual.torchOuterFlameMat.color.setHex(0xdc2626);
+          visual.torchInnerFlameMat.color.setHex(0xf97316);
+          visual.torchLight.color.setHex(0xff3300);
         } else if (torchLvl <= 4) {
-          visual.torchRingMat.color.setHex(0xfacc15);
-          visual.torchFallbackMat.color.setRGB(2.6, 1.8, 0.3);
+          visual.torchRingMat.color.setHex(0xea580c);
+          visual.torchFlameMat.color.setHex(0xef4444);
+          visual.torchFlameMat.emissive.setHex(0xff3b00);
+          visual.torchFlameMat.emissiveIntensity = 1.65;
+          visual.torchOuterFlameMat.color.setHex(0xef4444);
+          visual.torchInnerFlameMat.color.setHex(0xfb923c);
+          visual.torchLight.color.setHex(0xff4500);
         } else {
-          visual.torchRingMat.color.setHex(0x38bdf8);
-          visual.torchFallbackMat.color.setRGB(0.6, 2.1, 2.8);
+          visual.torchRingMat.color.setHex(0xff2a00);
+          visual.torchFlameMat.color.setHex(0xff2200);
+          visual.torchFlameMat.emissive.setHex(0xff4d00);
+          visual.torchFlameMat.emissiveIntensity = 1.9;
+          visual.torchOuterFlameMat.color.setHex(0xff2200);
+          visual.torchInnerFlameMat.color.setHex(0xfbbf24);
+          visual.torchLight.color.setHex(0xff5500);
         }
       }
+
+      visual.torchLight.intensity = torchActive
+        ? 5.5 + Math.sin(this.flamePulseTime * 19 + i) * 1.4 + Math.cos(this.flamePulseTime * 31) * 0.6
+        : 0;
 
       visual.torchRing.visible = torchActive && torchLvl >= 3;
       if (visual.torchRing.visible) {
         const ringR = 2.75 + (torchLvl - 1) * 0.175;
-        visual.torchRing.position.set(vehicle.position.x, 0.08, vehicle.position.z);
+        visual.torchRing.position.set(
+          vehicle.position.x,
+          Math.max(vehGroundY, TERRAIN_WATER_LEVEL) + 0.12,
+          vehicle.position.z,
+        );
         visual.torchRing.scale.setScalar(ringR);
-        visual.torchRingMat.opacity = torchLvl >= 5 ? 0.55 : 0.26;
+        visual.torchRingMat.opacity = torchLvl >= 5 ? 0.55 : 0.3;
       }
 
       if (dt > 0) {
@@ -1568,24 +1777,40 @@ export class GameRenderer {
       }
       const emitEmbers = torchActive && this.emberTimer <= 0;
       if (emitEmbers) {
-        this.emberTimer = 0.075;
+        this.emberTimer = 0.065;
       }
 
       for (let t = 0; t < visual.torchVisuals.length; t += 1) {
         const holder = visual.torchVisuals[t];
         const pos = vehicle.orbitTorches[t];
         if (!vehicle.destroyed && pos && pos.active) {
+          const tgy = Math.max(getTerrainHeight(pos.x, pos.z, seed), TERRAIN_WATER_LEVEL);
           holder.visible = true;
-          holder.position.set(pos.x, 0.42, pos.z);
+          holder.position.set(pos.x, tgy + 0.35, pos.z);
           holder.rotation.y = this.flamePulseTime * 7 + t;
           holder.scale.setScalar(0.95 + torchLvl * 0.1);
+
+          // Flicker & trail-tilt the 2-layer red-orange flame tongues
+          const outerCone = visual.torchFlameCones[t * 2];
+          const innerCone = visual.torchFlameCones[t * 2 + 1];
+          const flick = 0.84 + Math.sin(this.flamePulseTime * 28 + t * 2.3) * 0.24;
+          if (outerCone) {
+            outerCone.scale.set(0.95 + (flick - 0.84) * 0.4, flick * 1.12, 0.95 + (flick - 0.84) * 0.4);
+            outerCone.rotation.z = Math.sin(this.flamePulseTime * 17 + t) * 0.14;
+          }
+          if (innerCone) {
+            const innerFlick = 0.8 + Math.cos(this.flamePulseTime * 34 + t * 1.7) * 0.26;
+            innerCone.scale.set(1, innerFlick * 1.08, 1);
+            innerCone.rotation.z = -Math.sin(this.flamePulseTime * 21 + t) * 0.1;
+          }
+
           if (emitEmbers) {
             if (torchLvl >= 5) {
-              this.particles.emitEmber(pos.x, 0.95, pos.z, 0.5, 2.0, 2.6, 0.16);
+              this.particles.emitEmber(pos.x, tgy + 0.95, pos.z, 2.3, 0.55, 0.12, 0.16);
             } else if (torchLvl >= 3) {
-              this.particles.emitEmber(pos.x, 0.9, pos.z, 2.4, 1.7, 0.35, 0.14);
+              this.particles.emitEmber(pos.x, tgy + 0.9, pos.z, 2.2, 0.38, 0.08, 0.15);
             } else {
-              this.particles.emitEmber(pos.x, 0.85, pos.z, 2.2, 0.85, 0.2, 0.12);
+              this.particles.emitEmber(pos.x, tgy + 0.85, pos.z, 2.0, 0.22, 0.05, 0.14);
             }
           }
         } else {
@@ -1623,9 +1848,10 @@ export class GameRenderer {
     for (let i = 0; i < bullets.length; i += 1) {
       const bullet = bullets[i];
       if (!bullet.active) continue;
+      const bgy = Math.max(getTerrainHeight(bullet.position.x, bullet.position.z, seed), TERRAIN_WATER_LEVEL);
       this.bulletDummy.position.set(
         bullet.position.x,
-        MUZZLE_PLANE_Y,
+        bgy + MUZZLE_PLANE_Y,
         bullet.position.z,
       );
       this.bulletDummy.rotation.set(0, bullet.heading, 0);
@@ -1643,7 +1869,8 @@ export class GameRenderer {
     for (let i = 0; i < eProj.length; i += 1) {
       const p = eProj[i];
       if (!p.active) continue;
-      this.orbDummy.position.set(p.position.x, 1.05, p.position.z);
+      const pgy = Math.max(getTerrainHeight(p.position.x, p.position.z, seed), TERRAIN_WATER_LEVEL);
+      this.orbDummy.position.set(p.position.x, pgy + 1.05, p.position.z);
       this.orbDummy.rotation.set(elapsed * 5 + i, elapsed * 4, 0);
       this.orbDummy.scale.setScalar(p.radius * (p.isBossShot ? 1.1 : 0.92));
       this.orbDummy.updateMatrix();
@@ -1713,7 +1940,8 @@ export class GameRenderer {
         sz *= 1.12;
       }
 
-      this.enemyDummy.position.set(enemy.position.x, yOffset, enemy.position.z);
+      const egy = Math.max(getTerrainHeight(enemy.position.x, enemy.position.z, seed), TERRAIN_WATER_LEVEL - 0.14);
+      this.enemyDummy.position.set(enemy.position.x, egy + yOffset, enemy.position.z);
       this.enemyDummy.rotation.set(0, enemy.heading, wobble);
       this.enemyDummy.scale.set(sx, sy, sz);
       this.enemyDummy.updateMatrix();
@@ -1743,7 +1971,11 @@ export class GameRenderer {
       }
 
       const shadowScale = cfg.shadowRadius * (1 - Math.min(yOffset * 0.28, 0.45));
-      this.shadowDummy.position.set(enemy.position.x, 0.03, enemy.position.z);
+      this.shadowDummy.position.set(
+        enemy.position.x,
+        Math.max(egy, TERRAIN_WATER_LEVEL) + 0.03,
+        enemy.position.z,
+      );
       this.shadowDummy.rotation.set(0, 0, 0);
       this.shadowDummy.scale.set(shadowScale, 1, shadowScale);
       this.shadowDummy.updateMatrix();
@@ -1773,17 +2005,19 @@ export class GameRenderer {
       const simT = state.telegraphs[i];
       const visT = this.telegraphs[i];
       if (simT && simT.active) {
+        const telY = Math.max(getTerrainHeight(simT.x, simT.z, seed), TERRAIN_WATER_LEVEL) + 0.06;
         visT.group.visible = true;
-        visT.group.position.set(simT.x, 0, simT.z);
+        visT.group.position.set(simT.x, telY, simT.z);
         visT.border.scale.setScalar(simT.radius);
         const fillScale = Math.max(0.1, simT.radius * simT.progress);
         visT.fill.scale.setScalar(fillScale);
         visT.fillMat.opacity = 0.16 + simT.progress * 0.34;
         visT.borderMat.opacity = 0.72 + Math.sin(elapsed * 22) * 0.25;
       } else if (simT && simT.burstTimer > 0) {
+        const telY = Math.max(getTerrainHeight(simT.x, simT.z, seed), TERRAIN_WATER_LEVEL) + 0.06;
         const b = simT.burstTimer / 0.35;
         visT.group.visible = true;
-        visT.group.position.set(simT.x, 0, simT.z);
+        visT.group.position.set(simT.x, telY, simT.z);
         visT.border.scale.setScalar(simT.radius * (1.28 - b * 0.28));
         visT.fill.scale.setScalar(simT.radius);
         visT.fillMat.opacity = b * 0.48;
@@ -1811,8 +2045,9 @@ export class GameRenderer {
     for (let i = 0; i < orbs.length; i += 1) {
       const orb = orbs[i];
       if (!orb.active) continue;
-      const bob = Math.sin(elapsed * 4.5 + i * 0.7) * 0.06 + 0.14;
-      this.orbDummy.position.set(orb.position.x, bob, orb.position.z);
+      const ogy = Math.max(getTerrainHeight(orb.position.x, orb.position.z, seed), TERRAIN_WATER_LEVEL);
+      const bob = Math.sin(elapsed * 4.5 + i * 0.7) * 0.06 + 0.18;
+      this.orbDummy.position.set(orb.position.x, ogy + bob, orb.position.z);
       this.orbDummy.rotation.set(0, elapsed * 2.0 + i, 0);
       const scale = orb.isLarge ? 0.76 : 0.56;
       this.orbDummy.scale.set(scale, scale, scale);
@@ -1864,10 +2099,12 @@ export class GameRenderer {
         cb = 2.8;
       }
 
+      const gy1 = Math.max(getTerrainHeight(bolt.x1, bolt.z1, seed), TERRAIN_WATER_LEVEL);
+      const gy2 = Math.max(getTerrainHeight(bolt.x2, bolt.z2, seed), TERRAIN_WATER_LEVEL);
       const branches = bolt.level >= 3 ? 2 : 1;
       for (let br = 0; br < branches; br += 1) {
         let prevX = bolt.x1;
-        let prevY = 1.65;
+        let prevY = gy1 + 1.65;
         let prevZ = bolt.z1;
         const amp = br === 0 ? 0.45 : 0.72;
         const phaseShift = br * 3.1;
@@ -1878,7 +2115,8 @@ export class GameRenderer {
               ? Math.sin(elapsed * 95 + i * 7.3 + s * 11.7 + phaseShift) * amp
               : 0;
           const nx = bolt.x1 + dx * t + perpX * jitter;
-          const ny = 1.65 - t * 0.7 + (s < LIGHTNING_SUB_SEGMENTS ? jitter * 0.3 : 0);
+          const ny =
+            gy1 + 1.65 + (gy2 - gy1 - 0.7) * t + (s < LIGHTNING_SUB_SEGMENTS ? jitter * 0.3 : 0);
           const nz = bolt.z1 + dz * t + perpZ * jitter;
 
           pos[floatCursor] = prevX;
@@ -1974,20 +2212,24 @@ export class GameRenderer {
         );
       }
 
+      const primGy = Math.max(getTerrainHeight(primary.position.x, primary.position.z, seed), TERRAIN_WATER_LEVEL);
+      this.aimPlane.constant = -(primGy + MUZZLE_PLANE_Y);
+
       if (primary.autoMode && primary.autoTargetActive) {
+        const ry = Math.max(getTerrainHeight(primary.autoTargetPos.x, primary.autoTargetPos.z, seed), TERRAIN_WATER_LEVEL);
         this.reticleMesh.position.set(
           primary.autoTargetPos.x,
-          0.05,
+          ry + 0.08,
           primary.autoTargetPos.z,
         );
       } else if (!primary.autoMode && aimWorldPoint) {
-        this.reticleMesh.position.set(aimWorldPoint.x, 0.05, aimWorldPoint.z);
+        const ry = Math.max(getTerrainHeight(aimWorldPoint.x, aimWorldPoint.z, seed), TERRAIN_WATER_LEVEL);
+        this.reticleMesh.position.set(aimWorldPoint.x, ry + 0.08, aimWorldPoint.z);
       } else {
-        this.reticleMesh.position.set(
-          primary.position.x + primary.aimDir.x * 8,
-          0.05,
-          primary.position.z + primary.aimDir.z * 8,
-        );
+        const rx = primary.position.x + primary.aimDir.x * 8;
+        const rz = primary.position.z + primary.aimDir.z * 8;
+        const ry = Math.max(getTerrainHeight(rx, rz, seed), TERRAIN_WATER_LEVEL);
+        this.reticleMesh.position.set(rx, ry + 0.08, rz);
       }
 
       // Snap floor seamlessly to its texture repeat stride (no texture swimming!)
@@ -1998,7 +2240,12 @@ export class GameRenderer {
         Math.round(primary.position.z / this.floorTileStride) *
         this.floorTileStride;
       this.floorMesh.position.set(snapX, 0, snapZ);
-      this.faintGrid.position.set(snapX, 0.01, snapZ);
+      this.waterMesh.position.set(snapX, TERRAIN_WATER_LEVEL, snapZ);
+      if (snapX !== this.lastFloorSnapX || snapZ !== this.lastFloorSnapZ) {
+        this.lastFloorSnapX = snapX;
+        this.lastFloorSnapZ = snapZ;
+        this.updateTerrainGeometry(snapX, snapZ, seed);
+      }
 
       this.updateForestProps(state, primary.position.x, primary.position.z);
     } else {

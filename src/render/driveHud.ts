@@ -35,7 +35,7 @@ export class DriveHud {
   private readonly hint: HTMLDivElement;
 
   private lastVehicleName = '';
-  private lastInMud = false;
+  private lastSurfaceState = '';
   private lastHpText = '';
   private lastHpFillKey = '';
   private lastSpeedText = '';
@@ -252,9 +252,17 @@ export class DriveHud {
       this.vehicleNameEl.textContent = vehName;
     }
 
-    if (vehicle.inMud !== this.lastInMud) {
-      this.lastInMud = vehicle.inMud;
-      this.mudBadgeEl.classList.toggle('is-visible', vehicle.inMud);
+    const surfaceState = vehicle.inRiver
+      ? 'river'
+      : vehicle.inMud
+        ? 'mud'
+        : '';
+    if (surfaceState !== this.lastSurfaceState) {
+      this.lastSurfaceState = surfaceState;
+      this.mudBadgeEl.classList.toggle('is-visible', surfaceState !== '');
+      this.mudBadgeEl.classList.toggle('is-river', surfaceState === 'river');
+      this.mudBadgeEl.textContent =
+        surfaceState === 'river' ? 'SUNGAI' : 'LUMPUR';
     }
 
     const remainingCeil = Math.min(

@@ -4,6 +4,7 @@ import {
   MAP_PROP_IDS,
   type MapPropTypeId,
 } from '../data/map';
+import { sampleTerrain } from './terrain';
 import type { VehicleState } from './types';
 
 export interface MapPropInstance {
@@ -97,6 +98,15 @@ function generateChunk(seed: number, cx: number, cz: number): MapChunk {
 
     const typeId = pickPropType(rng);
     const cfg = MAP_PROPS[typeId];
+
+    // Keep river channel and muddy dirt road clear and drivable
+    const tSample = sampleTerrain(x, z, seed);
+    if (cfg.isSolid && (tSample.riverFactor > 0.25 || tSample.roadFactor > 0.55)) {
+      continue;
+    }
+    if (cfg.isMud && tSample.riverFactor > 0.35) {
+      continue;
+    }
 
     // Keep generous driving lanes between solid obstacles inside the chunk
     let tooClose = false;

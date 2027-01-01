@@ -163,7 +163,7 @@ function loop(now: number): void {
 
   const primary = state.vehicles[0];
   if (primary && !isSimFrozen) {
-    inputManager.update(primary.position, projectAim);
+    inputManager.update(primary.position, projectAim, dt);
   }
 
   stepSimulation(state, inputManager.getCommands(), dt);

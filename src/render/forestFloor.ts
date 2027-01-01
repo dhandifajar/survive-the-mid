@@ -163,7 +163,76 @@ export function createForestFloor(floorSize: number): ForestFloorAssets {
     roughnessMap,
     roughness: 1.0,
     metalness: 0.04,
+    vertexColors: true,
   });
 
   return { material, textures, tileStride };
+}
+
+export interface RiverWaterAssets {
+  material: THREE.MeshStandardMaterial;
+  normalTex: THREE.CanvasTexture;
+  textures: THREE.CanvasTexture[];
+}
+
+export function createRiverWaterAssets(): RiverWaterAssets {
+  const size = 128;
+  const hField = new Float32Array(size * size);
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const w1 = Math.sin(u * Math.PI * 6 + v * Math.PI * 4) * 0.45;
+      const w2 = Math.cos(u * Math.PI * 10 - v * Math.PI * 8) * 0.3;
+      const w3 = fbmTileable(u, v, 521) * 0.55;
+      hField[y * size + x] = w1 + w2 + w3;
+    }
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  const strength = 2.4;
+
+  const sample = (x: number, y: number): number => {
+    const xi = ((x % size) + size) % size;
+    const yi = ((y % size) + size) % size;
+    return hField[yi * size + xi];
+  };
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const dx = (sample(x + 1, y) - sample(x - 1, y)) * strength;
+      const dy = (sample(x, y + 1) - sample(x, y - 1)) * strength;
+      const len = Math.hypot(dx, dy, 1);
+      const p = (y * size + x) * 4;
+      img.data[p] = Math.round(((-dx / len) * 0.5 + 0.5) * 255);
+      img.data[p + 1] = Math.round(((-dy / len) * 0.5 + 0.5) * 255);
+      img.data[p + 2] = Math.round(((1 / len) * 0.5 + 0.5) * 255);
+      img.data[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const normalTex = new THREE.CanvasTexture(canvas);
+  normalTex.wrapS = THREE.RepeatWrapping;
+  normalTex.wrapT = THREE.RepeatWrapping;
+  normalTex.repeat.set(16, 16);
+  normalTex.needsUpdate = true;
+
+  const material = new THREE.MeshStandardMaterial({
+    color: 0x155e75,
+    emissive: 0x0b3648,
+    emissiveIntensity: 0.38,
+    normalMap: normalTex,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.14,
+    metalness: 0.28,
+    transparent: true,
+    opacity: 0.78,
+  });
+
+  return { material, normalTex, textures: [normalTex] };
 }

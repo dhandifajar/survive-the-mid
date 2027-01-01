@@ -112,6 +112,7 @@ export interface VehicleState {
   hitFlashTimer: number;
   destroyed: boolean;
   inMud: boolean;
+  inRiver: boolean;
   width: number;
   height: number;
   length: number;

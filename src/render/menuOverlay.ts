@@ -151,8 +151,12 @@ const TOUCH_DIAGRAM_SVG = `
 
 export class MenuOverlay {
   private readonly menuEl: HTMLDivElement;
+  private readonly homeLayoutEl: HTMLDivElement;
+  private readonly dangerBadgeEl: HTMLDivElement;
   private readonly pauseEl: HTMLDivElement;
   private readonly resultEl: HTMLDivElement;
+  private readonly onMenuPointerMoveBound: (event: PointerEvent) => void;
+  private readonly onMenuPointerLeaveBound: () => void;
 
   private readonly difficultyBtns = new Map<DifficultyId, HTMLButtonElement>();
   private readonly difficultyHintEl: HTMLDivElement;
@@ -190,9 +194,18 @@ export class MenuOverlay {
 
     const homeLayout = document.createElement('div');
     homeLayout.className = 'comic-home-layout';
+    homeLayout.dataset.difficulty = this.selectedDifficulty;
+    this.homeLayoutEl = homeLayout;
 
     const leftSlab = document.createElement('div');
     leftSlab.className = 'comic-left-slab is-home';
+
+    const topHazard = document.createElement('div');
+    topHazard.className = 'comic-hazard-bar is-top';
+    topHazard.setAttribute('aria-hidden', 'true');
+    const bottomHazard = document.createElement('div');
+    bottomHazard.className = 'comic-hazard-bar is-bottom';
+    bottomHazard.setAttribute('aria-hidden', 'true');
 
     const brand = document.createElement('div');
     brand.className = 'comic-brand';
@@ -202,8 +215,11 @@ export class MenuOverlay {
     const title = document.createElement('h1');
     title.className = 'comic-mega-title';
     title.textContent = 'SURVIVE THE-MID!';
+    this.dangerBadgeEl = document.createElement('div');
+    this.dangerBadgeEl.className = 'comic-danger-badge';
     brand.appendChild(brandTag);
     brand.appendChild(title);
+    brand.appendChild(this.dangerBadgeEl);
 
     const menuStack = document.createElement('div');
     menuStack.className = 'comic-menu-stack';
@@ -215,6 +231,8 @@ export class MenuOverlay {
       iconSvg: ICONS.play,
       title: 'MULAI AKSI!',
       caption: 'Tancap gas, tabrak gerombolan sampai fajar!',
+      withArrows: true,
+      stagger: 0,
       onClick: () => {
         callbacks.onStart(this.selectedDifficulty, this.selectedDuration);
       },
@@ -222,7 +240,8 @@ export class MenuOverlay {
 
     // 2. Difficulty Box Panel
     const diffPanel = document.createElement('div');
-    diffPanel.className = 'comic-box-panel is-gold tilt-b';
+    diffPanel.className = 'comic-box-panel is-gold tilt-b comic-slam-item';
+    diffPanel.style.setProperty('--stagger', '1');
     const diffHead = document.createElement('div');
     diffHead.className = 'comic-panel-head';
     diffHead.innerHTML = `<span class="comic-btn-icon">${ICONS.bolt}</span><span class="comic-panel-title">KESULITAN!</span>`;
@@ -250,7 +269,8 @@ export class MenuOverlay {
 
     // 3. Duration Box Panel
     const durPanel = document.createElement('div');
-    durPanel.className = 'comic-box-panel is-gold tilt-c';
+    durPanel.className = 'comic-box-panel is-gold tilt-c comic-slam-item';
+    durPanel.style.setProperty('--stagger', '2');
     const durHead = document.createElement('div');
     durHead.className = 'comic-panel-head';
     durHead.innerHTML = `<span class="comic-btn-icon">${ICONS.clock}</span><span class="comic-panel-title">DURASI!</span>`;
@@ -281,7 +301,8 @@ export class MenuOverlay {
 
     // 4. Compact Keycap Strip
     const keysPanel = document.createElement('div');
-    keysPanel.className = 'comic-box-panel is-cream tilt-d comic-keys-strip';
+    keysPanel.className = 'comic-box-panel is-cream tilt-d comic-keys-strip comic-slam-item';
+    keysPanel.style.setProperty('--stagger', '3');
     keysPanel.innerHTML =
       `<span class="comic-mini-key"><kbd>WASD</kbd> Setir</span>` +
       `<span class="comic-mini-key"><kbd>KLIK</kbd> Tembak</span>` +
@@ -293,12 +314,18 @@ export class MenuOverlay {
     menuStack.appendChild(diffPanel);
     menuStack.appendChild(durPanel);
     menuStack.appendChild(keysPanel);
+    leftSlab.appendChild(topHazard);
     leftSlab.appendChild(brand);
     leftSlab.appendChild(menuStack);
+    leftSlab.appendChild(bottomHazard);
 
-    // Right Column: Framed Action-Movie Comic Poster
+    // Right Column: Live Sunburst + Parallax Framed Action-Movie Comic Poster
     const heroStage = document.createElement('div');
     heroStage.className = 'comic-hero-stage';
+
+    const sunburst = document.createElement('div');
+    sunburst.className = 'comic-sunburst';
+    sunburst.setAttribute('aria-hidden', 'true');
 
     const posterFrame = document.createElement('div');
     posterFrame.className = 'comic-poster-frame';
@@ -311,6 +338,14 @@ export class MenuOverlay {
     sfxBadge.className = 'comic-sfx-burst';
     sfxBadge.textContent = 'BRAKK!!';
 
+    const sfxGun = document.createElement('div');
+    sfxGun.className = 'comic-sfx-burst is-gun';
+    sfxGun.textContent = 'DOR! DOR!';
+
+    const muzzleFlare = document.createElement('div');
+    muzzleFlare.className = 'comic-muzzle-flare';
+    muzzleFlare.setAttribute('aria-hidden', 'true');
+
     const heroImg = document.createElement('img');
     heroImg.className = 'comic-poster-img';
     heroImg.src = '/images/menu_hero.jpg';
@@ -319,18 +354,43 @@ export class MenuOverlay {
 
     const narratorStrip = document.createElement('div');
     narratorStrip.className = 'comic-narrator-strip';
-    narratorStrip.textContent = 'SATU VAN. RIBUAN HANTU. GAS POL SAMPAI FAJAR!';
+    const tickerTrack = document.createElement('div');
+    tickerTrack.className = 'comic-ticker-track';
+    const tickerCopy =
+      '★ SATU VAN ★ RIBUAN HANTU ★ BERTAHAN 10 MENIT ★ GERGAJI · OBOR · PETIR ★ GAS POL SAMPAI FAJAR ';
+    tickerTrack.innerHTML = `<span>${tickerCopy}</span><span aria-hidden="true">${tickerCopy}</span>`;
+    narratorStrip.appendChild(tickerTrack);
 
     posterFrame.appendChild(issueStamp);
     posterFrame.appendChild(sfxBadge);
+    posterFrame.appendChild(sfxGun);
+    posterFrame.appendChild(muzzleFlare);
     posterFrame.appendChild(heroImg);
     posterFrame.appendChild(narratorStrip);
+    heroStage.appendChild(sunburst);
     heroStage.appendChild(posterFrame);
 
     homeLayout.appendChild(leftSlab);
     homeLayout.appendChild(heroStage);
     this.menuEl.appendChild(homeLayout);
     container.appendChild(this.menuEl);
+
+    this.onMenuPointerMoveBound = (event) => {
+      const rect = this.menuEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const px = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      const py = ((event.clientY - rect.top) / rect.height) * 2 - 1;
+      this.menuEl.style.setProperty('--px', px.toFixed(3));
+      this.menuEl.style.setProperty('--py', py.toFixed(3));
+    };
+    this.onMenuPointerLeaveBound = () => {
+      this.menuEl.style.setProperty('--px', '0');
+      this.menuEl.style.setProperty('--py', '0');
+    };
+    this.menuEl.addEventListener('pointermove', this.onMenuPointerMoveBound, {
+      passive: true,
+    });
+    this.menuEl.addEventListener('pointerleave', this.onMenuPointerLeaveBound);
 
     // -------- PAUSE OVERLAY (MATCHES REFERENCE: LEFT STACK + RIGHT CONTROLS) --------
     this.pauseEl = document.createElement('div');
@@ -363,12 +423,15 @@ export class MenuOverlay {
       iconSvg: ICONS.play,
       title: 'LANJUTKAN!',
       caption: 'Ayo tancap gas lagi, malam masih panjang!',
+      withArrows: true,
+      stagger: 0,
       onClick: () => callbacks.onResume(),
     });
 
     const vfxBtn = document.createElement('button');
     vfxBtn.type = 'button';
-    vfxBtn.className = 'comic-action-btn is-gold tilt-b';
+    vfxBtn.className = 'comic-action-btn is-gold tilt-b comic-slam-item';
+    vfxBtn.style.setProperty('--stagger', '1');
     vfxBtn.innerHTML =
       `<span class="comic-btn-icon">${ICONS.gear}</span>` +
       `<span class="comic-btn-body">` +
@@ -389,6 +452,7 @@ export class MenuOverlay {
       iconSvg: ICONS.restart,
       title: 'ULANGI!',
       caption: 'Mulai dari nol dengan tantangan yang sama...',
+      stagger: 2,
       onClick: () => callbacks.onRestart(),
     });
 
@@ -398,6 +462,7 @@ export class MenuOverlay {
       iconSvg: ICONS.exit,
       title: 'MENU UTAMA!',
       caption: '...serius? Sudah mau kabur duluan?',
+      stagger: 3,
       onClick: () => callbacks.onReturnToMenu(),
     });
 
@@ -587,6 +652,8 @@ export class MenuOverlay {
   }
 
   public dispose(): void {
+    this.menuEl.removeEventListener('pointermove', this.onMenuPointerMoveBound);
+    this.menuEl.removeEventListener('pointerleave', this.onMenuPointerLeaveBound);
     this.menuEl.remove();
     this.pauseEl.remove();
     this.resultEl.remove();
@@ -598,17 +665,25 @@ export class MenuOverlay {
     iconSvg: string;
     title: string;
     caption: string;
+    withArrows?: boolean;
+    stagger?: number;
     onClick: () => void;
   }): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `comic-action-btn ${opts.variant} ${opts.tilt}`;
+    btn.className = `comic-action-btn ${opts.variant} ${opts.tilt} comic-slam-item`;
+    if (opts.stagger !== undefined) {
+      btn.style.setProperty('--stagger', String(opts.stagger));
+    }
     btn.innerHTML =
       `<span class="comic-btn-icon">${opts.iconSvg}</span>` +
       `<span class="comic-btn-body">` +
       `<span class="comic-btn-title"></span>` +
       `<span class="comic-btn-caption"></span>` +
-      `</span>`;
+      `</span>` +
+      (opts.withArrows
+        ? `<span class="comic-go-arrows" aria-hidden="true">▶▶</span>`
+        : '');
     btn.querySelector('.comic-btn-title')!.textContent = opts.title;
     btn.querySelector('.comic-btn-caption')!.textContent = opts.caption;
     btn.addEventListener('click', () => {
@@ -625,6 +700,14 @@ export class MenuOverlay {
     for (const [diffId, btn] of this.difficultyBtns) {
       btn.classList.toggle('is-selected', diffId === this.selectedDifficulty);
     }
+    this.homeLayoutEl.dataset.difficulty = this.selectedDifficulty;
+    this.dangerBadgeEl.className = `comic-danger-badge is-${this.selectedDifficulty}`;
+    this.dangerBadgeEl.textContent =
+      this.selectedDifficulty === 'mudah'
+        ? 'BAHAYA: AMAN SENTOSA ★'
+        : this.selectedDifficulty === 'normal'
+          ? 'BAHAYA: SIAGA MALAM ★★'
+          : 'BAHAYA: NERAKA HUTAN!! ★★★';
     const cfg = DIFFICULTIES[this.selectedDifficulty];
     this.difficultyHintEl.textContent = `${cfg.tagline} (HP ${Math.round(cfg.enemyHpMul * 100)}% · DMG ${Math.round(cfg.enemyDamageMul * 100)}% · Boss ${Math.round(cfg.bossHpMul * 100)}% · XP ${Math.round(cfg.xpMul * 100)}%)`;
   }

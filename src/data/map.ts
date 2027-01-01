@@ -160,6 +160,7 @@ export const MAP_CONFIG = {
   propsPerChunkMin: 5,
   propsPerChunkMax: 8,
   mudSlowFactor: 0.58,
+  riverSlowFactor: 0.68,
   treeFadeCapacity: 16,
   propShadowCapacity: 260,
 } as const;

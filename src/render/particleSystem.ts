@@ -312,6 +312,48 @@ export class ParticleSystem {
     );
   }
 
+  public emitWaterSplash(x: number, y: number, z: number): void {
+    for (let i = 0; i < 3; i += 1) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 2.0 + Math.random() * 3.8;
+      this.spawn(
+        x + (Math.random() - 0.5) * 0.7,
+        y + 0.12,
+        z + (Math.random() - 0.5) * 0.7,
+        Math.cos(a) * spd,
+        2.6 + Math.random() * 2.8,
+        Math.sin(a) * spd,
+        0.26 + Math.random() * 0.16,
+        0.19 + Math.random() * 0.09,
+        11,
+        0.55,
+        1.25,
+        1.55,
+      );
+    }
+  }
+
+  public emitMudSplash(x: number, y: number, z: number): void {
+    for (let i = 0; i < 2; i += 1) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 1.6 + Math.random() * 3.2;
+      this.spawn(
+        x + (Math.random() - 0.5) * 0.65,
+        y + 0.08,
+        z + (Math.random() - 0.5) * 0.65,
+        Math.cos(a) * spd,
+        1.8 + Math.random() * 2.0,
+        Math.sin(a) * spd,
+        0.22 + Math.random() * 0.14,
+        0.17 + Math.random() * 0.08,
+        13,
+        0.38,
+        0.24,
+        0.13,
+      );
+    }
+  }
+
   public update(dt: number, elapsed: number, focusX: number, focusZ: number): void {
     // Update action particles
     let writeIdx = 0;

@@ -18,6 +18,7 @@ export interface VehicleConfig {
   maxTurnRate: number;
   boostTurnMultiplier: number;
   lateralGrip: number;
+  driftGrip: number;
   boostDuration: number;
   boostCooldown: number;
   collisionRadius: number;
@@ -38,16 +39,17 @@ export const VEHICLES: Record<VehicleTypeId, VehicleConfig> = {
     height: 1.5,
     length: 3.6,
     color: 0xd99b43,
-    maxSpeed: 13,
+    maxSpeed: 13.8,
     boostSpeedMultiplier: 1.65,
-    acceleration: 26,
-    boostAcceleration: 52,
-    deceleration: 14,
-    turnRadius: 3.8,
-    minTurnRate: 2.6,
-    maxTurnRate: 4.2,
-    boostTurnMultiplier: 0.72,
-    lateralGrip: 6.5,
+    acceleration: 34,
+    boostAcceleration: 56,
+    deceleration: 20,
+    turnRadius: 2.55,
+    minTurnRate: 4.2,
+    maxTurnRate: 6.4,
+    boostTurnMultiplier: 0.84,
+    lateralGrip: 7.2,
+    driftGrip: 3.4,
     boostDuration: 1.2,
     boostCooldown: 3.5,
     collisionRadius: 1.35,

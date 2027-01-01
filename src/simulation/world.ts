@@ -48,6 +48,7 @@ import { createBulletPool, spawnBullet, stepBullets } from './bulletPool';
 import { createChunkMap, forEachPropInArea, syncActiveChunks } from './chunkMap';
 import { clearAllEnemies, createEnemyPool, spawnEnemy } from './enemyPool';
 import { SpatialGrid } from './spatialGrid';
+import { sampleTerrain, type TerrainSample } from './terrain';
 import type {
   EnemyProjectileState,
   EnemyState,
@@ -65,6 +66,15 @@ import {
   spawnOrMergeXpOrb,
   stepXpOrbs,
 } from './xpOrbPool';
+
+const terrainTmp: TerrainSample = {
+  height: 0,
+  riverFactor: 0,
+  roadFactor: 0,
+  mudFactor: 0,
+  slopeX: 0,
+  slopeZ: 0,
+};
 
 function createTelegraphPool(capacity: number): GroundTelegraph[] {
   const pool: GroundTelegraph[] = new Array(capacity);
@@ -625,6 +635,7 @@ export function createVehicle(
     hitFlashTimer: 0,
     destroyed: false,
     inMud: false,
+    inRiver: false,
     width: config.width,
     height: config.height,
     length: config.length,
@@ -762,6 +773,7 @@ export function resetPrototypeRun(state: SimulationState): void {
     v.hitFlashTimer = 0;
     v.destroyed = false;
     v.inMud = false;
+    v.inRiver = false;
     v.weaponLevel = 1;
     v.autoWeaponLevels.side_saw = 0;
     v.autoWeaponLevels.orbit_torch = 0;
@@ -1549,27 +1561,42 @@ export function stepSimulation(
     const speedMul =
       turboLvl > 0 ? PASSIVE_STATS.turbo_engine.speedMultiplier[turboLvl - 1] : 1;
 
-    // Check if vehicle is driving through a mud puddle
-    let inMud = false;
+    // Check if vehicle is driving through a mud puddle prop
+    let inMudProp = false;
     forEachPropInArea(
       state.chunkMap,
       vehicle.position.x,
       vehicle.position.z,
       vehicle.collisionRadius * 0.65,
       (prop) => {
-        if (inMud || !prop.isMud) return;
+        if (inMudProp || !prop.isMud) return;
         const dx = vehicle.position.x - prop.x;
         const dz = vehicle.position.z - prop.z;
         const r = prop.radius + vehicle.collisionRadius * 0.3;
         if (dx * dx + dz * dz <= r * r) {
-          inMud = true;
+          inMudProp = true;
         }
       },
     );
-    vehicle.inMud = inMud;
 
-    const mudMul = inMud && !vehicle.isBoosting ? MAP_CONFIG.mudSlowFactor : 1;
-    const effectiveMaxSpeed = config.maxSpeed * speedMul * mudMul;
+    sampleTerrain(
+      vehicle.position.x,
+      vehicle.position.z,
+      state.chunkMap.seed,
+      terrainTmp,
+    );
+    vehicle.inRiver = terrainTmp.riverFactor > 0.52;
+    vehicle.inMud =
+      inMudProp || (!vehicle.inRiver && terrainTmp.mudFactor > 0.58);
+
+    const surfaceMul = vehicle.isBoosting
+      ? 1
+      : vehicle.inRiver
+        ? MAP_CONFIG.riverSlowFactor
+        : vehicle.inMud
+          ? MAP_CONFIG.mudSlowFactor
+          : 1;
+    const effectiveMaxSpeed = config.maxSpeed * speedMul * surfaceMul;
 
     vehicle.damageCooldown = Math.max(0, vehicle.damageCooldown - dt);
     vehicle.hitFlashTimer = Math.max(0, vehicle.hitFlashTimer - dt);
@@ -1612,30 +1639,34 @@ export function stepSimulation(
       vehicle.velocity.x * currentFwdX + vehicle.velocity.z * currentFwdZ;
 
     let angleDiff = 0;
+    let turnUrgency = 0;
     if (throttle > 0) {
       const dx = moveX / inputLen;
       const dz = moveZ / inputLen;
       const targetHeading = Math.atan2(-dx, -dz);
       angleDiff = shortestAngleDiff(vehicle.heading, targetHeading);
+      turnUrgency = clamp(Math.abs(angleDiff) / (Math.PI * 0.65), 0, 1);
 
       const baseTurnRate = clamp(
         Math.abs(currentFwdSpeed) / config.turnRadius,
         config.minTurnRate,
         config.maxTurnRate,
       );
-      const turnRate = vehicle.isBoosting
-        ? baseTurnRate * config.boostTurnMultiplier
-        : baseTurnRate;
-      const maxTurnStep = turnRate * dt;
+      let turnRate = baseTurnRate * (1 + turnUrgency * 0.45);
+      if (vehicle.isBoosting) {
+        turnRate *= config.boostTurnMultiplier;
+      }
+      const smoothedTurnRate = Math.min(Math.abs(angleDiff) * 11, turnRate);
+      const maxTurnStep = smoothedTurnRate * dt;
       vehicle.heading = normalizeAngle(
         vehicle.heading + clamp(angleDiff, -maxTurnStep, maxTurnStep),
       );
 
-      const targetSteer = clamp(angleDiff / (Math.PI * 0.45), -1, 1);
+      const targetSteer = clamp(angleDiff / (Math.PI * 0.42), -1, 1);
       vehicle.steerAngle +=
-        (targetSteer - vehicle.steerAngle) * Math.min(1, 12 * dt);
+        (targetSteer - vehicle.steerAngle) * Math.min(1, 14 * dt);
     } else {
-      vehicle.steerAngle *= Math.exp(-10 * dt);
+      vehicle.steerAngle *= Math.exp(-11 * dt);
     }
 
     const fwdX = -Math.sin(vehicle.heading);
@@ -1654,7 +1685,8 @@ export function stepSimulation(
         config.boostAcceleration * dt,
       );
     } else if (throttle > 0) {
-      const turnSpeedFactor = Math.abs(angleDiff) > Math.PI * 0.55 ? 0.65 : 1;
+      const turnSpeedFactor =
+        1 - clamp((Math.abs(angleDiff) - Math.PI * 0.45) / (Math.PI * 0.55), 0, 1) * 0.22;
       const targetSpeed = effectiveMaxSpeed * throttle * turnSpeedFactor;
       const rate =
         targetSpeed >= forwardSpeed ? config.acceleration : config.deceleration;
@@ -1663,7 +1695,9 @@ export function stepSimulation(
       forwardSpeed = moveTowards(forwardSpeed, 0, config.deceleration * dt);
     }
 
-    lateralSpeed *= Math.exp(-config.lateralGrip * dt);
+    const effectiveGrip =
+      config.lateralGrip + (config.driftGrip - config.lateralGrip) * turnUrgency;
+    lateralSpeed *= Math.exp(-effectiveGrip * dt);
     if (Math.abs(lateralSpeed) < 0.01) {
       lateralSpeed = 0;
     }
