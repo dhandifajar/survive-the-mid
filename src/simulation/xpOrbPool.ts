@@ -100,7 +100,11 @@ function getVehicleMagnetRadius(vehicle: VehicleState): number {
 export function stepXpOrbs(
   state: SimulationState,
   dt: number,
-  onCollectXp: (state: SimulationState, amount: number) => void,
+  onCollectXp: (
+    state: SimulationState,
+    amount: number,
+    collector: VehicleState,
+  ) => void,
 ): void {
   const orbs = state.xpOrbs;
   const vehicles = state.vehicles;
@@ -142,7 +146,7 @@ export function stepXpOrbs(
         const value = orb.value;
         orb.active = false;
         orb.magnetizedBy = '';
-        onCollectXp(state, value);
+        onCollectXp(state, value, collector);
         continue;
       }
 

@@ -315,3 +315,21 @@ Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/bl
     * **Lobby Tanpa Akun (Cukup Nama):** pemain menyimpan nama di `localStorage`, membuat room atau bergabung dengan kode, memilih kendaraan & senjata secara *live*, Host mengatur kesulitan/durasi, *guest* menekan **`SIAP`**, Host hanya bisa memulai setelah semua siap, lalu room dikunci (`lock()` + `onAuth`) agar pemain telat ditolak.
     * **Verifikasi:** `npm run build` exit 0 (`630ms`, `dist/assets/index-CCnosGcT.css` `62.49 kB`, `dist/assets/index-C05oM7XZ.js` `1.256,71 kB`), `npm run typecheck:server` exit 0, `SIM_ISOLATION_CLEAN`, dan audit integrasi Colyseus langsung **`ALL_TASK_31_AUDIT_PASSED code=8HB7LB players=2 lateRejected=true`**.
   * **Status:** **`3.1` selesai & diaudit**. Berikutnya: **Tahap 3, Tugas `3.2` (Sinkronisasi server-authoritative untuk monster, damage, & XP)**.
+* **Tahap 3, Tugas `3.2` — Sinkronisasi Server-Authoritative Mode A Konvoi (SELESAI & DIAUDIT):**
+  * **Pemolesan Multi-Kendaraan di `simulation/` (`src/simulation/xpOrbPool.ts`, `src/simulation/world.ts`):**
+    * `stepXpOrbs` kini meneruskan `collector: VehicleState` ke `onCollectXp` agar partikel XP muncul di kendaraan rekan yang memungut orb.
+    * `stepEnemySpawningAndRelocation` memilih kendaraan hidup secara acak sebagai *anchor* spawn agar monster mengepung seluruh tim konvoi (bukan hanya `vehicles[0]`).
+    * Menambahkan helper **`startConvoyMatch(state, difficulty, durationMinutes, vehicles, maxEnemies = 200)`** untuk inisialisasi gelombang/boss/POI/XP multi-kendaraan dengan batas `200` monster (PRD §14).
+  * **Protokol Snapshot Ringkas Berbasis Tuple (`src/net/convoyProtocol.ts`):**
+    * Tabel indeks bersama (`CONVOY_MONSTER_TYPES` 19 monster/boss, `CONVOY_ELITE_TRAITS`, `CONVOY_BULLET_VISUALS`, `CONVOY_HAZARD_KINDS`, `CONVOY_SHOCKWAVE_KINDS`, `CONVOY_VFX_KINDS`) dan kuantisasi `q2()`.
+    * Tipe tuple ringkas untuk `enemies` (dengan *bitmask* `flags`: hitFlash/enraged/clone/elite/shield/charging), `bullets`, `xpOrbs`, `enemyProjectiles`, `telegraphs`, `hazards`, `mines`, `lightning`, `shockwaves`, dan `vfx` (hanya event baru sejak snapshot terakhir).
+  * **Server Authoritative Penuh (`server/rooms/ConvoyRoom.ts`):**
+    * Menjalankan simulasi penuh 30 Hz (monster, elite, boss, peluru, damage, orb XP, POI, hazard, ranjau, petir, victory/defeat) dan menyiarkan **`convoy_state`** @ **20 Hz** (+ siaran instan saat pause level-up berubah atau permainan selesai).
+    * Delta `destroyedPropIds`, `claimedPoiIds`, dan `collectedPickupIds` hanya dikirim saat ukuran `Set` bertambah.
+    * Menerima pesan `'choose_upgrade'` dan `'reroll_upgrade'` untuk memilih/mengacak kartu upgrade langsung di server.
+  * **Interpolasi Halus Berbasis UID di Klien (`src/net/convoyClient.ts`, `levelUpModal.ts`, `menuOverlay.ts`, `main.ts`, `style.css`):**
+    * Memetakan tiap monster berdasarkan **`uid`** (`enemySlotByUid`) dengan *exponential smoothing* (`blend = 1 - exp(-16*dt)`, snap bila teleport `> 6m`) agar bebas efek *fly-across* antar slot.
+    * *Dead-reckoning* pendek (`<= 60ms`) untuk peluru, proyektil musuh, timer hazard/ranjau/petir/shockwave; antrean FIFO `vfx` memastikan tidak ada partikel/SFX yang terlewat di antara snapshot.
+    * Banner `KONVOI · KODE XXXXXX · N/4` dipindah ke kiri atas di bawah FPS agar HUD atas-tengah (XP, timer, Boss HP, toast POI) tetap terbuka penuh.
+  * **Verifikasi:** `npm run build` exit 0 (`592ms`, `dist/assets/index-CSaxiql7.css` `62.73 kB`, `dist/assets/index-BeSzrkJY.js` `1.264,68 kB`), `npm run typecheck:server` exit 0, `SIM_ISOLATION_CLEAN`, regresi `audit_task_31.ts` **`ALL_TASK_31_AUDIT_PASSED code=LAD4M6 players=2 lateRejected=true`**, dan audit live **`ALL_TASK_32_AUDIT_PASSED code=SWQZQM enemies=5 kills=3 bullets=4 maxBytes=2363 interp=14.19->14.66`**.
+  * **Status:** **`3.2` selesai & diaudit**. Berikutnya: **Tahap 3, Tugas `3.3` (Mekanik tim: XP bersama, batas waktu pilih upgrade 15 detik + auto-pick, *revive* 3 detik di dekat kendaraan hancur, & penyesuaian jumlah/HP monster sesuai jumlah pemain)**.

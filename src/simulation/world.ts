@@ -739,7 +739,7 @@ export function chooseLevelUpUpgrade(
       v.evolutions[evoId] = true;
       emitVfx(state, 'revive', v.position.x, 1.1, v.position.z, 1.5);
       spawnShockwave(state, 'revive', v.position.x, v.position.z, 7.5, 0.45, 0xf5be3b);
-    } else if (choice.category === 'primary' && choice.id === v.weaponId) {
+    } else if (choice.category === 'primary') {
       v.weaponLevel = Math.min(MAX_WEAPON_LEVEL, v.weaponLevel + 1);
       const nextMax = computeVehicleMaxAmmo(v);
       const diff = nextMax - v.maxAmmo;
@@ -1321,6 +1321,71 @@ export function resetPrototypeRun(state: SimulationState): void {
   state.phase = 'playing';
 }
 
+export function startConvoyMatch(
+  state: SimulationState,
+  difficulty: DifficultyId,
+  durationMinutes: number,
+  vehicles: VehicleState[],
+  maxEnemies = 200,
+): void {
+  state.vehicles = vehicles;
+  state.difficulty = difficulty;
+  state.isEndless = durationMinutes <= 0;
+  state.targetDurationSec = state.isEndless
+    ? 0
+    : Math.max(60, Math.round(durationMinutes * 60));
+  if (vehicles[0]) {
+    state.selectedVehicleType = vehicles[0].typeId;
+    state.selectedWeaponId = vehicles[0].weaponId;
+  }
+
+  for (let i = 0; i < state.bullets.length; i += 1) {
+    state.bullets[i].active = false;
+  }
+  state.activeBulletCount = 0;
+
+  clearAllEnemies(state);
+  clearAllXpOrbs(state);
+  clearAllLightning(state);
+  clearAllHazards(state);
+  clearAllMines(state);
+  clearAllShockwaves(state);
+  clearAllEnemyProjectiles(state);
+  clearAllTelegraphs(state);
+  state.spatialGrid.clear();
+  resetChunkMap(state.chunkMap, state.vehicles);
+  state.elapsedTime = 0;
+  state.spawnTimer = 0;
+  state.killCount = 0;
+  state.hitstopTimer = 0;
+  state.screenShake = 0;
+  state.bossSpawnedOnce = false;
+  state.bossesSpawnedCount = 0;
+  state.eliteSpawnTimer = ELITE_CONFIG.spawnStartSec;
+  state.postBossCalmTimer = 0;
+  state.activeBossIndex = -1;
+  state.endlessWave = 1;
+  state.nextBossTime = WAVE1_CONFIG.bossSpawnTime;
+  state.level = 1;
+  state.xp = 0;
+  state.xpToNext = getXpToNextLevel(1);
+  state.pendingLevelUps = 0;
+  state.isPausedForLevelUp = false;
+  state.rerollsRemaining = INITIAL_REROLLS;
+  state.levelUpChoices = [];
+  state.nextLevelUpRareBoost = false;
+  state.poiBannerText = '';
+  state.poiBannerTimer = 0;
+  state.poiBannerKind = '';
+  const diff = DIFFICULTIES[state.difficulty];
+  state.targetEnemyCount = clamp(
+    Math.round(SPAWN_CONFIG.defaultTargetCount * diff.targetCountMul),
+    1,
+    maxEnemies,
+  );
+  state.phase = 'playing';
+}
+
 export function setSelectedVehicleType(
   state: SimulationState,
   typeId: VehicleTypeId,
@@ -1404,12 +1469,24 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
   const enemies = state.enemies;
   const vehicles = state.vehicles;
 
-  let anchor: VehicleState | null = null;
+  let aliveCount = 0;
   for (let i = 0; i < vehicles.length; i += 1) {
     if (!vehicles[i].destroyed) {
+      aliveCount += 1;
+    }
+  }
+  if (aliveCount === 0) {
+    return;
+  }
+  let targetAliveIdx = Math.floor(nextRandom(state) * aliveCount);
+  let anchor: VehicleState | null = null;
+  for (let i = 0; i < vehicles.length; i += 1) {
+    if (vehicles[i].destroyed) continue;
+    if (targetAliveIdx === 0) {
       anchor = vehicles[i];
       break;
     }
+    targetAliveIdx -= 1;
   }
   if (!anchor) {
     return;
@@ -2575,11 +2652,8 @@ function stepEnemiesAndCollisions(state: SimulationState, dt: number): void {
   state.activeBossIndex = bossIdx;
 
   // XP Orbs & Level-up triggers
-  stepXpOrbs(state, dt, (st, amount) => {
-    const p = st.vehicles[0];
-    if (p) {
-      emitVfx(st, 'xp', p.position.x, 1.0, p.position.z, 0.7);
-    }
+  stepXpOrbs(state, dt, (st, amount, collector) => {
+    emitVfx(st, 'xp', collector.position.x, 1.0, collector.position.z, 0.7);
     grantXp(st, amount);
   });
 }

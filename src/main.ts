@@ -176,6 +176,7 @@ const convoyCallbacks = {
     appMode = 'convoy';
     localVehicleId = sid;
     container!.dataset.mode = appMode;
+    resetPrototypeRun(state);
     state.vehicles = [];
     for (let i = 0; i < state.enemies.length; i += 1) {
       state.enemies[i].active = false;
@@ -303,6 +304,12 @@ const handleStart = (
 const handleRestart = () => {
   soundSystem.unlock();
   soundSystem.playUiClick();
+  if (appMode === 'convoy') {
+    void convoyClient.disconnect();
+    restoreSoloState();
+    handleOpenLobby();
+    return;
+  }
   if (appMode !== 'solo') {
     return;
   }
@@ -435,11 +442,19 @@ const levelUpModal = new LevelUpModal(
   container,
   (idx) => {
     soundSystem.playUiClick();
-    chooseLevelUpUpgrade(state, idx);
+    if (appMode === 'convoy') {
+      convoyClient.chooseUpgrade(idx);
+    } else {
+      chooseLevelUpUpgrade(state, idx);
+    }
   },
   () => {
     soundSystem.playUiClick();
-    rerollLevelUpChoices(state);
+    if (appMode === 'convoy') {
+      convoyClient.rerollUpgrade();
+    } else {
+      rerollLevelUpChoices(state);
+    }
   },
 );
 
@@ -616,9 +631,9 @@ function loop(now: number): void {
       }
     }
   }
-  levelUpModal.update(state);
+  levelUpModal.update(state, localVehicleId);
   edgeIndicators.update(state, localVehicleId, projectWorld);
-  menuOverlay?.update(state);
+  menuOverlay?.update(state, localVehicleId);
 
   const hudVehicle = findLocalVehicle();
   if (hudVehicle) {

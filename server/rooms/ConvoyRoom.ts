@@ -6,6 +6,7 @@ import {
   DURATION_OPTIONS,
   type DifficultyId,
 } from '../../src/data/gameConfig';
+import { AUTO_WEAPON_ORDER } from '../../src/data/upgrades';
 import { DEFAULT_VEHICLE, VEHICLES, type VehicleTypeId } from '../../src/data/vehicles';
 import {
   DEFAULT_PRIMARY_WEAPON,
@@ -13,8 +14,28 @@ import {
   type PrimaryWeaponId,
 } from '../../src/data/weapons';
 import {
+  CONVOY_BULLET_VISUALS,
+  CONVOY_ELITE_TRAITS,
+  CONVOY_HAZARD_KINDS,
+  CONVOY_MAX_ENEMIES,
   CONVOY_MAX_PLAYERS,
+  CONVOY_MONSTER_TYPES,
+  CONVOY_SHOCKWAVE_KINDS,
+  CONVOY_VFX_KINDS,
+  q2,
   sanitizePlayerName,
+  type ConvoyBulletTuple,
+  type ConvoyEnemyProjTuple,
+  type ConvoyEnemyTuple,
+  type ConvoyHazardTuple,
+  type ConvoyLightningTuple,
+  type ConvoyMineTuple,
+  type ConvoyShockwaveTuple,
+  type ConvoyTelegraphTuple,
+  type ConvoyVehicleSnapshot,
+  type ConvoyVfxTuple,
+  type ConvoyWorldSnapshot,
+  type ConvoyXpOrbTuple,
   type LobbyMatchStartedPayload,
   type LobbyPhase,
   type LobbyPlayerInfo,
@@ -23,19 +44,17 @@ import {
   type LobbyUpdatePlayerPayload,
   type LobbyUpdateSettingsPayload,
 } from '../../src/net/convoyProtocol';
-import type {
-  SpikeBulletSnapshot,
-  SpikeInputPayload,
-  SpikeSnapshot,
-  SpikeVehicleSnapshot,
-} from '../../src/net/spikeProtocol';
+import type { SpikeInputPayload } from '../../src/net/spikeProtocol';
 import { syncActiveChunks } from '../../src/simulation/chunkMap';
 import type { SimulationState, VehicleCommand } from '../../src/simulation/types';
 import {
+  chooseLevelUpUpgrade,
   createSimulationState,
   createVehicle,
+  rerollLevelUpChoices,
   setGamePhase,
   setTargetEnemyCount,
+  startConvoyMatch,
   stepSimulation,
 } from '../../src/simulation/world';
 import {
@@ -45,8 +64,33 @@ import {
 } from '../roomRegistry';
 
 const SIM_TICK_RATE = 30;
-const BROADCAST_INTERVAL_SEC = 0.05; // 20 Hz state snapshots
-const MAX_SNAPSHOT_BULLETS = 64;
+const BROADCAST_INTERVAL_SEC = 0.05; // 20 Hz authoritative snapshots
+const MAX_SNAPSHOT_BULLETS = 160;
+const MAX_SNAPSHOT_XP_ORBS = 160;
+const MAX_SNAPSHOT_ENEMY_PROJ = 48;
+const MAX_SNAPSHOT_HAZARDS = 48;
+const MAX_SNAPSHOT_MINES = 24;
+const MAX_SNAPSHOT_LIGHTNING = 36;
+const MAX_SNAPSHOT_SHOCKWAVES = 24;
+
+const MONSTER_INDEX = new Map<string, number>(
+  CONVOY_MONSTER_TYPES.map((id, i) => [id, i]),
+);
+const ELITE_INDEX = new Map<string, number>(
+  CONVOY_ELITE_TRAITS.map((id, i) => [id, i]),
+);
+const BULLET_VIS_INDEX = new Map<string, number>(
+  CONVOY_BULLET_VISUALS.map((id, i) => [id, i]),
+);
+const HAZARD_INDEX = new Map<string, number>(
+  CONVOY_HAZARD_KINDS.map((id, i) => [id, i]),
+);
+const SHOCKWAVE_INDEX = new Map<string, number>(
+  CONVOY_SHOCKWAVE_KINDS.map((id, i) => [id, i]),
+);
+const VFX_INDEX = new Map<string, number>(
+  CONVOY_VFX_KINDS.map((id, i) => [id, i]),
+);
 
 function clampUnit(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -116,6 +160,13 @@ export class ConvoyRoom extends Room {
   private readonly commandMap = new Map<string, VehicleCommand>();
   private readonly commandBuffer: VehicleCommand[] = [];
   private broadcastAccum = 0;
+  private snapshotSeq = 0;
+  private lastBroadcastVfxSeq = 0;
+  private lastPausedForLevelUp = false;
+  private lastDestroyedPropCount = 0;
+  private lastClaimedPoiCount = 0;
+  private lastCollectedPickupCount = 0;
+  private finalPhaseBroadcasted = false;
 
   override onCreate(options?: ConvoyCreateOptions): void {
     this.roomCode = allocateRoomCode(this.roomId);
@@ -215,9 +266,44 @@ export class ConvoyRoom extends Room {
       cmd.autoMode = Boolean(payload.autoMode);
     });
 
+    this.onMessage('choose_upgrade', (_client: Client, payload: { index?: unknown }) => {
+      if (
+        this.lobbyPhase !== 'playing' ||
+        !this.simState.isPausedForLevelUp ||
+        typeof payload?.index !== 'number'
+      ) {
+        return;
+      }
+      if (chooseLevelUpUpgrade(this.simState, Math.floor(payload.index))) {
+        this.lastPausedForLevelUp = this.simState.isPausedForLevelUp;
+        this.broadcastWorldSnapshot();
+      }
+    });
+
+    this.onMessage('reroll_upgrade', () => {
+      if (this.lobbyPhase !== 'playing' || !this.simState.isPausedForLevelUp) {
+        return;
+      }
+      if (rerollLevelUpChoices(this.simState)) {
+        this.broadcastWorldSnapshot();
+      }
+    });
+
     this.setFixedTimestep((ctx) => {
       if (this.lobbyPhase !== 'playing' || this.simState.vehicles.length === 0) {
         return;
+      }
+
+      if (this.simState.phase === 'victory' || this.simState.phase === 'defeat') {
+        if (!this.finalPhaseBroadcasted) {
+          this.finalPhaseBroadcasted = true;
+          this.broadcastWorldSnapshot();
+        }
+        return;
+      }
+
+      if (this.simState.targetEnemyCount > CONVOY_MAX_ENEMIES) {
+        this.simState.targetEnemyCount = CONVOY_MAX_ENEMIES;
       }
 
       this.commandBuffer.length = 0;
@@ -231,10 +317,19 @@ export class ConvoyRoom extends Room {
         cmd.reload = false;
       }
 
+      const pauseChanged =
+        this.simState.isPausedForLevelUp !== this.lastPausedForLevelUp;
+      const curPhase: string = this.simState.phase;
+      const finishedNow = curPhase === 'victory' || curPhase === 'defeat';
+
       this.broadcastAccum += ctx.dt;
-      if (this.broadcastAccum >= BROADCAST_INTERVAL_SEC) {
-        this.broadcastAccum -= BROADCAST_INTERVAL_SEC;
-        this.broadcastSnapshot();
+      if (pauseChanged || finishedNow || this.broadcastAccum >= BROADCAST_INTERVAL_SEC) {
+        this.broadcastAccum = 0;
+        this.lastPausedForLevelUp = this.simState.isPausedForLevelUp;
+        if (finishedNow) {
+          this.finalPhaseBroadcasted = true;
+        }
+        this.broadcastWorldSnapshot();
       }
     }, SIM_TICK_RATE);
   }
@@ -291,7 +386,7 @@ export class ConvoyRoom extends Room {
         this.simState.vehicles.splice(idx, 1);
       }
       syncActiveChunks(this.simState.chunkMap, this.simState.vehicles);
-      this.broadcastSnapshot();
+      this.broadcastWorldSnapshot();
     }
 
     updateRoomListing(this.roomCode, {
@@ -310,27 +405,25 @@ export class ConvoyRoom extends Room {
   private startMatch(): void {
     this.lobbyPhase = 'playing';
     this.simState = createSimulationState();
-    this.simState.vehicles.length = 0;
-    this.simState.difficulty = this.lobbySettings.difficulty;
-    this.simState.isEndless = this.lobbySettings.durationMinutes <= 0;
-    this.simState.targetDurationSec = this.simState.isEndless
-      ? 0
-      : this.lobbySettings.durationMinutes * 60;
-    // Task 3.1 focuses on room & lobby + synced convoy spawn;
-    // authoritative shared enemies/XP/revive come in Tasks 3.2 & 3.3.
-    setTargetEnemyCount(this.simState, 0);
-    setGamePhase(this.simState, 'playing');
     this.commandMap.clear();
     this.broadcastAccum = 0;
+    this.snapshotSeq = 0;
+    this.lastBroadcastVfxSeq = this.simState.vfxSeq;
+    this.lastPausedForLevelUp = false;
+    this.lastDestroyedPropCount = 0;
+    this.lastClaimedPoiCount = 0;
+    this.lastCollectedPickupCount = 0;
+    this.finalPhaseBroadcasted = false;
 
     const ordered = this.getOrderedPlayers();
     const spacing = 4.6;
     const startOffset = ((ordered.length - 1) * spacing) / 2;
+    const convoyVehicles = [];
     for (let i = 0; i < ordered.length; i += 1) {
       const p = ordered[i];
       const spawnX = i * spacing - startOffset;
       const veh = createVehicle(p.sessionId, p.vehicleType, spawnX, 0, p.weaponId);
-      this.simState.vehicles.push(veh);
+      convoyVehicles.push(veh);
       this.commandMap.set(p.sessionId, {
         vehicleId: p.sessionId,
         moveX: 0,
@@ -344,7 +437,14 @@ export class ConvoyRoom extends Room {
       });
     }
 
-    syncActiveChunks(this.simState.chunkMap, this.simState.vehicles);
+    startConvoyMatch(
+      this.simState,
+      this.lobbySettings.difficulty,
+      this.lobbySettings.durationMinutes,
+      convoyVehicles,
+      CONVOY_MAX_ENEMIES,
+    );
+
     updateRoomListing(this.roomCode, {
       players: this.players.size,
       phase: 'playing',
@@ -358,7 +458,7 @@ export class ConvoyRoom extends Room {
     };
     this.broadcastLobbyState();
     this.broadcast('match_started', startedPayload);
-    this.broadcastSnapshot();
+    this.broadcastWorldSnapshot();
   }
 
   private allocateSlot(): number {
@@ -398,60 +498,291 @@ export class ConvoyRoom extends Room {
     this.broadcast('lobby_state', snapshot);
   }
 
-  private broadcastSnapshot(): void {
-    const vehicles: SpikeVehicleSnapshot[] = this.simState.vehicles.map((v) => {
+  private broadcastWorldSnapshot(): void {
+    const st = this.simState;
+    this.snapshotSeq += 1;
+
+    const vehicles: ConvoyVehicleSnapshot[] = st.vehicles.map((v) => {
       const p = this.players.get(v.id);
+      const autoLevels: number[] = new Array(AUTO_WEAPON_ORDER.length);
+      for (let i = 0; i < AUTO_WEAPON_ORDER.length; i += 1) {
+        autoLevels[i] = v.autoWeaponLevels[AUTO_WEAPON_ORDER[i]];
+      }
+      const orbitTorches: Array<[number, number]> = [];
+      for (let t = 0; t < v.orbitTorches.length; t += 1) {
+        if (v.orbitTorches[t].active) {
+          orbitTorches.push([q2(v.orbitTorches[t].x), q2(v.orbitTorches[t].z)]);
+        }
+      }
       return {
         id: v.id,
         name: p?.name,
+        slot: p?.slot ?? 0,
         typeId: v.typeId,
         weaponId: v.weaponId,
-        slot: p?.slot ?? 0,
-        x: v.position.x,
-        z: v.position.z,
-        vx: v.velocity.x,
-        vz: v.velocity.z,
-        heading: v.heading,
-        speed: v.speed,
-        steerAngle: v.steerAngle,
-        aimAngle: v.aimAngle,
-        aimX: v.aimDir.x,
-        aimZ: v.aimDir.z,
-        auxTurretAngle: v.auxTurretAngle,
-        auxTurretFlashTimer: v.auxTurretFlashTimer,
+        weaponLevel: v.weaponLevel,
+        x: q2(v.position.x),
+        z: q2(v.position.z),
+        vx: q2(v.velocity.x),
+        vz: q2(v.velocity.z),
+        heading: q2(v.heading),
+        speed: q2(v.speed),
+        steerAngle: q2(v.steerAngle),
+        aimAngle: q2(v.aimAngle),
+        aimX: q2(v.aimDir.x),
+        aimZ: q2(v.aimDir.z),
+        auxTurretAngle: q2(v.auxTurretAngle),
+        auxTurretFlashTimer: q2(v.auxTurretFlashTimer),
         isBoosting: v.isBoosting,
-        boostRemaining: v.boostRemaining,
-        boostCooldown: v.boostCooldown,
-        hp: v.hp,
-        maxHp: v.maxHp,
+        boostRemaining: q2(v.boostRemaining),
+        boostCooldown: q2(v.boostCooldown),
+        hp: Math.ceil(v.hp),
+        maxHp: Math.round(v.maxHp),
+        destroyed: v.destroyed,
+        hitFlashTimer: q2(v.hitFlashTimer),
+        healFlashTimer: q2(v.healFlashTimer),
+        invulnTimer: q2(v.invulnTimer),
+        shieldReady: v.shieldReady,
         ammo: v.ammo,
         maxAmmo: v.maxAmmo,
-        reloadRemaining: v.reloadRemaining,
-        muzzleFlashTimer: v.muzzleFlashTimer,
+        reloadRemaining: q2(v.reloadRemaining),
+        muzzleFlashTimer: q2(v.muzzleFlashTimer),
+        autoMode: v.autoMode,
         inMud: v.inMud,
         inRiver: v.inRiver,
+        autoLevels,
+        lampDroneX: q2(v.lampDronePos.x),
+        lampDroneZ: q2(v.lampDronePos.z),
+        orbitTorchAngle: q2(v.orbitTorchAngle),
+        orbitTorches,
+        spikeBumper: v.passiveLevels.spike_bumper > 0,
+        cincinApi: v.evolutions.cincin_api,
       };
     });
 
-    const bullets: SpikeBulletSnapshot[] = [];
-    const pool = this.simState.bullets;
-    for (let i = 0; i < pool.length && bullets.length < MAX_SNAPSHOT_BULLETS; i += 1) {
-      const b = pool[i];
-      if (!b.active) continue;
-      bullets.push({
-        x: b.position.x,
-        z: b.position.z,
-        h: b.heading,
-      });
+    const enemies: ConvoyEnemyTuple[] = [];
+    let activeBossUid = -1;
+    const ePool = st.enemies;
+    for (let i = 0; i < ePool.length && enemies.length < CONVOY_MAX_ENEMIES; i += 1) {
+      const e = ePool[i];
+      if (!e.active) continue;
+      if (i === st.activeBossIndex) {
+        activeBossUid = e.uid;
+      }
+      const traitIdx = ELITE_INDEX.get(e.eliteTrait) ?? 0;
+      let flags = (traitIdx & 7) << 3;
+      if (e.hitFlashTimer > 0) flags |= 1;
+      if (e.enraged) flags |= 2;
+      if (e.isShadowClone) flags |= 4;
+      if (e.eliteShield > 0) flags |= 64;
+      if (e.chargeActiveTimer > 0) flags |= 128;
+      enemies.push([
+        e.uid,
+        MONSTER_INDEX.get(e.typeId) ?? 0,
+        q2(e.position.x),
+        q2(e.position.z),
+        q2(e.heading),
+        Math.ceil(e.hp),
+        Math.round(e.maxHp),
+        flags,
+        q2(e.hopProgress),
+      ]);
     }
 
-    const snapshot: SpikeSnapshot = {
-      seed: this.simState.chunkMap.seed,
-      elapsedTime: this.simState.elapsedTime,
+    const bullets: ConvoyBulletTuple[] = [];
+    const bPool = st.bullets;
+    for (let i = 0; i < bPool.length && bullets.length < MAX_SNAPSHOT_BULLETS; i += 1) {
+      const b = bPool[i];
+      if (!b.active) continue;
+      const spd = Math.hypot(b.velocity.x, b.velocity.z);
+      bullets.push([
+        q2(b.position.x),
+        q2(b.position.z),
+        q2(b.heading),
+        q2(spd),
+        BULLET_VIS_INDEX.get(b.visualKind) ?? 0,
+        b.colorHex,
+        q2(b.scale),
+      ]);
+    }
+
+    const xpOrbs: ConvoyXpOrbTuple[] = [];
+    const oPool = st.xpOrbs;
+    for (let i = 0; i < oPool.length && xpOrbs.length < MAX_SNAPSHOT_XP_ORBS; i += 1) {
+      const o = oPool[i];
+      if (!o.active) continue;
+      xpOrbs.push([q2(o.position.x), q2(o.position.z), o.isLarge ? 1 : 0]);
+    }
+
+    const enemyProjectiles: ConvoyEnemyProjTuple[] = [];
+    const epPool = st.enemyProjectiles;
+    for (
+      let i = 0;
+      i < epPool.length && enemyProjectiles.length < MAX_SNAPSHOT_ENEMY_PROJ;
+      i += 1
+    ) {
+      const p = epPool[i];
+      if (!p.active) continue;
+      enemyProjectiles.push([
+        q2(p.position.x),
+        q2(p.position.z),
+        q2(p.velocity.x),
+        q2(p.velocity.z),
+        q2(p.radius),
+        p.isBossShot ? 1 : 0,
+      ]);
+    }
+
+    const telegraphs: ConvoyTelegraphTuple[] = [];
+    for (let i = 0; i < st.telegraphs.length; i += 1) {
+      const t = st.telegraphs[i];
+      if (!t.active && t.burstTimer <= 0) continue;
+      telegraphs.push([
+        q2(t.x),
+        q2(t.z),
+        q2(t.radius),
+        q2(t.progress),
+        q2(t.burstTimer),
+        t.isMeteor ? 1 : 0,
+      ]);
+    }
+
+    const hazards: ConvoyHazardTuple[] = [];
+    const hPool = st.hazardZones;
+    for (let i = 0; i < hPool.length && hazards.length < MAX_SNAPSHOT_HAZARDS; i += 1) {
+      const h = hPool[i];
+      if (!h.active) continue;
+      hazards.push([
+        HAZARD_INDEX.get(h.kind) ?? 0,
+        q2(h.x),
+        q2(h.z),
+        q2(h.originX),
+        q2(h.originZ),
+        q2(h.radius),
+        q2(h.ttl),
+        q2(h.maxTtl),
+      ]);
+    }
+
+    const mines: ConvoyMineTuple[] = [];
+    const mPool = st.mines;
+    for (let i = 0; i < mPool.length && mines.length < MAX_SNAPSHOT_MINES; i += 1) {
+      const m = mPool[i];
+      if (!m.active) continue;
+      mines.push([
+        q2(m.x),
+        q2(m.z),
+        q2(m.radius),
+        q2(m.armedTimer),
+        m.vortex ? 1 : 0,
+      ]);
+    }
+
+    const lightning: ConvoyLightningTuple[] = [];
+    const lPool = st.lightningBolts;
+    for (let i = 0; i < lPool.length && lightning.length < MAX_SNAPSHOT_LIGHTNING; i += 1) {
+      const l = lPool[i];
+      if (!l.active) continue;
+      lightning.push([
+        q2(l.x1),
+        q2(l.z1),
+        q2(l.x2),
+        q2(l.z2),
+        q2(l.ttl),
+        q2(l.maxTtl),
+        l.level,
+        l.hopIndex,
+      ]);
+    }
+
+    const shockwaves: ConvoyShockwaveTuple[] = [];
+    const sPool = st.shockwaves;
+    for (
+      let i = 0;
+      i < sPool.length && shockwaves.length < MAX_SNAPSHOT_SHOCKWAVES;
+      i += 1
+    ) {
+      const sw = sPool[i];
+      if (!sw.active) continue;
+      shockwaves.push([
+        SHOCKWAVE_INDEX.get(sw.kind) ?? 0,
+        q2(sw.x),
+        q2(sw.z),
+        q2(sw.radius),
+        q2(sw.age),
+        q2(sw.duration),
+        sw.colorHex,
+        q2(sw.angle),
+      ]);
+    }
+
+    const vfx: ConvoyVfxTuple[] = [];
+    if (st.vfxSeq > this.lastBroadcastVfxSeq) {
+      const vPool = st.vfxEvents;
+      const startSeq = Math.max(this.lastBroadcastVfxSeq + 1, st.vfxSeq - vPool.length + 1);
+      for (let seq = startSeq; seq <= st.vfxSeq; seq += 1) {
+        const ev = vPool[(seq - 1) & (vPool.length - 1)];
+        if (ev.seq !== seq) continue;
+        vfx.push([
+          ev.seq,
+          VFX_INDEX.get(ev.kind) ?? 0,
+          q2(ev.x),
+          q2(ev.y),
+          q2(ev.z),
+          q2(ev.scale),
+        ]);
+      }
+      this.lastBroadcastVfxSeq = st.vfxSeq;
+    }
+
+    const snapshot: ConvoyWorldSnapshot = {
+      seq: this.snapshotSeq,
+      seed: st.chunkMap.seed,
+      phase: st.phase,
+      difficulty: st.difficulty,
+      isEndless: st.isEndless,
+      endlessWave: st.endlessWave,
+      targetDurationSec: st.targetDurationSec,
+      elapsedTime: q2(st.elapsedTime),
+      killCount: st.killCount,
+      level: st.level,
+      xp: st.xp,
+      xpToNext: st.xpToNext,
+      pendingLevelUps: st.pendingLevelUps,
+      isPausedForLevelUp: st.isPausedForLevelUp,
+      rerollsRemaining: st.rerollsRemaining,
+      levelUpChoices: st.isPausedForLevelUp ? st.levelUpChoices : undefined,
+      screenShake: q2(st.screenShake),
+      activeBossUid,
+      poiBannerText: st.poiBannerText,
+      poiBannerTimer: q2(st.poiBannerTimer),
+      poiBannerKind: st.poiBannerKind,
       vehicles,
+      enemies,
       bullets,
+      xpOrbs,
+      enemyProjectiles,
+      telegraphs,
+      hazards,
+      mines,
+      lightning,
+      shockwaves,
+      vfx,
     };
 
-    this.broadcast('spike_state', snapshot);
+    if (st.chunkMap.destroyedPropIds.size !== this.lastDestroyedPropCount) {
+      this.lastDestroyedPropCount = st.chunkMap.destroyedPropIds.size;
+      snapshot.destroyedPropIds = Array.from(st.chunkMap.destroyedPropIds);
+    }
+    if (st.chunkMap.claimedPoiIds.size !== this.lastClaimedPoiCount) {
+      this.lastClaimedPoiCount = st.chunkMap.claimedPoiIds.size;
+      snapshot.claimedPoiIds = Array.from(st.chunkMap.claimedPoiIds);
+    }
+    if (st.chunkMap.collectedPickupIds.size !== this.lastCollectedPickupCount) {
+      this.lastCollectedPickupCount = st.chunkMap.collectedPickupIds.size;
+      snapshot.collectedPickupIds = Array.from(st.chunkMap.collectedPickupIds);
+    }
+
+    this.broadcast('convoy_state', snapshot);
   }
 }

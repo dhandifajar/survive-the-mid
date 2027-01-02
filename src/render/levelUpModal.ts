@@ -107,7 +107,10 @@ export class LevelUpModal {
     window.addEventListener('keydown', this.onKeyDownBound);
   }
 
-  public update(state: Readonly<SimulationState>): void {
+  public update(
+    state: Readonly<SimulationState>,
+    localVehicleId?: string,
+  ): void {
     const open =
       state.phase === 'playing' &&
       state.isPausedForLevelUp &&
@@ -121,7 +124,10 @@ export class LevelUpModal {
       return;
     }
 
-    const primary = state.vehicles[0];
+    const primary =
+      (localVehicleId
+        ? state.vehicles.find((v) => v.id === localVehicleId)
+        : undefined) ?? state.vehicles[0];
     let autoUsed = 0;
     let passiveUsed = 0;
     const maxAuto = primary ? VEHICLES[primary.typeId].maxAutoWeapons : 4;

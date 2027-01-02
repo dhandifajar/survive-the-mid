@@ -962,7 +962,10 @@ export class MenuOverlay {
     return this.selectedDuration;
   }
 
-  public update(state: Readonly<SimulationState>): void {
+  public update(
+    state: Readonly<SimulationState>,
+    localVehicleId?: string,
+  ): void {
     if (state.phase !== this.lastPhase) {
       this.lastPhase = state.phase;
       this.menuEl.classList.toggle('is-visible', state.phase === 'menu');
@@ -1047,7 +1050,10 @@ export class MenuOverlay {
         this.resultKillsEl.textContent = String(state.killCount);
 
         this.resultBuildEl.textContent = '';
-        const primary = state.vehicles[0];
+        const primary =
+          (localVehicleId
+            ? state.vehicles.find((v) => v.id === localVehicleId)
+            : undefined) ?? state.vehicles[0];
         if (primary) {
           const summary = getUpgradeDisplaySummary(primary);
           for (let i = 0; i < summary.length; i += 1) {
