@@ -145,7 +145,7 @@ export const MONSTERS: Record<MonsterTypeId, MonsterConfig> = {
     unlockMinute: 0,
     spawnWeight: 10,
     maxHp: 28,
-    speed: 6.4,
+    speed: 5.4,
     radius: 0.5,
     mass: 1.0,
     contactDamage: 8,

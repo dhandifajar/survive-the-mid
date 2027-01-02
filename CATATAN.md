@@ -365,3 +365,13 @@ Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/bl
     * Panel `#team-hud` menampilkan badge kuning **`AUTO Xs`** untuk rekan terputus; kendaraan menampilkan **kubah perisai kebal** + cincin emas; panah tepi layar memberi label **`REKAN · AUTO`**.
   * **Verifikasi:** `npm run build` exit 0 (`439ms`, `dist/assets/index-DbGON0Sq.css` `65.52 kB`, `dist/assets/index-DTjwob6J.js` `1.277,62 kB`), `npm run typecheck:server` exit 0, `SIM_ISOLATION_CLEAN`, audit **`ALL_TASK_34_AUDIT_PASSED sid=0Fubx4J2T autopilotX=11.45 reconnect=OK expiry=OK`**, dan regresi `3.1` (`UJL6B2`), `3.2` (`M6LH9W`), `3.3` lulus.
   * **Status:** **Seluruh Tahap 3 (`3.1`–`3.4`) SELESAI!** Berikutnya: **Tahap 4, Tugas `4.1` (Mode B — Satu Kendaraan: peran pengemudi & 1–3 penembak)**.
+* **Polish UI HD, Scrollbar Kustom & Rebalance Tuyul (SELESAI):**
+  * **Tipografi & Visual Menu HD (`index.html`, `src/style.css`):**
+    * Memuat Google Fonts **`Barlow Condensed`** (`700/800/900`), **`Plus Jakarta Sans`** (`600/700/800`), dan **`JetBrains Mono`** (`700/800`) dengan `display=swap`, plus `-webkit-font-smoothing: antialiased` & `text-rendering: optimizeLegibility`.
+    * Menghapus distorsi `rotate(...) skewX(...)` dan `scale(1.02)` pada tombol/panel menu utama, pause, dan hasil agar border & teks tepat di *device pixel* (tidak bergerigi/blur).
+    * Menambahkan **`paint-order: stroke fill`** pada judul & tombol ber-outline (menggantikan multi `text-shadow` & `Impact` yang memakan isi huruf), menghaluskan pola halftone, dan menambahkan `shape-rendering: geometricPrecision` pada ikon SVG.
+  * **Perbaikan Hazard Bar & Scrollbar Kustom (`src/style.css`):**
+    * Memisahkan scroll khusus `.comic-left-slab.is-home` pada layar `>= 640px` (`overflow: hidden` di overlay utama + `scrollbar-gutter: stable`) dan mengubah `.comic-hazard-bar` menjadi `sticky` (desktop) / `relative` (mobile) agar tidak menutupi panel bawah (`DURASI` / `GRAFIK`).
+    * Menambahkan gaya scrollbar komik Nusantara kustom (track krem `#e6d8b4`, thumb emas `#f5be3b` dengan border tinta `#141214`, hover merah `#d9383a`) pada `.comic-left-slab.is-home` dan `.lobby-card` (serta versi gelap pada `.comic-overlay`), lengkap dengan `scrollbar-width` & `scrollbar-color` untuk Firefox.
+  * **Rebalance Tuyul (`src/data/monsters.ts`):**
+    * Menurunkan kecepatan `MONSTERS.tuyul.speed` dari **`6.4` → `5.4`** (~15,6% lebih pelan; tetap sedikit lebih lincah dari `suster_ngesot` `5.2` & `jerangkong` `5.3`, di bawah `pocong` `5.8`).
