@@ -190,6 +190,8 @@ export interface VehicleState {
   hitFlashTimer: number;
   invulnTimer: number;
   destroyed: boolean;
+  disconnected: boolean;
+  disconnectTimer: number;
   reviveProgress: number;
   beingRevived: boolean;
   rerollsRemaining: number;

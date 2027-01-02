@@ -107,6 +107,7 @@ export const DEFAULT_DURATION_MINUTES = 10;
 
 export const COOP_CONFIG = {
   upgradeTimeoutSec: 15,
+  reconnectGraceSec: 60,
   reviveDurationSec: 3.0,
   reviveRadius: 5.5,
   reviveMaxSpeed: 4.5,

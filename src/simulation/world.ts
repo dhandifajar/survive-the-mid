@@ -456,7 +456,7 @@ function applyVehicleDamage(
   rawDamage: number,
   isProjectile: boolean,
 ): void {
-  if (v.destroyed || v.invulnTimer > 0) {
+  if (v.destroyed || v.invulnTimer > 0 || v.disconnected) {
     return;
   }
 
@@ -775,7 +775,18 @@ function openNextLevelUp(
     for (let i = 0; i < state.vehicles.length; i += 1) {
       const v = state.vehicles[i];
       const choices = buildLevelUpChoicesForVehicle(state, v, avoidIds, false);
-      const picked = choices.length === 0;
+      const isDropped = v.disconnected && choices.length > 0;
+      if (isDropped) {
+        let pickIdx = 0;
+        for (let c = 0; c < choices.length; c += 1) {
+          if (choices[c].category === 'evolution') {
+            pickIdx = c;
+            break;
+          }
+        }
+        applyUpgradeChoiceToVehicle(state, v, choices[pickIdx]);
+      }
+      const picked = choices.length === 0 || isDropped;
       map[v.id] = {
         vehicleId: v.id,
         choices,
@@ -920,6 +931,140 @@ export function removeVehicleFromLevelUp(
   if (allConvoyPlayersPicked(state)) {
     finishCurrentLevelUp(state);
   }
+}
+
+export function setVehicleDisconnected(
+  state: SimulationState,
+  vehicleId: string,
+  disconnected: boolean,
+  graceSec: number = COOP_CONFIG.reconnectGraceSec,
+): boolean {
+  const v = state.vehicles.find((veh) => veh.id === vehicleId);
+  if (!v) {
+    return false;
+  }
+  if (disconnected) {
+    v.disconnected = true;
+    v.disconnectTimer = graceSec;
+    v.autoMode = true;
+    state.poiBannerText = `${(v.displayName ?? 'REKAN').toUpperCase()} TERPUTUS — AUTO-PILOT ${Math.ceil(graceSec)} DTK`;
+    state.poiBannerTimer = 3.2;
+    state.poiBannerKind = 'supply_crate';
+    if (state.isPausedForLevelUp) {
+      const plu = state.playerLevelUps[v.id];
+      if (plu && !plu.picked && plu.choices.length > 0) {
+        let pickIdx = 0;
+        for (let c = 0; c < plu.choices.length; c += 1) {
+          if (plu.choices[c].category === 'evolution') {
+            pickIdx = c;
+            break;
+          }
+        }
+        chooseLevelUpUpgradeForVehicle(state, v.id, pickIdx);
+      }
+    }
+  } else {
+    v.disconnected = false;
+    v.disconnectTimer = 0;
+    v.invulnTimer = Math.max(v.invulnTimer, 2.0);
+    state.poiBannerText = `${(v.displayName ?? 'REKAN').toUpperCase()} KEMBALI BERGABUNG!`;
+    state.poiBannerTimer = 2.6;
+    state.poiBannerKind = 'pos_ronda';
+  }
+  return true;
+}
+
+const autopilotCmd: VehicleCommand = {
+  vehicleId: '',
+  moveX: 0,
+  moveZ: 0,
+  aimX: 0,
+  aimZ: -1,
+  firing: true,
+  boost: false,
+  reload: false,
+  autoMode: true,
+};
+
+function computeAutopilotCommand(
+  state: SimulationState,
+  v: VehicleState,
+  out: VehicleCommand,
+): VehicleCommand {
+  let mx = 0;
+  let mz = 0;
+
+  // Follow nearest living connected teammate if too far away
+  let nearestAlly: VehicleState | null = null;
+  let bestAllyDistSq = Infinity;
+  for (let i = 0; i < state.vehicles.length; i += 1) {
+    const ally = state.vehicles[i];
+    if (ally.id === v.id || ally.destroyed || ally.disconnected) continue;
+    const dx = ally.position.x - v.position.x;
+    const dz = ally.position.z - v.position.z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestAllyDistSq) {
+      bestAllyDistSq = dSq;
+      nearestAlly = ally;
+    }
+  }
+  if (nearestAlly && bestAllyDistSq > 6.5 * 6.5) {
+    const inv = 1 / Math.sqrt(bestAllyDistSq);
+    mx += (nearestAlly.position.x - v.position.x) * inv;
+    mz += (nearestAlly.position.z - v.position.z) * inv;
+  }
+
+  // Gently weave away from close enemies
+  const enemies = state.enemies;
+  const qCount = state.spatialGrid.query(v.position.x, v.position.z, 7.5);
+  for (let q = 0; q < qCount; q += 1) {
+    const e = enemies[state.spatialGrid.queryResult[q]];
+    if (!e.active) continue;
+    const dx = v.position.x - e.position.x;
+    const dz = v.position.z - e.position.z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq > 0.01 && dSq < 7.5 * 7.5) {
+      const d = Math.sqrt(dSq);
+      const w = (1 - d / 7.5) * 0.7;
+      mx += (dx / d) * w;
+      mz += (dz / d) * w;
+    }
+  }
+
+  // Repel from nearby solid obstacles
+  forEachPropInArea(state.chunkMap, v.position.x, v.position.z, 3.5, (prop) => {
+    if (!prop.isSolid || prop.destroyed) return;
+    const dx = v.position.x - prop.x;
+    const dz = v.position.z - prop.z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq > 0.01 && dSq < 3.5 * 3.5) {
+      const d = Math.sqrt(dSq);
+      const w = (1 - d / 3.5) * 1.1;
+      mx += (dx / d) * w;
+      mz += (dz / d) * w;
+    }
+  });
+
+  const mag = Math.hypot(mx, mz);
+  if (mag > 1) {
+    mx /= mag;
+    mz /= mag;
+  } else if (mag < 0.15) {
+    // Gentle forward patrol loop when already near teammates and clear of danger
+    mx = -Math.sin(v.heading + 0.35) * 0.55;
+    mz = -Math.cos(v.heading + 0.35) * 0.55;
+  }
+
+  out.vehicleId = v.id;
+  out.moveX = mx;
+  out.moveZ = mz;
+  out.aimX = v.aimDir.x;
+  out.aimZ = v.aimDir.z;
+  out.firing = true;
+  out.boost = false;
+  out.reload = v.ammo <= 0;
+  out.autoMode = true;
+  return out;
 }
 
 export function stepLevelUpTimeout(
@@ -1240,6 +1385,8 @@ export function createVehicle(
     hitFlashTimer: 0,
     invulnTimer: 0,
     destroyed: false,
+    disconnected: false,
+    disconnectTimer: 0,
     reviveProgress: 0,
     beingRevived: false,
     rerollsRemaining: INITIAL_REROLLS,
@@ -1421,6 +1568,8 @@ export function resetPrototypeRun(state: SimulationState): void {
     v.hitFlashTimer = 0;
     v.invulnTimer = 0;
     v.destroyed = false;
+    v.disconnected = false;
+    v.disconnectTimer = 0;
     v.reviveProgress = 0;
     v.beingRevived = false;
     v.rerollsRemaining = INITIAL_REROLLS;
@@ -2912,7 +3061,12 @@ export function stepSimulation(
       vehicle.auxTurretFlashTimer = 0;
       continue;
     }
-    const cmd = findCommand(commands, vehicle.id);
+    if (vehicle.disconnected) {
+      vehicle.disconnectTimer = Math.max(0, vehicle.disconnectTimer - dt);
+    }
+    const cmd = vehicle.disconnected
+      ? computeAutopilotCommand(state, vehicle, autopilotCmd)
+      : findCommand(commands, vehicle.id);
     const config = VEHICLES[vehicle.typeId];
     const weapon = PRIMARY_WEAPONS[vehicle.weaponId];
     const lvlIdx = Math.max(0, Math.min(vehicle.weaponLevel - 1, MAX_WEAPON_LEVEL - 1));

@@ -2519,7 +2519,9 @@ export class GameRenderer {
         }
       }
       visual.shieldDome.visible =
-        !vehicle.destroyed && vehicle.passiveLevels.energy_shield > 0 && vehicle.shieldReady;
+        !vehicle.destroyed &&
+        ((vehicle.passiveLevels.energy_shield > 0 && vehicle.shieldReady) ||
+          vehicle.disconnected);
       if (visual.shieldDome.visible) {
         visual.shieldDome.rotation.y += dt * 0.6;
       }
@@ -2569,9 +2571,13 @@ export class GameRenderer {
         } else {
           visual.playerRing.scale.setScalar(1);
           visual.playerRingMat.color.setHex(
-            isLocal ? 0x38bdf8 : ringPalette[i % ringPalette.length],
+            vehicle.disconnected
+              ? 0xfbbf24
+              : isLocal
+                ? 0x38bdf8
+                : ringPalette[i % ringPalette.length],
           );
-          visual.playerRingMat.opacity = 0.72;
+          visual.playerRingMat.opacity = vehicle.disconnected ? 0.88 : 0.72;
         }
       } else {
         visual.playerRing.visible = false;

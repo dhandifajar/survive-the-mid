@@ -3786,6 +3786,11 @@ body {
   background: rgba(69, 10, 10, 0.88);
 }
 
+.team-row.is-disconnected {
+  border-color: #fbbf24;
+  background: rgba(66, 32, 6, 0.88);
+}
+
 .team-row-top {
   display: flex;
   justify-content: space-between;
@@ -3814,6 +3819,10 @@ body {
 
 .team-state.is-reviving {
   color: #34d399;
+}
+
+.team-state.is-autopilot {
+  color: #fde047;
 }
 
 .team-hp-track {

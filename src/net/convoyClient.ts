@@ -1,5 +1,5 @@
 import { Client, type Room } from '@colyseus/sdk';
-import type { DifficultyId } from '../data/gameConfig';
+import { COOP_CONFIG, type DifficultyId } from '../data/gameConfig';
 import { ELITE_CONFIG, MONSTERS } from '../data/monsters';
 import { AUTO_WEAPON_ORDER } from '../data/upgrades';
 import type { VehicleTypeId } from '../data/vehicles';
@@ -32,6 +32,65 @@ const CONNECT_TIMEOUT_MS = 6000;
 const VEHICLE_SNAP_DISTANCE = 8.0;
 const ENEMY_SNAP_DISTANCE = 6.0;
 const MAX_VFX_QUEUE = 128;
+const RECONNECT_STORAGE_KEY = 'survive_the_mid_convoy_reconnect_v1';
+
+export interface SavedReconnectSession {
+  token: string;
+  roomCode: string;
+  savedAt: number;
+}
+
+function saveReconnectSession(token: string, roomCode: string): void {
+  if (typeof window === 'undefined' || !token) return;
+  try {
+    const payload: SavedReconnectSession = {
+      token,
+      roomCode,
+      savedAt: Date.now(),
+    };
+    window.sessionStorage.setItem(RECONNECT_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearReconnectSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(RECONNECT_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadReconnectSession(): SavedReconnectSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(RECONNECT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedReconnectSession>;
+    if (
+      typeof parsed.token !== 'string' ||
+      parsed.token.length === 0 ||
+      typeof parsed.savedAt !== 'number'
+    ) {
+      clearReconnectSession();
+      return null;
+    }
+    if (Date.now() - parsed.savedAt > COOP_CONFIG.reconnectGraceSec * 1000) {
+      clearReconnectSession();
+      return null;
+    }
+    return {
+      token: parsed.token,
+      roomCode: typeof parsed.roomCode === 'string' ? parsed.roomCode : '',
+      savedAt: parsed.savedAt,
+    };
+  } catch {
+    clearReconnectSession();
+    return null;
+  }
+}
 
 function normalizeAngle(angle: number): number {
   const twoPi = Math.PI * 2;
@@ -73,6 +132,8 @@ export interface ConvoyClientCallbacks {
   onLobbyState?: (state: LobbyStateSnapshot) => void;
   onLobbyError?: (message: string) => void;
   onMatchStarted?: (payload: LobbyMatchStartedPayload) => void;
+  onDrop?: () => void;
+  onReconnect?: () => void;
   onDisconnect?: (reason: string) => void;
 }
 
@@ -218,6 +279,45 @@ export class ConvoyClient {
     }
   }
 
+  public async reconnect(
+    token: string,
+    callbacks: ConvoyClientCallbacks,
+  ): Promise<string> {
+    if (this.room) {
+      const stale = this.room;
+      this.room = null;
+      this.leavingIntentionally = true;
+      await stale.leave(true).catch(() => {});
+    }
+    this.leavingIntentionally = false;
+
+    const { wsUrl } = resolveConvoyServerUrls();
+    const client = new Client(wsUrl);
+    let timeoutId: number | undefined;
+    try {
+      const reconPromise = client.reconnect(token);
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutId = window.setTimeout(() => {
+          reject(new Error('timeout'));
+        }, CONNECT_TIMEOUT_MS);
+      });
+      const room = await Promise.race([reconPromise, timeoutPromise]);
+      this.attachRoom(room, callbacks);
+      if (room.reconnectionToken) {
+        saveReconnectSession(room.reconnectionToken, this.lobbyState?.roomCode ?? '');
+      }
+      return room.sessionId;
+    } catch {
+      this.room = null;
+      clearReconnectSession();
+      throw new Error('Sesi reconnect sudah berakhir.');
+    } finally {
+      if (timeoutId !== undefined) {
+        window.clearTimeout(timeoutId);
+      }
+    }
+  }
+
   private resetMirrorTracking(): void {
     this.latestWorld = null;
     this.snapAgeSec = 0;
@@ -237,6 +337,12 @@ export class ConvoyClient {
     this.lobbyState = null;
     this.resetMirrorTracking();
 
+    // Configure SDK automatic reconnection for brief network drops
+    room.reconnection.maxRetries = 12;
+    room.reconnection.minDelay = 1000;
+    room.reconnection.maxDelay = 4000;
+    room.reconnection.minUptime = 0;
+
     room.onMessage('lobby_state', (state: LobbyStateSnapshot) => {
       this.lobbyState = state;
       callbacks.onLobbyState?.(state);
@@ -250,6 +356,9 @@ export class ConvoyClient {
 
     room.onMessage('match_started', (payload: LobbyMatchStartedPayload) => {
       this.resetMirrorTracking();
+      if (room.reconnectionToken) {
+        saveReconnectSession(room.reconnectionToken, payload.roomCode);
+      }
       callbacks.onMatchStarted?.(payload);
     });
 
@@ -263,6 +372,9 @@ export class ConvoyClient {
       this.lastSeenWorldSeq = snapshot.seq;
       this.latestWorld = snapshot;
       this.snapAgeSec = 0;
+      if (snapshot.phase === 'victory' || snapshot.phase === 'defeat') {
+        clearReconnectSession();
+      }
 
       if (snapshot.vfx && snapshot.vfx.length > 0) {
         for (let i = 0; i < snapshot.vfx.length; i += 1) {
@@ -283,8 +395,22 @@ export class ConvoyClient {
       }
     });
 
+    room.onDrop(() => {
+      if (!this.leavingIntentionally) {
+        callbacks.onDrop?.();
+      }
+    });
+
+    room.onReconnect(() => {
+      if (this.lobbyState?.phase === 'playing' && room.reconnectionToken) {
+        saveReconnectSession(room.reconnectionToken, this.lobbyState.roomCode);
+      }
+      callbacks.onReconnect?.();
+    });
+
     room.onLeave((code: number) => {
       this.room = null;
+      clearReconnectSession();
       if (!this.leavingIntentionally) {
         callbacks.onDisconnect?.(`Terputus dari room (kode ${code}).`);
       }
@@ -478,6 +604,8 @@ export class ConvoyClient {
       vehicle.hp = sv.hp;
       vehicle.maxHp = sv.maxHp;
       vehicle.destroyed = sv.destroyed;
+      vehicle.disconnected = sv.disconnected;
+      vehicle.disconnectTimer = sv.disconnectTimer;
       vehicle.reviveProgress = sv.reviveProgress;
       vehicle.beingRevived = sv.beingRevived;
       vehicle.hitFlashTimer = sv.hitFlashTimer;
@@ -828,6 +956,7 @@ export class ConvoyClient {
   }
 
   public async disconnect(): Promise<void> {
+    clearReconnectSession();
     const room = this.room;
     this.room = null;
     this.lobbyState = null;

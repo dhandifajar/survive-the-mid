@@ -266,6 +266,8 @@ export interface ConvoyVehicleSnapshot {
   hp: number;
   maxHp: number;
   destroyed: boolean;
+  disconnected: boolean;
+  disconnectTimer: number;
   reviveProgress: number;
   beingRevived: boolean;
   hitFlashTimer: number;

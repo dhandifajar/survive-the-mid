@@ -150,7 +150,9 @@ export class EdgeIndicators {
         );
         targets.push({
           kind: 'ally',
-          label: (v.displayName ?? 'REKAN').toUpperCase(),
+          label: v.disconnected
+            ? `${(v.displayName ?? 'REKAN').toUpperCase()} · AUTO`
+            : (v.displayName ?? 'REKAN').toUpperCase(),
           x: v.position.x,
           z: v.position.z,
           dist: d,

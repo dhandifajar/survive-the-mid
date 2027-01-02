@@ -1,5 +1,6 @@
 import { Room, type Client } from '@colyseus/core';
 import {
+  COOP_CONFIG,
   DEFAULT_DIFFICULTY,
   DEFAULT_DURATION_MINUTES,
   DIFFICULTIES,
@@ -55,6 +56,7 @@ import {
   rerollLevelUpChoicesForVehicle,
   setGamePhase,
   setTargetEnemyCount,
+  setVehicleDisconnected,
   startConvoyMatch,
   stepSimulation,
 } from '../../src/simulation/world';
@@ -137,6 +139,7 @@ function parseWeaponId(raw: unknown): PrimaryWeaponId {
 interface ConvoyCreateOptions {
   difficulty?: unknown;
   durationMinutes?: unknown;
+  reconnectGraceSec?: unknown;
 }
 
 interface ConvoyJoinOptions {
@@ -168,11 +171,17 @@ export class ConvoyRoom extends Room {
   private lastClaimedPoiCount = 0;
   private lastCollectedPickupCount = 0;
   private finalPhaseBroadcasted = false;
+  private reconnectGraceSec: number = COOP_CONFIG.reconnectGraceSec;
 
   override onCreate(options?: ConvoyCreateOptions): void {
     this.roomCode = allocateRoomCode(this.roomId);
     this.lobbyPhase = 'lobby';
     this.hostSessionId = '';
+    const rawGrace = options?.reconnectGraceSec;
+    this.reconnectGraceSec =
+      typeof rawGrace === 'number' && Number.isFinite(rawGrace)
+        ? Math.max(1, Math.min(COOP_CONFIG.reconnectGraceSec, rawGrace))
+        : COOP_CONFIG.reconnectGraceSec;
     this.lobbySettings = {
       difficulty: parseDifficulty(options?.difficulty),
       durationMinutes: parseDurationMinutes(options?.durationMinutes),
@@ -378,6 +387,54 @@ export class ConvoyRoom extends Room {
     this.broadcastLobbyState();
   }
 
+  override onDrop(client: Client): void {
+    const curPhase: string = this.simState.phase;
+    if (
+      this.lobbyPhase !== 'playing' ||
+      curPhase === 'victory' ||
+      curPhase === 'defeat'
+    ) {
+      return;
+    }
+    if (!this.players.has(client.sessionId)) {
+      return;
+    }
+    // Reserve seat for 60s; vehicle stays invulnerable on server auto-pilot
+    this.allowReconnection(client, this.reconnectGraceSec);
+    setVehicleDisconnected(
+      this.simState,
+      client.sessionId,
+      true,
+      this.reconnectGraceSec,
+    );
+    this.lastPausedForLevelUp = this.simState.isPausedForLevelUp;
+    this.broadcastWorldSnapshot();
+  }
+
+  override onReconnect(client: Client): void {
+    setVehicleDisconnected(this.simState, client.sessionId, false);
+    const lobbySnapshot: LobbyStateSnapshot = {
+      roomCode: this.roomCode,
+      roomId: this.roomId,
+      phase: this.lobbyPhase,
+      hostSessionId: this.hostSessionId,
+      settings: {
+        difficulty: this.lobbySettings.difficulty,
+        durationMinutes: this.lobbySettings.durationMinutes,
+      },
+      players: this.getOrderedPlayers(),
+    };
+    const startedPayload: LobbyMatchStartedPayload = {
+      roomCode: this.roomCode,
+      difficulty: this.lobbySettings.difficulty,
+      durationMinutes: this.lobbySettings.durationMinutes,
+    };
+    client.send('lobby_state', lobbySnapshot);
+    client.send('match_started', startedPayload);
+    client.send('convoy_state', this.buildWorldSnapshot(true));
+    this.broadcastWorldSnapshot();
+  }
+
   override onLeave(client: Client): void {
     this.players.delete(client.sessionId);
     this.commandMap.delete(client.sessionId);
@@ -513,6 +570,10 @@ export class ConvoyRoom extends Room {
   }
 
   private broadcastWorldSnapshot(): void {
+    this.broadcast('convoy_state', this.buildWorldSnapshot(false));
+  }
+
+  private buildWorldSnapshot(includeAllMapSets: boolean): ConvoyWorldSnapshot {
     const st = this.simState;
     this.snapshotSeq += 1;
 
@@ -553,6 +614,8 @@ export class ConvoyRoom extends Room {
         hp: Math.ceil(v.hp),
         maxHp: Math.round(v.maxHp),
         destroyed: v.destroyed,
+        disconnected: v.disconnected,
+        disconnectTimer: q2(v.disconnectTimer),
         reviveProgress: q2(v.reviveProgress),
         beingRevived: v.beingRevived,
         hitFlashTimer: q2(v.hitFlashTimer),
@@ -788,19 +851,37 @@ export class ConvoyRoom extends Room {
       vfx,
     };
 
-    if (st.chunkMap.destroyedPropIds.size !== this.lastDestroyedPropCount) {
-      this.lastDestroyedPropCount = st.chunkMap.destroyedPropIds.size;
+    if (
+      includeAllMapSets
+        ? st.chunkMap.destroyedPropIds.size > 0
+        : st.chunkMap.destroyedPropIds.size !== this.lastDestroyedPropCount
+    ) {
+      if (!includeAllMapSets) {
+        this.lastDestroyedPropCount = st.chunkMap.destroyedPropIds.size;
+      }
       snapshot.destroyedPropIds = Array.from(st.chunkMap.destroyedPropIds);
     }
-    if (st.chunkMap.claimedPoiIds.size !== this.lastClaimedPoiCount) {
-      this.lastClaimedPoiCount = st.chunkMap.claimedPoiIds.size;
+    if (
+      includeAllMapSets
+        ? st.chunkMap.claimedPoiIds.size > 0
+        : st.chunkMap.claimedPoiIds.size !== this.lastClaimedPoiCount
+    ) {
+      if (!includeAllMapSets) {
+        this.lastClaimedPoiCount = st.chunkMap.claimedPoiIds.size;
+      }
       snapshot.claimedPoiIds = Array.from(st.chunkMap.claimedPoiIds);
     }
-    if (st.chunkMap.collectedPickupIds.size !== this.lastCollectedPickupCount) {
-      this.lastCollectedPickupCount = st.chunkMap.collectedPickupIds.size;
+    if (
+      includeAllMapSets
+        ? st.chunkMap.collectedPickupIds.size > 0
+        : st.chunkMap.collectedPickupIds.size !== this.lastCollectedPickupCount
+    ) {
+      if (!includeAllMapSets) {
+        this.lastCollectedPickupCount = st.chunkMap.collectedPickupIds.size;
+      }
       snapshot.collectedPickupIds = Array.from(st.chunkMap.collectedPickupIds);
     }
 
-    this.broadcast('convoy_state', snapshot);
+    return snapshot;
   }
 }

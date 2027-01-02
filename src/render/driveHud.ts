@@ -574,7 +574,8 @@ export class DriveHud {
       if (mate.id === vehicle.id) continue;
       const pct = mate.maxHp > 0 ? Math.round((mate.hp / mate.maxHp) * 100) : 0;
       const revPct = Math.round(mate.reviveProgress * 100);
-      teamKey += `${mate.id}:${mate.displayName ?? ''}:${pct}:${mate.destroyed ? 1 : 0}:${mate.beingRevived ? 1 : 0}:${revPct}|`;
+      const discSec = Math.ceil(mate.disconnectTimer);
+      teamKey += `${mate.id}:${mate.displayName ?? ''}:${pct}:${mate.destroyed ? 1 : 0}:${mate.beingRevived ? 1 : 0}:${revPct}:${mate.disconnected ? 1 : 0}:${discSec}|`;
     }
     if (teamKey !== this.lastTeamKey) {
       this.lastTeamKey = teamKey;
@@ -584,7 +585,7 @@ export class DriveHud {
         const mate = state.vehicles[i];
         if (mate.id === vehicle.id) continue;
         const row = document.createElement('div');
-        row.className = `team-row${mate.destroyed ? ' is-downed' : ''}`;
+        row.className = `team-row${mate.destroyed ? ' is-downed' : mate.disconnected ? ' is-disconnected' : ''}`;
         const pct =
           mate.maxHp > 0
             ? Math.max(0, Math.min(100, Math.round((mate.hp / mate.maxHp) * 100)))
@@ -596,12 +597,22 @@ export class DriveHud {
         nameEl.className = 'team-name';
         nameEl.textContent = (mate.displayName ?? 'REKAN').toUpperCase();
         const statusEl = document.createElement('span');
-        statusEl.className = `team-state${mate.destroyed ? (mate.beingRevived ? ' is-reviving' : ' is-down') : ''}`;
+        statusEl.className = `team-state${
+          mate.destroyed
+            ? mate.beingRevived
+              ? ' is-reviving'
+              : ' is-down'
+            : mate.disconnected
+              ? ' is-autopilot'
+              : ''
+        }`;
         statusEl.textContent = mate.destroyed
           ? mate.beingRevived
             ? `REVIVE ${revPct}%`
             : 'HANCUR'
-          : `${pct}%`;
+          : mate.disconnected
+            ? `AUTO ${Math.ceil(mate.disconnectTimer)}s`
+            : `${pct}%`;
         top.appendChild(nameEl);
         top.appendChild(statusEl);
         const bar = document.createElement('div');

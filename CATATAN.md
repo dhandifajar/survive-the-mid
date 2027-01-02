@@ -348,3 +348,20 @@ Seluruh **27 file `.glb`** (`public/models/`) + **28 file `.blend`** (`assets/bl
     * `EdgeIndicators` memprioritaskan rekan hancur dengan panah berkedip **`REVIVE`**, dan `GameRenderer` menggambar **lingkaran penyelamatan 3D radius 5.5 m** (merah → zamrud berdenyut) serta asap tipis pada bodi miring.
   * **Verifikasi:** `npm run build` exit 0 (`598ms`, `dist/assets/index-BsurSbGH.css` `65.42 kB`, `dist/assets/index-B0I1MP4j.js` `1.273,72 kB`), `npm run typecheck:server` exit 0, `SIM_ISOLATION_CLEAN`, regresi `audit_task_31.ts` (`BVXQPF`) & `audit_task_32.ts` (`6FA9C8`) lulus, serta audit **`ALL_TASK_33_AUDIT_PASSED soloTuyul=28 coop2Tuyul=38 coop2Boss=3480 revivedHp=65/100`**.
   * **Status:** **`3.3` selesai & diaudit**. Berikutnya: **Tahap 3, Tugas `3.4` (Reconnect 60 detik: kendaraan dijalankan otomatis & kebal selama menunggu pemain kembali)**.
+* **Tahap 3, Tugas `3.4` — Reconnect 60 Detik Mode A Konvoi (SELESAI & DIAUDIT):**
+  * **Konfigurasi & Simulasi Auto-Pilot Kebal (`src/data/gameConfig.ts`, `src/simulation/types.ts`, `src/simulation/world.ts`):**
+    * Menambahkan `COOP_CONFIG.reconnectGraceSec = 60` serta `VehicleState.disconnected` & `disconnectTimer`.
+    * `applyVehicleDamage()` mengabaikan semua damage selama `v.disconnected === true` (kebal penuh selama menunggu pemain kembali).
+    * **`setVehicleDisconnected(state, vehicleId, disconnected, graceSec)`**: saat terputus mengaktifkan *auto-mode* dan langsung *auto-pick* bila ada level-up tertunda agar rekan tim tidak menunggu; saat kembali memulihkan kontrol dengan kebal transisi `2 dtk`.
+    * **`computeAutopilotCommand()`** (zero-GC, memakai `autopilotCmd` statis): mengikuti rekan hidup terdekat bila jarak `> 6.5 m`, menghindari monster (`7.5 m`) & rintangan padat (`3.5 m`), atau berpatroli melingkar lembut sambil menembak otomatis.
+  * **Lifecycle Colyseus `0.18` (`server/rooms/ConvoyRoom.ts`, `src/net/convoyProtocol.ts`):**
+    * `onDrop(client)` memanggil `this.allowReconnection(client, this.reconnectGraceSec)` (default `60 dtk`) & `setVehicleDisconnected(..., true)` khusus saat permainan aktif (tidak di lobi/hasil).
+    * `onReconnect(client)` mengembalikan kontrol kendaraan, mengirim `lobby_state`, `match_started`, dan `convoy_state` penuh (lengkap dengan seluruh `destroyedPropIds`, `claimedPoiIds`, `collectedPickupIds`) langsung ke klien yang kembali.
+    * `ConvoyVehicleSnapshot` menambahkan `disconnected` & `disconnectTimer`.
+  * **Auto-Reconnect & Reload Browser (`src/net/convoyClient.ts`, `src/main.ts`):**
+    * Token `room.reconnectionToken` disimpan di `sessionStorage` (`survive_the_mid_convoy_reconnect_v1`, berlaku `60 dtk`) dan otomatis dipakai kembali saat *refresh* halaman; *event* `pagehide` tidak lagi mengirim `leave(true)` saat pertandingan Konvoi sedang berjalan agar slot tetap dicadangkan server.
+    * SDK auto-reconnect aktif (`maxRetries: 12`, `minUptime: 0`) dengan *toast* status.
+  * **Feedback Visual (`src/render/driveHud.ts`, `src/render/gameRenderer.ts`, `src/render/edgeIndicators.ts`, `src/style.css`):**
+    * Panel `#team-hud` menampilkan badge kuning **`AUTO Xs`** untuk rekan terputus; kendaraan menampilkan **kubah perisai kebal** + cincin emas; panah tepi layar memberi label **`REKAN · AUTO`**.
+  * **Verifikasi:** `npm run build` exit 0 (`439ms`, `dist/assets/index-DbGON0Sq.css` `65.52 kB`, `dist/assets/index-DTjwob6J.js` `1.277,62 kB`), `npm run typecheck:server` exit 0, `SIM_ISOLATION_CLEAN`, audit **`ALL_TASK_34_AUDIT_PASSED sid=0Fubx4J2T autopilotX=11.45 reconnect=OK expiry=OK`**, dan regresi `3.1` (`UJL6B2`), `3.2` (`M6LH9W`), `3.3` lulus.
+  * **Status:** **Seluruh Tahap 3 (`3.1`–`3.4`) SELESAI!** Berikutnya: **Tahap 4, Tugas `4.1` (Mode B — Satu Kendaraan: peran pengemudi & 1–3 penembak)**.

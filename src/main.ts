@@ -11,7 +11,7 @@ import {
 import { VEHICLES, type VehicleTypeId } from './data/vehicles';
 import type { PrimaryWeaponId } from './data/weapons';
 import { InputManager } from './input/inputManager';
-import { ConvoyClient } from './net/convoyClient';
+import { ConvoyClient, loadReconnectSession } from './net/convoyClient';
 import { CoopSpikeClient } from './net/coopSpikeClient';
 import { AutoToggle } from './render/autoToggle';
 import { DriveHud } from './render/driveHud';
@@ -188,6 +188,15 @@ const convoyCallbacks = {
     gameRenderer.setFocusVehicleId(sid);
     lastCoopBannerKey = '';
     resetFpsWatchdog(4.0);
+  },
+  onDrop: () => {
+    driveHudRef?.showNotice(
+      'Koneksi terputus — menyambung ulang (auto-pilot kebal 60 dtk)...',
+      60,
+    );
+  },
+  onReconnect: () => {
+    driveHudRef?.showNotice('Kembali terhubung ke Konvoi!', 3.0);
   },
   onDisconnect: (reason: string) => {
     if (appMode === 'convoy') {
@@ -501,13 +510,26 @@ window.addEventListener('keydown', (event) => {
   }
 });
 
-// Support ?room=XXXXXX invite link and ?mabar=1 spike shortcut
+// Auto-reconnect on reload if an active 60s Convoy session token exists
 const urlParams = new URLSearchParams(window.location.search);
-const inviteRoomCode = urlParams.get('room');
-if (inviteRoomCode && inviteRoomCode.trim().length > 0) {
-  handleOpenLobby(inviteRoomCode);
-} else if (urlParams.get('mabar') === '1') {
-  void handleStartCoopSpike();
+const savedReconnect = loadReconnectSession();
+if (savedReconnect) {
+  driveHudRef?.showNotice('Menyambung ulang ke room Konvoi...', 6);
+  void convoyClient
+    .reconnect(savedReconnect.token, convoyCallbacks)
+    .then(() => {
+      driveHudRef?.showNotice('Kembali terhubung ke Konvoi!', 3.0);
+    })
+    .catch(() => {
+      // Session expired or room ended — stay cleanly on Main Menu
+    });
+} else {
+  const inviteRoomCode = urlParams.get('room');
+  if (inviteRoomCode && inviteRoomCode.trim().length > 0) {
+    handleOpenLobby(inviteRoomCode);
+  } else if (urlParams.get('mabar') === '1') {
+    void handleStartCoopSpike();
+  }
 }
 
 const projectAim = (clientX: number, clientY: number, out: Vec2): boolean =>
@@ -523,7 +545,11 @@ window.addEventListener('pagehide', () => {
   unloading = true;
   cancelAnimationFrame(rafId);
   void coopClient.disconnect();
-  void convoyClient.disconnect();
+  // During an active Convoy match, skip consented leave so the server
+  // keeps the seat reserved with invulnerable auto-pilot for 60s on reload
+  if (!(appMode === 'convoy' && state.phase === 'playing')) {
+    void convoyClient.disconnect();
+  }
   lobbyOverlay?.dispose();
   menuOverlay?.dispose();
   levelUpModal.dispose();
