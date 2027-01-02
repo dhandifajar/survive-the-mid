@@ -150,6 +150,13 @@ export interface UpgradeChoice {
   comboLabel?: string;
 }
 
+export interface PlayerLevelUpState {
+  vehicleId: string;
+  choices: UpgradeChoice[];
+  rerollsRemaining: number;
+  picked: boolean;
+}
+
 export interface VehicleCommand {
   vehicleId: string;
   moveX: number;
@@ -164,6 +171,7 @@ export interface VehicleCommand {
 
 export interface VehicleState {
   id: string;
+  displayName?: string;
   typeId: VehicleTypeId;
   position: Vec2;
   velocity: Vec2;
@@ -182,6 +190,9 @@ export interface VehicleState {
   hitFlashTimer: number;
   invulnTimer: number;
   destroyed: boolean;
+  reviveProgress: number;
+  beingRevived: boolean;
+  rerollsRemaining: number;
   inMud: boolean;
   inRiver: boolean;
   width: number;
@@ -359,6 +370,8 @@ export interface SimulationState {
   xpToNext: number;
   pendingLevelUps: number;
   isPausedForLevelUp: boolean;
+  levelUpTimer: number;
+  playerLevelUps: Record<string, PlayerLevelUpState>;
   rerollsRemaining: number;
   levelUpChoices: UpgradeChoice[];
   nextLevelUpRareBoost: boolean;

@@ -10,7 +10,7 @@ export interface ProjectedScreenPoint {
   height: number;
 }
 
-type IndicatorKind = 'boss' | 'ally' | PoiTypeId;
+type IndicatorKind = 'boss' | 'revive' | 'ally' | PoiTypeId;
 
 interface IndicatorTarget {
   kind: IndicatorKind;
@@ -124,18 +124,33 @@ export class EdgeIndicators {
       }
     }
 
-    // 2. Priority: Co-op Teammates
+    // 2. Priority: Co-op Teammates (downed teammates flagged first for urgent REVIVE!)
     if (state.vehicles.length > 1) {
       for (let i = 0; i < state.vehicles.length; i += 1) {
         const v = state.vehicles[i];
-        if (v.id === focus.id) continue;
+        if (v.id === focus.id || !v.destroyed) continue;
+        const d = Math.hypot(
+          v.position.x - focus.position.x,
+          v.position.z - focus.position.z,
+        );
+        targets.push({
+          kind: 'revive',
+          label: `${(v.displayName ?? 'REKAN').toUpperCase()} · REVIVE`,
+          x: v.position.x,
+          z: v.position.z,
+          dist: d,
+        });
+      }
+      for (let i = 0; i < state.vehicles.length; i += 1) {
+        const v = state.vehicles[i];
+        if (v.id === focus.id || v.destroyed) continue;
         const d = Math.hypot(
           v.position.x - focus.position.x,
           v.position.z - focus.position.z,
         );
         targets.push({
           kind: 'ally',
-          label: 'REKAN',
+          label: (v.displayName ?? 'REKAN').toUpperCase(),
           x: v.position.x,
           z: v.position.z,
           dist: d,

@@ -34,6 +34,12 @@ export class DriveHud {
   private readonly bossHpFill: HTMLDivElement;
   private readonly poiToastEl: HTMLDivElement;
   private readonly noticeToastEl: HTMLDivElement;
+  private readonly teamHudEl: HTMLDivElement;
+  private readonly downedBannerEl: HTMLDivElement;
+  private readonly downedTitleEl: HTMLDivElement;
+  private readonly downedFillEl: HTMLDivElement;
+  private lastTeamKey = '';
+  private lastDownedKey = '';
   private noticeText = '';
   private noticeTimer = 0;
   private lastNoticeVisible = false;
@@ -277,6 +283,25 @@ export class DriveHud {
     this.hint.textContent =
       'WASD: Setir · Klik: Tembak · R: Reload · Spasi: Boost · T: Auto · Esc: Jeda';
     container.appendChild(this.hint);
+
+    // Co-op Teammate Status Panel (visible only when >1 vehicle)
+    this.teamHudEl = document.createElement('div');
+    this.teamHudEl.id = 'team-hud';
+    container.appendChild(this.teamHudEl);
+
+    // Co-op Local Downed / Being Revived Banner
+    this.downedBannerEl = document.createElement('div');
+    this.downedBannerEl.id = 'downed-banner';
+    this.downedTitleEl = document.createElement('div');
+    this.downedTitleEl.className = 'downed-title';
+    const dTrack = document.createElement('div');
+    dTrack.className = 'downed-progress-track';
+    this.downedFillEl = document.createElement('div');
+    this.downedFillEl.className = 'downed-progress-fill';
+    dTrack.appendChild(this.downedFillEl);
+    this.downedBannerEl.appendChild(this.downedTitleEl);
+    this.downedBannerEl.appendChild(dTrack);
+    container.appendChild(this.downedBannerEl);
   }
 
   public showNotice(text: string, durationSec = 4.5): void {
@@ -528,6 +553,83 @@ export class DriveHud {
       this.ammoFill.className = `ammo-bar-fill ${ammoClass}`.trim();
       this.ammoFill.style.width = `${ammoPercent}%`;
     }
+
+    // Co-op Teammate Status Panel & Downed Revive Banner
+    const isCoop = state.vehicles.length > 1 && state.phase === 'playing';
+    if (!isCoop) {
+      if (this.lastTeamKey !== '') {
+        this.lastTeamKey = '';
+        this.teamHudEl.classList.remove('is-visible');
+      }
+      if (this.lastDownedKey !== '') {
+        this.lastDownedKey = '';
+        this.downedBannerEl.classList.remove('is-visible');
+      }
+      return;
+    }
+
+    let teamKey = '';
+    for (let i = 0; i < state.vehicles.length; i += 1) {
+      const mate = state.vehicles[i];
+      if (mate.id === vehicle.id) continue;
+      const pct = mate.maxHp > 0 ? Math.round((mate.hp / mate.maxHp) * 100) : 0;
+      const revPct = Math.round(mate.reviveProgress * 100);
+      teamKey += `${mate.id}:${mate.displayName ?? ''}:${pct}:${mate.destroyed ? 1 : 0}:${mate.beingRevived ? 1 : 0}:${revPct}|`;
+    }
+    if (teamKey !== this.lastTeamKey) {
+      this.lastTeamKey = teamKey;
+      this.teamHudEl.textContent = '';
+      this.teamHudEl.classList.add('is-visible');
+      for (let i = 0; i < state.vehicles.length; i += 1) {
+        const mate = state.vehicles[i];
+        if (mate.id === vehicle.id) continue;
+        const row = document.createElement('div');
+        row.className = `team-row${mate.destroyed ? ' is-downed' : ''}`;
+        const pct =
+          mate.maxHp > 0
+            ? Math.max(0, Math.min(100, Math.round((mate.hp / mate.maxHp) * 100)))
+            : 0;
+        const revPct = Math.round(mate.reviveProgress * 100);
+        const top = document.createElement('div');
+        top.className = 'team-row-top';
+        const nameEl = document.createElement('span');
+        nameEl.className = 'team-name';
+        nameEl.textContent = (mate.displayName ?? 'REKAN').toUpperCase();
+        const statusEl = document.createElement('span');
+        statusEl.className = `team-state${mate.destroyed ? (mate.beingRevived ? ' is-reviving' : ' is-down') : ''}`;
+        statusEl.textContent = mate.destroyed
+          ? mate.beingRevived
+            ? `REVIVE ${revPct}%`
+            : 'HANCUR'
+          : `${pct}%`;
+        top.appendChild(nameEl);
+        top.appendChild(statusEl);
+        const bar = document.createElement('div');
+        bar.className = 'team-hp-track';
+        const fill = document.createElement('div');
+        fill.className = `team-hp-fill${mate.destroyed ? ' is-revive' : ''}`;
+        fill.style.width = `${mate.destroyed ? revPct : pct}%`;
+        bar.appendChild(fill);
+        row.appendChild(top);
+        row.appendChild(bar);
+        this.teamHudEl.appendChild(row);
+      }
+    }
+
+    const revPct = Math.round(vehicle.reviveProgress * 100);
+    const downedKey = vehicle.destroyed
+      ? `1:${vehicle.beingRevived ? 1 : 0}:${revPct}`
+      : '0';
+    if (downedKey !== this.lastDownedKey) {
+      this.lastDownedKey = downedKey;
+      this.downedBannerEl.classList.toggle('is-visible', vehicle.destroyed);
+      if (vehicle.destroyed) {
+        this.downedTitleEl.textContent = vehicle.beingRevived
+          ? `SEDANG DI-REVIVE... ${revPct}%`
+          : 'KENDARAAN HANCUR — TUNGGU REKAN (3 DTK)';
+        this.downedFillEl.style.width = `${revPct}%`;
+      }
+    }
   }
 
   private syncFsButton(active: boolean): void {
@@ -547,6 +649,8 @@ export class DriveHud {
     this.pauseButton.removeEventListener('pointerdown', this.onPausePointerDownBound);
     this.pauseButton.removeEventListener('click', this.onPauseClickBound);
     this.topCenterDock.remove();
+    this.teamHudEl.remove();
+    this.downedBannerEl.remove();
     this.element.remove();
     this.hint.remove();
   }

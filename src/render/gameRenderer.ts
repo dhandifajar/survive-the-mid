@@ -13,7 +13,7 @@ import {
   WEAPON_PACKS,
 } from '../data/assets';
 import { CAMERA_CONFIG } from '../data/camera';
-import { DIFFICULTIES } from '../data/gameConfig';
+import { COOP_CONFIG, DIFFICULTIES } from '../data/gameConfig';
 import {
   HEALTH_PICKUP_CONFIG,
   MAP_CONFIG,
@@ -2545,11 +2545,34 @@ export class GameRenderer {
           ? vehicle.id === this.focusVehicleId
           : i === 0;
         const ringPalette = [0x22c55e, 0xf59e0b, 0xe879f9];
-        const ringColor = isLocal ? 0x38bdf8 : ringPalette[i % ringPalette.length];
-        visual.playerRing.visible = !vehicle.destroyed;
-        visual.playerRingMat.color.setHex(ringColor);
+        visual.playerRing.visible = true;
         visual.playerRing.position.y =
           Math.max(vehGroundY, TERRAIN_WATER_LEVEL) - vehRideY + 0.06;
+        if (vehicle.destroyed) {
+          const baseOuter = Math.max(vehicle.width, vehicle.length) * 0.49 + 0.28;
+          const reviveScale = COOP_CONFIG.reviveRadius / baseOuter;
+          const pulse = 0.96 + Math.sin(this.flamePulseTime * (vehicle.beingRevived ? 12 : 5)) * 0.04;
+          visual.playerRing.scale.setScalar(reviveScale * pulse);
+          visual.playerRingMat.color.setHex(
+            vehicle.beingRevived ? 0x34d399 : 0xef4444,
+          );
+          visual.playerRingMat.opacity = vehicle.beingRevived
+            ? 0.55 + vehicle.reviveProgress * 0.4
+            : 0.72;
+          if (dt > 0 && Math.random() < dt * 8) {
+            this.particles.emitBoostDust(
+              vehicle.position.x + (Math.random() - 0.5) * 1.2,
+              vehRideY + 1.0,
+              vehicle.position.z + (Math.random() - 0.5) * 1.2,
+            );
+          }
+        } else {
+          visual.playerRing.scale.setScalar(1);
+          visual.playerRingMat.color.setHex(
+            isLocal ? 0x38bdf8 : ringPalette[i % ringPalette.length],
+          );
+          visual.playerRingMat.opacity = 0.72;
+        }
       } else {
         visual.playerRing.visible = false;
       }
@@ -2564,7 +2587,9 @@ export class GameRenderer {
       const slopeRight = this.terrainTmp.slopeX * rightX + this.terrainTmp.slopeZ * rightZ;
       const speedRatio = Math.min(vehicle.speed / config.maxSpeed, 1);
       const targetPitch = Math.atan(slopeFwd) + (vehicle.isBoosting ? 0.045 : 0);
-      const targetRoll = -Math.atan(slopeRight) + vehicle.steerAngle * speedRatio * 0.16;
+      const targetRoll = vehicle.destroyed
+        ? 0.2
+        : -Math.atan(slopeRight) + vehicle.steerAngle * speedRatio * 0.16;
       const leanBlend = dt > 0 ? Math.min(1, dt * 10) : 1;
       visual.bodyGroup.rotation.x += (targetPitch - visual.bodyGroup.rotation.x) * leanBlend;
       visual.bodyGroup.rotation.z += (targetRoll - visual.bodyGroup.rotation.z) * leanBlend;

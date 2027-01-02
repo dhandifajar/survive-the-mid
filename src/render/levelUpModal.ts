@@ -17,8 +17,11 @@ const DICE_ICON =
 export class LevelUpModal {
   private readonly overlay: HTMLDivElement;
   private readonly titleEl: HTMLHeadingElement;
+  private readonly coopTimerEl: HTMLDivElement;
   private readonly slotBarEl: HTMLDivElement;
+  private readonly waitingEl: HTMLDivElement;
   private readonly cardsEl: HTMLDivElement;
+  private readonly footerEl: HTMLDivElement;
   private readonly rerollBtn: HTMLButtonElement;
   private readonly onChoose: (index: number) => void;
   private readonly onReroll: () => void;
@@ -26,6 +29,7 @@ export class LevelUpModal {
 
   private lastSignature = '';
   private isOpen = false;
+  private localAlreadyPicked = false;
 
   constructor(
     container: HTMLElement,
@@ -55,15 +59,23 @@ export class LevelUpModal {
     this.slotBarEl = document.createElement('div');
     this.slotBarEl.className = 'level-up-slots';
 
+    this.coopTimerEl = document.createElement('div');
+    this.coopTimerEl.id = 'lu-coop-timer';
+
     header.appendChild(crest);
     header.appendChild(this.titleEl);
+    header.appendChild(this.coopTimerEl);
     header.appendChild(this.slotBarEl);
+
+    this.waitingEl = document.createElement('div');
+    this.waitingEl.className = 'tarot-waiting-panel';
 
     this.cardsEl = document.createElement('div');
     this.cardsEl.className = 'tarot-cards';
 
     const footer = document.createElement('div');
     footer.className = 'tarot-footer';
+    this.footerEl = footer;
 
     this.rerollBtn = document.createElement('button');
     this.rerollBtn.type = 'button';
@@ -81,13 +93,21 @@ export class LevelUpModal {
     footer.appendChild(footerHint);
 
     stage.appendChild(header);
+    stage.appendChild(this.waitingEl);
     stage.appendChild(this.cardsEl);
     stage.appendChild(footer);
     this.overlay.appendChild(stage);
     container.appendChild(this.overlay);
 
     this.onKeyDownBound = (event) => {
-      if (!this.isOpen || event.repeat || event.ctrlKey || event.metaKey || event.altKey) {
+      if (
+        !this.isOpen ||
+        this.localAlreadyPicked ||
+        event.repeat ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) {
         return;
       }
       if (event.code === 'Digit1') {
@@ -128,6 +148,44 @@ export class LevelUpModal {
       (localVehicleId
         ? state.vehicles.find((v) => v.id === localVehicleId)
         : undefined) ?? state.vehicles[0];
+    const isCoop = state.vehicles.length > 1;
+    let pickedCount = 0;
+    let totalCount = 0;
+    let localPicked = false;
+    if (isCoop) {
+      totalCount = state.vehicles.length;
+      for (let i = 0; i < state.vehicles.length; i += 1) {
+        const plu = state.playerLevelUps[state.vehicles[i].id];
+        if (!plu || plu.picked) {
+          pickedCount += 1;
+        }
+      }
+      const myPlu = primary ? state.playerLevelUps[primary.id] : undefined;
+      localPicked = Boolean(myPlu?.picked);
+    }
+    this.localAlreadyPicked = localPicked;
+
+    const timerSec = Math.ceil(Math.max(0, state.levelUpTimer));
+    if (isCoop && state.levelUpTimer > 0) {
+      this.coopTimerEl.classList.add('is-visible');
+      this.coopTimerEl.classList.toggle('is-urgent', timerSec <= 4);
+      this.coopTimerEl.textContent = `⏱ ${timerSec} DTK · ${pickedCount}/${totalCount} SIAP`;
+    } else {
+      this.coopTimerEl.classList.remove('is-visible', 'is-urgent');
+    }
+
+    if (localPicked) {
+      this.waitingEl.classList.add('is-visible');
+      this.waitingEl.textContent = `MENUNGGU REKAN TIM (${pickedCount}/${totalCount} SIAP) · ⏱ ${timerSec} DTK`;
+      this.cardsEl.style.display = 'none';
+      this.footerEl.style.display = 'none';
+      this.lastSignature = `wait:${state.level}:${pickedCount}:${totalCount}:${timerSec}`;
+      return;
+    }
+    this.waitingEl.classList.remove('is-visible');
+    this.cardsEl.style.display = '';
+    this.footerEl.style.display = '';
+
     let autoUsed = 0;
     let passiveUsed = 0;
     const maxAuto = primary ? VEHICLES[primary.typeId].maxAutoWeapons : 4;

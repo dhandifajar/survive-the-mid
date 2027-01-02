@@ -48,10 +48,11 @@ import type { SpikeInputPayload } from '../../src/net/spikeProtocol';
 import { syncActiveChunks } from '../../src/simulation/chunkMap';
 import type { SimulationState, VehicleCommand } from '../../src/simulation/types';
 import {
-  chooseLevelUpUpgrade,
+  chooseLevelUpUpgradeForVehicle,
   createSimulationState,
   createVehicle,
-  rerollLevelUpChoices,
+  removeVehicleFromLevelUp,
+  rerollLevelUpChoicesForVehicle,
   setGamePhase,
   setTargetEnemyCount,
   startConvoyMatch,
@@ -266,7 +267,7 @@ export class ConvoyRoom extends Room {
       cmd.autoMode = Boolean(payload.autoMode);
     });
 
-    this.onMessage('choose_upgrade', (_client: Client, payload: { index?: unknown }) => {
+    this.onMessage('choose_upgrade', (client: Client, payload: { index?: unknown }) => {
       if (
         this.lobbyPhase !== 'playing' ||
         !this.simState.isPausedForLevelUp ||
@@ -274,17 +275,24 @@ export class ConvoyRoom extends Room {
       ) {
         return;
       }
-      if (chooseLevelUpUpgrade(this.simState, Math.floor(payload.index))) {
+      if (
+        chooseLevelUpUpgradeForVehicle(
+          this.simState,
+          client.sessionId,
+          Math.floor(payload.index),
+        )
+      ) {
         this.lastPausedForLevelUp = this.simState.isPausedForLevelUp;
+        this.broadcastAccum = 0;
         this.broadcastWorldSnapshot();
       }
     });
 
-    this.onMessage('reroll_upgrade', () => {
+    this.onMessage('reroll_upgrade', (client: Client) => {
       if (this.lobbyPhase !== 'playing' || !this.simState.isPausedForLevelUp) {
         return;
       }
-      if (rerollLevelUpChoices(this.simState)) {
+      if (rerollLevelUpChoicesForVehicle(this.simState, client.sessionId)) {
         this.broadcastWorldSnapshot();
       }
     });
@@ -322,8 +330,11 @@ export class ConvoyRoom extends Room {
       const curPhase: string = this.simState.phase;
       const finishedNow = curPhase === 'victory' || curPhase === 'defeat';
 
+      const interval = this.simState.isPausedForLevelUp
+        ? 0.2
+        : BROADCAST_INTERVAL_SEC;
       this.broadcastAccum += ctx.dt;
-      if (pauseChanged || finishedNow || this.broadcastAccum >= BROADCAST_INTERVAL_SEC) {
+      if (pauseChanged || finishedNow || this.broadcastAccum >= interval) {
         this.broadcastAccum = 0;
         this.lastPausedForLevelUp = this.simState.isPausedForLevelUp;
         if (finishedNow) {
@@ -385,6 +396,8 @@ export class ConvoyRoom extends Room {
       if (idx !== -1) {
         this.simState.vehicles.splice(idx, 1);
       }
+      removeVehicleFromLevelUp(this.simState, client.sessionId);
+      this.lastPausedForLevelUp = this.simState.isPausedForLevelUp;
       syncActiveChunks(this.simState.chunkMap, this.simState.vehicles);
       this.broadcastWorldSnapshot();
     }
@@ -423,6 +436,7 @@ export class ConvoyRoom extends Room {
       const p = ordered[i];
       const spawnX = i * spacing - startOffset;
       const veh = createVehicle(p.sessionId, p.vehicleType, spawnX, 0, p.weaponId);
+      veh.displayName = p.name;
       convoyVehicles.push(veh);
       this.commandMap.set(p.sessionId, {
         vehicleId: p.sessionId,
@@ -539,6 +553,8 @@ export class ConvoyRoom extends Room {
         hp: Math.ceil(v.hp),
         maxHp: Math.round(v.maxHp),
         destroyed: v.destroyed,
+        reviveProgress: q2(v.reviveProgress),
+        beingRevived: v.beingRevived,
         hitFlashTimer: q2(v.hitFlashTimer),
         healFlashTimer: q2(v.healFlashTimer),
         invulnTimer: q2(v.invulnTimer),
@@ -750,6 +766,8 @@ export class ConvoyRoom extends Room {
       xpToNext: st.xpToNext,
       pendingLevelUps: st.pendingLevelUps,
       isPausedForLevelUp: st.isPausedForLevelUp,
+      levelUpTimer: q2(st.levelUpTimer),
+      playerLevelUps: st.isPausedForLevelUp ? st.playerLevelUps : undefined,
       rerollsRemaining: st.rerollsRemaining,
       levelUpChoices: st.isPausedForLevelUp ? st.levelUpChoices : undefined,
       screenShake: q2(st.screenShake),

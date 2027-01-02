@@ -1,4 +1,4 @@
-import { DIFFICULTIES } from '../data/gameConfig';
+import { DIFFICULTIES, getCoopScaling } from '../data/gameConfig';
 import {
   ELITE_CONFIG,
   MONSTERS,
@@ -78,8 +78,11 @@ export function spawnEnemy(
   const pool = state.enemies;
   const config = MONSTERS[typeId];
   const diff = DIFFICULTIES[state.difficulty];
+  const coop = getCoopScaling(state.vehicles.length);
   const isElite = eliteTrait !== 'none' && !config.isBoss;
-  const hpMul = config.isBoss ? diff.bossHpMul : diff.enemyHpMul;
+  const hpMul =
+    (config.isBoss ? diff.bossHpMul : diff.enemyHpMul) *
+    (config.isBoss ? coop.bossHpMul : coop.enemyHpMul);
   const endlessHpMul = state.isEndless
     ? 1 + Math.max(0, state.endlessWave - 1) * (config.isBoss ? 0.25 : 0.14)
     : 1;

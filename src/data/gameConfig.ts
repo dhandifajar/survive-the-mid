@@ -104,3 +104,34 @@ export function getDurationXpMul(
 
 export const DEFAULT_DIFFICULTY: DifficultyId = 'normal';
 export const DEFAULT_DURATION_MINUTES = 10;
+
+export const COOP_CONFIG = {
+  upgradeTimeoutSec: 15,
+  reviveDurationSec: 3.0,
+  reviveRadius: 5.5,
+  reviveMaxSpeed: 4.5,
+  reviveDecayRate: 0.75,
+  reviveHpRatio: 0.65,
+  reviveInvulnSec: 3.0,
+  reviveKnockbackRadius: 8.5,
+  enemyHpScaleByPlayers: [1.0, 1.35, 1.7, 2.05] as const,
+  bossHpScaleByPlayers: [1.0, 1.45, 1.9, 2.35] as const,
+  enemyCountScaleByPlayers: [1.0, 1.35, 1.65, 1.95] as const,
+  spawnRateScaleByPlayers: [1.0, 1.28, 1.52, 1.75] as const,
+  maxCoopEnemies: 200,
+} as const;
+
+export function getCoopScaling(playerCount: number): {
+  enemyHpMul: number;
+  bossHpMul: number;
+  enemyCountMul: number;
+  spawnRateMul: number;
+} {
+  const idx = Math.max(0, Math.min(3, Math.floor(playerCount) - 1));
+  return {
+    enemyHpMul: COOP_CONFIG.enemyHpScaleByPlayers[idx],
+    bossHpMul: COOP_CONFIG.bossHpScaleByPlayers[idx],
+    enemyCountMul: COOP_CONFIG.enemyCountScaleByPlayers[idx],
+    spawnRateMul: COOP_CONFIG.spawnRateScaleByPlayers[idx],
+  };
+}

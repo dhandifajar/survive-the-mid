@@ -4,6 +4,7 @@ import type { EliteTraitId, MonsterTypeId } from '../data/monsters';
 import type {
   BulletVisualKind,
   HazardKind,
+  PlayerLevelUpState,
   ShockwaveKind,
   UpgradeChoice,
   VfxEventKind,
@@ -265,6 +266,8 @@ export interface ConvoyVehicleSnapshot {
   hp: number;
   maxHp: number;
   destroyed: boolean;
+  reviveProgress: number;
+  beingRevived: boolean;
   hitFlashTimer: number;
   healFlashTimer: number;
   invulnTimer: number;
@@ -300,6 +303,8 @@ export interface ConvoyWorldSnapshot {
   xpToNext: number;
   pendingLevelUps: number;
   isPausedForLevelUp: boolean;
+  levelUpTimer: number;
+  playerLevelUps?: Record<string, PlayerLevelUpState>;
   rerollsRemaining: number;
   levelUpChoices?: UpgradeChoice[];
   screenShake: number;

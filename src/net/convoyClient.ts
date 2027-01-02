@@ -395,11 +395,25 @@ export class ConvoyClient {
     state.xpToNext = snap.xpToNext;
     state.pendingLevelUps = snap.pendingLevelUps;
     state.isPausedForLevelUp = snap.isPausedForLevelUp;
-    state.rerollsRemaining = snap.rerollsRemaining;
-    if (snap.isPausedForLevelUp && snap.levelUpChoices) {
-      state.levelUpChoices = snap.levelUpChoices;
-    } else if (!snap.isPausedForLevelUp && state.levelUpChoices.length > 0) {
-      state.levelUpChoices = [];
+    state.levelUpTimer = Math.max(
+      0,
+      snap.levelUpTimer -
+        (snap.isPausedForLevelUp ? Math.min(0.2, this.snapAgeSec) : 0),
+    );
+    state.playerLevelUps =
+      snap.isPausedForLevelUp && snap.playerLevelUps ? snap.playerLevelUps : {};
+    const localId = this.room?.sessionId ?? '';
+    const localPlu = localId ? state.playerLevelUps[localId] : undefined;
+    if (localPlu) {
+      state.rerollsRemaining = localPlu.rerollsRemaining;
+      state.levelUpChoices = localPlu.choices;
+    } else {
+      state.rerollsRemaining = snap.rerollsRemaining;
+      if (snap.isPausedForLevelUp && snap.levelUpChoices) {
+        state.levelUpChoices = snap.levelUpChoices;
+      } else if (!snap.isPausedForLevelUp && state.levelUpChoices.length > 0) {
+        state.levelUpChoices = [];
+      }
     }
     state.screenShake = snap.screenShake;
     state.poiBannerText = snap.poiBannerText;
@@ -460,9 +474,12 @@ export class ConvoyClient {
       vehicle.isBoosting = sv.isBoosting;
       vehicle.boostRemaining = sv.boostRemaining;
       vehicle.boostCooldown = sv.boostCooldown;
+      vehicle.displayName = sv.name;
       vehicle.hp = sv.hp;
       vehicle.maxHp = sv.maxHp;
       vehicle.destroyed = sv.destroyed;
+      vehicle.reviveProgress = sv.reviveProgress;
+      vehicle.beingRevived = sv.beingRevived;
       vehicle.hitFlashTimer = sv.hitFlashTimer;
       vehicle.healFlashTimer = sv.healFlashTimer;
       vehicle.invulnTimer = sv.invulnTimer;

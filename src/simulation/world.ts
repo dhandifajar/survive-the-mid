@@ -4,9 +4,11 @@ import {
   type EvolutionId,
 } from '../data/evolutions';
 import {
+  COOP_CONFIG,
   DEFAULT_DIFFICULTY,
   DEFAULT_DURATION_MINUTES,
   DIFFICULTIES,
+  getCoopScaling,
   getDurationXpMul,
   type DifficultyId,
   type GamePhase,
@@ -99,6 +101,7 @@ import type {
   EnemyProjectileState,
   EnemyState,
   GroundTelegraph,
+  PlayerLevelUpState,
   SimulationState,
   UpgradeChoice,
   VehicleCommand,
@@ -522,12 +525,20 @@ function applyVehicleDamage(
     }
 
     v.destroyed = true;
+    v.reviveProgress = 0;
+    v.beingRevived = false;
     v.isBoosting = false;
     v.boostRemaining = 0;
     v.velocity.x = 0;
     v.velocity.z = 0;
     v.speed = 0;
     v.muzzleFlashTimer = 0;
+    v.auxTurretFlashTimer = 0;
+    if (state.vehicles.length > 1) {
+      state.poiBannerText = `${(v.displayName ?? 'REKAN').toUpperCase()} HANCUR! DEKATI 3 DTK UNTUK REVIVE`;
+      state.poiBannerTimer = 3.6;
+      state.poiBannerKind = 'supply_crate';
+    }
   }
 }
 
@@ -580,15 +591,12 @@ export function getEligibleEvolutions(vehicle: Readonly<VehicleState>): Evolutio
   return ready;
 }
 
-function buildLevelUpChoices(
+function buildLevelUpChoicesForVehicle(
   state: SimulationState,
+  vehicle: VehicleState,
   avoidIds: readonly UpgradeId[],
+  consumeRareBoost: boolean,
 ): UpgradeChoice[] {
-  const vehicle = state.vehicles[0];
-  if (!vehicle) {
-    return [];
-  }
-
   // Prioritize eligible Pusaka Evolutions (guaranteed slot when available!)
   const evoChoices: UpgradeChoice[] = getEligibleEvolutions(vehicle).map((evoId) => {
     const evo = EVOLUTIONS[evoId];
@@ -611,7 +619,9 @@ function buildLevelUpChoices(
   const rareBoostMul = state.nextLevelUpRareBoost
     ? POI_SPAWN_CONFIG.altarRareWeightMul
     : 1;
-  state.nextLevelUpRareBoost = false;
+  if (consumeRareBoost) {
+    state.nextLevelUpRareBoost = false;
+  }
   const rareWeight =
     (1 + (luckyLvl > 0 ? PASSIVE_STATS.lucky_charm.rareWeightBonus[luckyLvl - 1] : 0)) *
     rareBoostMul;
@@ -682,17 +692,135 @@ function buildLevelUpChoices(
   return result;
 }
 
+function applyUpgradeChoiceToVehicle(
+  state: SimulationState,
+  v: VehicleState,
+  choice: UpgradeChoice,
+): void {
+  const vCfg = VEHICLES[v.typeId];
+  if (choice.category === 'evolution') {
+    const evoId = choice.id as EvolutionId;
+    v.evolutions[evoId] = true;
+    emitVfx(state, 'revive', v.position.x, 1.1, v.position.z, 1.5);
+    spawnShockwave(state, 'revive', v.position.x, v.position.z, 7.5, 0.45, 0xf5be3b);
+  } else if (choice.category === 'primary') {
+    v.weaponLevel = Math.min(MAX_WEAPON_LEVEL, v.weaponLevel + 1);
+    const nextMax = computeVehicleMaxAmmo(v);
+    const diff = nextMax - v.maxAmmo;
+    v.maxAmmo = nextMax;
+    if (diff > 0) {
+      v.ammo = Math.min(v.maxAmmo, v.ammo + diff);
+    }
+  } else if (choice.category === 'auto') {
+    const id = choice.id as AutoWeaponId;
+    v.autoWeaponLevels[id] = Math.min(MAX_WEAPON_LEVEL, v.autoWeaponLevels[id] + 1);
+  } else if (choice.category === 'passive') {
+    const id = choice.id as PassiveModuleId;
+    v.passiveLevels[id] = Math.min(MAX_PASSIVE_LEVEL, v.passiveLevels[id] + 1);
+    if (id === 'armor_plate') {
+      const hpBonus =
+        PASSIVE_STATS.armor_plate.maxHpBonus[v.passiveLevels.armor_plate - 1];
+      const nextMaxHp = vCfg.maxHp + v.bonusMaxHp + hpBonus;
+      const gained = nextMaxHp - v.maxHp;
+      v.maxHp = nextMaxHp;
+      if (gained > 0 && !v.destroyed) {
+        v.hp = Math.min(v.maxHp, v.hp + gained);
+      }
+    } else if (id === 'energy_shield') {
+      v.shieldMaxCooldown =
+        PASSIVE_STATS.energy_shield.cooldown[v.passiveLevels.energy_shield - 1];
+      v.shieldReady = true;
+      v.shieldCooldown = 0;
+    } else if (id === 'extended_mag') {
+      const nextMax = computeVehicleMaxAmmo(v);
+      const diff = nextMax - v.maxAmmo;
+      v.maxAmmo = nextMax;
+      if (diff > 0) {
+        v.ammo = Math.min(v.maxAmmo, v.ammo + diff);
+      }
+    }
+  }
+}
+
+function allConvoyPlayersPicked(state: SimulationState): boolean {
+  for (let i = 0; i < state.vehicles.length; i += 1) {
+    const plu = state.playerLevelUps[state.vehicles[i].id];
+    if (plu && !plu.picked) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function finishCurrentLevelUp(state: SimulationState): void {
+  state.pendingLevelUps = Math.max(0, state.pendingLevelUps - 1);
+  if (state.pendingLevelUps > 0) {
+    openNextLevelUp(state);
+  } else {
+    state.isPausedForLevelUp = false;
+    state.levelUpTimer = 0;
+    state.playerLevelUps = {};
+    state.levelUpChoices = [];
+  }
+}
+
 function openNextLevelUp(
   state: SimulationState,
   avoidIds: readonly UpgradeId[] = [],
 ): void {
-  const choices = buildLevelUpChoices(state, avoidIds);
+  if (state.vehicles.length > 1) {
+    const map: Record<string, PlayerLevelUpState> = {};
+    let anyOpen = false;
+    let fallbackChoices: UpgradeChoice[] = [];
+    for (let i = 0; i < state.vehicles.length; i += 1) {
+      const v = state.vehicles[i];
+      const choices = buildLevelUpChoicesForVehicle(state, v, avoidIds, false);
+      const picked = choices.length === 0;
+      map[v.id] = {
+        vehicleId: v.id,
+        choices,
+        rerollsRemaining: v.rerollsRemaining,
+        picked,
+      };
+      if (!picked) {
+        anyOpen = true;
+        if (fallbackChoices.length === 0) {
+          fallbackChoices = choices;
+        }
+      }
+    }
+    state.nextLevelUpRareBoost = false;
+    if (!anyOpen) {
+      state.pendingLevelUps = 0;
+      state.isPausedForLevelUp = false;
+      state.levelUpTimer = 0;
+      state.playerLevelUps = {};
+      state.levelUpChoices = [];
+      return;
+    }
+    state.playerLevelUps = map;
+    state.levelUpChoices = fallbackChoices;
+    state.levelUpTimer = COOP_CONFIG.upgradeTimeoutSec;
+    state.isPausedForLevelUp = true;
+    return;
+  }
+
+  const solo = state.vehicles[0];
+  if (!solo) {
+    state.pendingLevelUps = 0;
+    state.isPausedForLevelUp = false;
+    state.levelUpChoices = [];
+    return;
+  }
+  const choices = buildLevelUpChoicesForVehicle(state, solo, avoidIds, true);
   if (choices.length === 0) {
     state.pendingLevelUps = 0;
     state.isPausedForLevelUp = false;
     state.levelUpChoices = [];
     return;
   }
+  state.levelUpTimer = 0;
+  state.playerLevelUps = {};
   state.levelUpChoices = choices;
   state.isPausedForLevelUp = true;
 }
@@ -718,6 +846,119 @@ export function grantXp(state: SimulationState, amount: number): void {
   }
 }
 
+export function chooseLevelUpUpgradeForVehicle(
+  state: SimulationState,
+  vehicleId: string,
+  choiceIndex: number,
+): boolean {
+  if (!state.isPausedForLevelUp) {
+    return false;
+  }
+  if (state.vehicles.length <= 1) {
+    return chooseLevelUpUpgrade(state, choiceIndex);
+  }
+  const plu = state.playerLevelUps[vehicleId];
+  if (!plu || plu.picked) {
+    return false;
+  }
+  const choice = plu.choices[choiceIndex];
+  if (!choice) {
+    return false;
+  }
+  const vehicle = state.vehicles.find((v) => v.id === vehicleId);
+  if (!vehicle) {
+    return false;
+  }
+  applyUpgradeChoiceToVehicle(state, vehicle, choice);
+  plu.picked = true;
+  if (allConvoyPlayersPicked(state)) {
+    finishCurrentLevelUp(state);
+  }
+  return true;
+}
+
+export function rerollLevelUpChoicesForVehicle(
+  state: SimulationState,
+  vehicleId: string,
+): boolean {
+  if (!state.isPausedForLevelUp) {
+    return false;
+  }
+  if (state.vehicles.length <= 1) {
+    return rerollLevelUpChoices(state);
+  }
+  const plu = state.playerLevelUps[vehicleId];
+  if (!plu || plu.picked || plu.rerollsRemaining <= 0) {
+    return false;
+  }
+  const vehicle = state.vehicles.find((v) => v.id === vehicleId);
+  if (!vehicle) {
+    return false;
+  }
+  const prevIds = plu.choices.map((c) => c.id);
+  vehicle.rerollsRemaining = Math.max(0, vehicle.rerollsRemaining - 1);
+  plu.rerollsRemaining = vehicle.rerollsRemaining;
+  plu.choices = buildLevelUpChoicesForVehicle(state, vehicle, prevIds, false);
+  return true;
+}
+
+export function removeVehicleFromLevelUp(
+  state: SimulationState,
+  vehicleId: string,
+): void {
+  if (!state.isPausedForLevelUp || !(vehicleId in state.playerLevelUps)) {
+    return;
+  }
+  delete state.playerLevelUps[vehicleId];
+  if (state.vehicles.length === 0) {
+    state.isPausedForLevelUp = false;
+    state.levelUpTimer = 0;
+    state.playerLevelUps = {};
+    state.levelUpChoices = [];
+    return;
+  }
+  if (allConvoyPlayersPicked(state)) {
+    finishCurrentLevelUp(state);
+  }
+}
+
+export function stepLevelUpTimeout(
+  state: SimulationState,
+  dt: number,
+): boolean {
+  if (
+    !state.isPausedForLevelUp ||
+    state.vehicles.length <= 1 ||
+    state.levelUpTimer <= 0
+  ) {
+    return false;
+  }
+  state.levelUpTimer = Math.max(0, state.levelUpTimer - dt);
+  if (state.levelUpTimer > 0) {
+    return false;
+  }
+
+  // Auto-pick for every player who hasn't chosen yet (prioritizing Pusaka evolution!)
+  for (let i = 0; i < state.vehicles.length; i += 1) {
+    const v = state.vehicles[i];
+    const plu = state.playerLevelUps[v.id];
+    if (!plu || plu.picked || plu.choices.length === 0) {
+      continue;
+    }
+    let pickIdx = 0;
+    for (let c = 0; c < plu.choices.length; c += 1) {
+      if (plu.choices[c].category === 'evolution') {
+        pickIdx = c;
+        break;
+      }
+    }
+    applyUpgradeChoiceToVehicle(state, v, plu.choices[pickIdx]);
+    plu.picked = true;
+  }
+  finishCurrentLevelUp(state);
+  return true;
+}
+
 export function chooseLevelUpUpgrade(
   state: SimulationState,
   choiceIndex: number,
@@ -731,60 +972,10 @@ export function chooseLevelUpUpgrade(
   }
 
   for (let i = 0; i < state.vehicles.length; i += 1) {
-    const v = state.vehicles[i];
-    const vCfg = VEHICLES[v.typeId];
-
-    if (choice.category === 'evolution') {
-      const evoId = choice.id as EvolutionId;
-      v.evolutions[evoId] = true;
-      emitVfx(state, 'revive', v.position.x, 1.1, v.position.z, 1.5);
-      spawnShockwave(state, 'revive', v.position.x, v.position.z, 7.5, 0.45, 0xf5be3b);
-    } else if (choice.category === 'primary') {
-      v.weaponLevel = Math.min(MAX_WEAPON_LEVEL, v.weaponLevel + 1);
-      const nextMax = computeVehicleMaxAmmo(v);
-      const diff = nextMax - v.maxAmmo;
-      v.maxAmmo = nextMax;
-      if (diff > 0) {
-        v.ammo = Math.min(v.maxAmmo, v.ammo + diff);
-      }
-    } else if (choice.category === 'auto') {
-      const id = choice.id as AutoWeaponId;
-      v.autoWeaponLevels[id] = Math.min(MAX_WEAPON_LEVEL, v.autoWeaponLevels[id] + 1);
-    } else if (choice.category === 'passive') {
-      const id = choice.id as PassiveModuleId;
-      v.passiveLevels[id] = Math.min(MAX_PASSIVE_LEVEL, v.passiveLevels[id] + 1);
-      if (id === 'armor_plate') {
-        const hpBonus =
-          PASSIVE_STATS.armor_plate.maxHpBonus[v.passiveLevels.armor_plate - 1];
-        const nextMaxHp = vCfg.maxHp + v.bonusMaxHp + hpBonus;
-        const gained = nextMaxHp - v.maxHp;
-        v.maxHp = nextMaxHp;
-        if (gained > 0 && !v.destroyed) {
-          v.hp = Math.min(v.maxHp, v.hp + gained);
-        }
-      } else if (id === 'energy_shield') {
-        v.shieldMaxCooldown =
-          PASSIVE_STATS.energy_shield.cooldown[v.passiveLevels.energy_shield - 1];
-        v.shieldReady = true;
-        v.shieldCooldown = 0;
-      } else if (id === 'extended_mag') {
-        const nextMax = computeVehicleMaxAmmo(v);
-        const diff = nextMax - v.maxAmmo;
-        v.maxAmmo = nextMax;
-        if (diff > 0) {
-          v.ammo = Math.min(v.maxAmmo, v.ammo + diff);
-        }
-      }
-    }
+    applyUpgradeChoiceToVehicle(state, state.vehicles[i], choice);
   }
 
-  state.pendingLevelUps = Math.max(0, state.pendingLevelUps - 1);
-  if (state.pendingLevelUps > 0) {
-    openNextLevelUp(state);
-  } else {
-    state.isPausedForLevelUp = false;
-    state.levelUpChoices = [];
-  }
+  finishCurrentLevelUp(state);
   return true;
 }
 
@@ -1049,6 +1240,9 @@ export function createVehicle(
     hitFlashTimer: 0,
     invulnTimer: 0,
     destroyed: false,
+    reviveProgress: 0,
+    beingRevived: false,
+    rerollsRemaining: INITIAL_REROLLS,
     inMud: false,
     inRiver: false,
     width: config.width,
@@ -1156,6 +1350,8 @@ export function createSimulationState(): SimulationState {
     xpToNext: getXpToNextLevel(1),
     pendingLevelUps: 0,
     isPausedForLevelUp: false,
+    levelUpTimer: 0,
+    playerLevelUps: {},
     rerollsRemaining: INITIAL_REROLLS,
     levelUpChoices: [],
     nextLevelUpRareBoost: false,
@@ -1225,6 +1421,9 @@ export function resetPrototypeRun(state: SimulationState): void {
     v.hitFlashTimer = 0;
     v.invulnTimer = 0;
     v.destroyed = false;
+    v.reviveProgress = 0;
+    v.beingRevived = false;
+    v.rerollsRemaining = INITIAL_REROLLS;
     v.inMud = false;
     v.inRiver = false;
     v.weaponLevel = 1;
@@ -1306,6 +1505,8 @@ export function resetPrototypeRun(state: SimulationState): void {
   state.xpToNext = getXpToNextLevel(1);
   state.pendingLevelUps = 0;
   state.isPausedForLevelUp = false;
+  state.levelUpTimer = 0;
+  state.playerLevelUps = {};
   state.rerollsRemaining = INITIAL_REROLLS;
   state.levelUpChoices = [];
   state.nextLevelUpRareBoost = false;
@@ -1326,7 +1527,7 @@ export function startConvoyMatch(
   difficulty: DifficultyId,
   durationMinutes: number,
   vehicles: VehicleState[],
-  maxEnemies = 200,
+  maxEnemies: number = COOP_CONFIG.maxCoopEnemies,
 ): void {
   state.vehicles = vehicles;
   state.difficulty = difficulty;
@@ -1371,6 +1572,8 @@ export function startConvoyMatch(
   state.xpToNext = getXpToNextLevel(1);
   state.pendingLevelUps = 0;
   state.isPausedForLevelUp = false;
+  state.levelUpTimer = 0;
+  state.playerLevelUps = {};
   state.rerollsRemaining = INITIAL_REROLLS;
   state.levelUpChoices = [];
   state.nextLevelUpRareBoost = false;
@@ -1378,8 +1581,9 @@ export function startConvoyMatch(
   state.poiBannerTimer = 0;
   state.poiBannerKind = '';
   const diff = DIFFICULTIES[state.difficulty];
+  const coop = getCoopScaling(vehicles.length);
   state.targetEnemyCount = clamp(
-    Math.round(SPAWN_CONFIG.defaultTargetCount * diff.targetCountMul),
+    Math.round(SPAWN_CONFIG.defaultTargetCount * diff.targetCountMul * coop.enemyCountMul),
     1,
     maxEnemies,
   );
@@ -1497,14 +1701,18 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
   }
 
   const diff = DIFFICULTIES[state.difficulty];
+  const coop = getCoopScaling(vehicles.length);
+  const enemyCap = vehicles.length > 1 ? COOP_CONFIG.maxCoopEnemies : ENEMY_POOL_SIZE;
 
   // Endless escalation: tougher waves every 60s & cycling 5 bosses every 120s
   if (state.isEndless) {
     const wave = Math.floor(state.elapsedTime / 60) + 1;
     if (wave > state.endlessWave) {
       state.endlessWave = wave;
-      const baseTarget = Math.round(SPAWN_CONFIG.defaultTargetCount * diff.targetCountMul);
-      const nextTarget = Math.min(ENEMY_POOL_SIZE, baseTarget + (wave - 1) * 14);
+      const baseTarget = Math.round(
+        SPAWN_CONFIG.defaultTargetCount * diff.targetCountMul * coop.enemyCountMul,
+      );
+      const nextTarget = Math.min(enemyCap, baseTarget + (wave - 1) * 14);
       if (nextTarget > state.targetEnemyCount) {
         state.targetEnemyCount = nextTarget;
       }
@@ -1518,9 +1726,13 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
     if (state.targetEnemyCount < 190) {
       const refMin = (state.elapsedTime / Math.max(60, state.targetDurationSec)) * 20;
       const rampedTarget = clamp(
-        Math.round((SPAWN_CONFIG.defaultTargetCount + Math.floor(refMin * 5.2)) * diff.targetCountMul),
+        Math.round(
+          (SPAWN_CONFIG.defaultTargetCount + Math.floor(refMin * 5.2)) *
+            diff.targetCountMul *
+            coop.enemyCountMul,
+        ),
         SPAWN_CONFIG.defaultTargetCount,
-        180,
+        vehicles.length > 1 ? COOP_CONFIG.maxCoopEnemies : 180,
       );
       if (rampedTarget > state.targetEnemyCount) {
         state.targetEnemyCount = rampedTarget;
@@ -1607,7 +1819,8 @@ function stepEnemySpawningAndRelocation(state: SimulationState, dt: number): voi
     const calmMul = state.postBossCalmTimer > 0 ? 0.55 : 1.0;
     state.spawnTimer -= dt;
     if (state.spawnTimer <= 0) {
-      state.spawnTimer = SPAWN_CONFIG.normalSpawnInterval / (diff.spawnRateMul * calmMul);
+      state.spawnTimer =
+        SPAWN_CONFIG.normalSpawnInterval / (diff.spawnRateMul * coop.spawnRateMul * calmMul);
       const angle = nextRandom(state) * Math.PI * 2;
       const dist = minR + nextRandom(state) * (maxR - minR);
       const sx = anchor.position.x + Math.cos(angle) * dist;
@@ -2663,7 +2876,11 @@ export function stepSimulation(
   commands: readonly VehicleCommand[],
   dt: number,
 ): void {
-  if (state.phase !== 'playing' || state.isPausedForLevelUp) {
+  if (state.phase !== 'playing') {
+    return;
+  }
+  if (state.isPausedForLevelUp) {
+    stepLevelUpTimeout(state, dt);
     return;
   }
 
@@ -2686,6 +2903,15 @@ export function stepSimulation(
 
   for (let i = 0; i < state.vehicles.length; i += 1) {
     const vehicle = state.vehicles[i];
+    if (vehicle.destroyed) {
+      vehicle.speed = 0;
+      vehicle.velocity.x = 0;
+      vehicle.velocity.z = 0;
+      vehicle.isBoosting = false;
+      vehicle.muzzleFlashTimer = 0;
+      vehicle.auxTurretFlashTimer = 0;
+      continue;
+    }
     const cmd = findCommand(commands, vehicle.id);
     const config = VEHICLES[vehicle.typeId];
     const weapon = PRIMARY_WEAPONS[vehicle.weaponId];
@@ -3321,6 +3547,7 @@ export function stepSimulation(
 
   stepBullets(state, dt);
   stepEnemiesAndCollisions(state, dt);
+  stepTeamRevives(state, dt);
 
   let anyAlive = false;
   for (let i = 0; i < state.vehicles.length; i += 1) {
@@ -3332,12 +3559,100 @@ export function stepSimulation(
   if (!anyAlive) {
     state.isPausedForLevelUp = false;
     state.pendingLevelUps = 0;
+    state.levelUpTimer = 0;
+    state.playerLevelUps = {};
     state.levelUpChoices = [];
     state.phase = 'defeat';
   } else if (!state.isEndless && state.elapsedTime >= state.targetDurationSec) {
     state.isPausedForLevelUp = false;
     state.pendingLevelUps = 0;
+    state.levelUpTimer = 0;
+    state.playerLevelUps = {};
     state.levelUpChoices = [];
     state.phase = 'victory';
+  }
+}
+
+function stepTeamRevives(state: SimulationState, dt: number): void {
+  const vehicles = state.vehicles;
+  if (vehicles.length <= 1) {
+    return;
+  }
+  const radSq = COOP_CONFIG.reviveRadius * COOP_CONFIG.reviveRadius;
+  for (let i = 0; i < vehicles.length; i += 1) {
+    const downed = vehicles[i];
+    if (!downed.destroyed) {
+      downed.reviveProgress = 0;
+      downed.beingRevived = false;
+      continue;
+    }
+
+    let helperNear = false;
+    for (let j = 0; j < vehicles.length; j += 1) {
+      if (i === j) continue;
+      const ally = vehicles[j];
+      if (ally.destroyed || ally.speed > COOP_CONFIG.reviveMaxSpeed) continue;
+      const dx = ally.position.x - downed.position.x;
+      const dz = ally.position.z - downed.position.z;
+      if (dx * dx + dz * dz <= radSq) {
+        helperNear = true;
+        break;
+      }
+    }
+
+    if (helperNear) {
+      downed.beingRevived = true;
+      downed.reviveProgress = Math.min(
+        1,
+        downed.reviveProgress + dt / COOP_CONFIG.reviveDurationSec,
+      );
+      if (downed.reviveProgress >= 1) {
+        downed.destroyed = false;
+        downed.reviveProgress = 0;
+        downed.beingRevived = false;
+        downed.hp = Math.max(1, Math.round(downed.maxHp * COOP_CONFIG.reviveHpRatio));
+        downed.invulnTimer = COOP_CONFIG.reviveInvulnSec;
+        downed.healFlashTimer = 0.9;
+        downed.ammo = downed.maxAmmo;
+        downed.reloadRemaining = 0;
+        spawnShockwave(
+          state,
+          'revive',
+          downed.position.x,
+          downed.position.z,
+          COOP_CONFIG.reviveKnockbackRadius,
+          0.55,
+          0x34d399,
+        );
+        emitVfx(state, 'revive', downed.position.x, 1.0, downed.position.z, 1.6);
+        state.screenShake = Math.max(state.screenShake, 0.25);
+
+        const kbR = COOP_CONFIG.reviveKnockbackRadius;
+        const kbRSq = kbR * kbR;
+        const enemies = state.enemies;
+        for (let eIdx = 0; eIdx < enemies.length; eIdx += 1) {
+          const e = enemies[eIdx];
+          if (!e.active) continue;
+          const edx = e.position.x - downed.position.x;
+          const edz = e.position.z - downed.position.z;
+          const dSq = edx * edx + edz * edz;
+          if (dSq <= kbRSq) {
+            const inv = 1 / (Math.sqrt(dSq) || 0.01);
+            e.knockbackVx += edx * inv * 16;
+            e.knockbackVz += edz * inv * 16;
+          }
+        }
+        state.poiBannerText = `${(downed.displayName ?? 'REKAN').toUpperCase()} DIHIDUPKAN KEMBALI!`;
+        state.poiBannerTimer = 2.6;
+        state.poiBannerKind = 'pos_ronda';
+      }
+    } else {
+      downed.beingRevived = false;
+      downed.reviveProgress = Math.max(
+        0,
+        downed.reviveProgress -
+          (dt / COOP_CONFIG.reviveDurationSec) * COOP_CONFIG.reviveDecayRate,
+      );
+    }
   }
 }
